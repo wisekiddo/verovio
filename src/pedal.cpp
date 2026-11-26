@@ -68,7 +68,8 @@ void Pedal::Reset()
     this->ResetPlacementRelStaff();
     this->ResetVerticalGroup();
 
-    m_endsWithBounce = false;
+    m_endJoint = PedalLineJoint::None;
+    m_startJoint = PedalLineJoint::None;
 }
 
 char32_t Pedal::GetPedalGlyph() const

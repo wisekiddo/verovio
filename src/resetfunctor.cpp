@@ -29,6 +29,7 @@
 #include "offsetinterface.h"
 #include "ossia.h"
 #include "page.h"
+#include "pedal.h"
 #include "repeatmark.h"
 #include "rest.h"
 #include "runningelement.h"
@@ -400,6 +401,17 @@ FunctorCode ResetDataFunctor::VisitPage(Page *page)
     this->VisitObject(page);
 
     page->DeprecateLayout();
+
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode ResetDataFunctor::VisitPedal(Pedal *pedal)
+{
+    // Call parent one too
+    this->VisitControlElement(pedal);
+
+    pedal->SetEndJoint(PedalLineJoint::None);
+    pedal->SetStartJoint(PedalLineJoint::None);
 
     return FUNCTOR_CONTINUE;
 }
