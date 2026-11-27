@@ -2989,6 +2989,67 @@ subcase (it fails on tb.18); no output of the parity set changes.
 
 **Upstream status**: not offered.
 
+### 162. A staff's visibility read as an attribute that holds (tb.69)
+
+MuseNote plan V3_2_0_107 (root cause RC243, findings W116 and W217). Ours: upstream's develop has the same code
+(aaf87149d, 2026-11-27).
+
+- **The cause.** `ReadMusicXmlMeasure` took each staff's visibility from the measure's own `<attributes>` only (by the
+  staff's number since patch 105, upstream 8339461f8). A part's first `<attributes>` are renamed `mei-read` once
+  `ReadMusicXmlPartAttributesAsStaffDef` has made the staff definitions from them, and those take a
+  `<staff-details>`'s lines, size and tuning only: a staff hidden from the first measure was shown (W116). A measure
+  with no `<attributes>` showed every staff, so a staff hidden from a later measure was shown again in the measure
+  after (W217). MusicXML's attributes hold until they are changed; Finale and Sibelius hide an empty staff so. No song
+  of MuseNote's catalog hides a staff.
+- **The fix.** The reader keeps the staves a `<staff-details print-object="no">` hides (`m_hiddenStaves`, by `@n`),
+  from every `<attributes>`, the first ones included, until a `<staff-details>` that does not hide them, and a measure
+  with no `<staff-details>` for a staff hidden so writes it `@visible="false"`. A measure's own `<staff-details>` sets
+  its visibility as before, and the first `<attributes>` count only where they hide a staff: a file that hides none
+  keeps its MEI (9,702 of the catalog's 9,753 `<staff-details>` say `print-object="yes"`; the first measure's were
+  never written).
+- **Output change.** None for a file that hides no staff, which is every song of MuseNote's catalog: every output that
+  differs from tb.68 is patch 161's.
+- **Guards.** `test_tb69_reader_degrees_staves_engine.cpp` (MuseNote's corelib), RC243's six cases: a staff the first
+  `<attributes>` hide is hidden from the first measure on; one hidden in measure 2 stays hidden in measure 3 and is
+  shown again by measure 4's `print-object="yes"`; `<attributes>` with no `<staff-details>` keep it hidden; a
+  `<staff-details>` with no `print-object` shows it; one with no number is every staff's (patch 105) and holds; a file
+  that hides none writes what it wrote. Each of the three parts undone fails its case.
+
+**Gate of tb.69** (patches 161 and 162, MuseNote plan V3_2_0_107, on tb.68). Native: the suite, 610 cases (100,389
+assertions), and under ASan, integer-divide-by-zero and signed-integer-overflow 609 (100,372), no report; on tb.68 the
+two new cases fail, 7 assertions, and each of the four parts undone fails its own. MuseNote's chord symbols, every one
+of its 3,629 songs (168,740) read on tb.68 and tb.69: 283 in 73 songs differ, each only by the parenthesis of degrees
+kept from printing, the ids the same. Parity against tb.68: 26,741 outputs, 292 differ, all of those 73 songs; seeded
+ids 3,758 of 3,758; every input reads back from its MEI (4,152). The locator gate: 0 failures. MuseSync's 24 starters:
+the same. The frozen readers' whole MEI: the same for the 3,629 songs (their export time aside). V3_2_0_92's taps of
+the 73 songs (12 layouts, 3 renders each, 876 song-layouts): none right on tb.68 wrong on tb.69. MuseNote's export
+gate in every format, run on tb.68 and tb.69 with the same export code: no song-aspect worse, its six refused exports
+tb.68's (neume notation).
+
+**Upstream status**: not offered.
+
+### 161. A chord symbol's degree printed only where the file prints it (tb.69)
+
+MuseNote plan V3_2_0_107 (root cause RC232, its engine half; finding W206). Ours: upstream's develop has the same code
+(aaf87149d, 2026-11-27).
+
+- **The cause.** `ConvertDegreeToText` writes every `<degree>` of a `<harmony>` in parentheses after the kind's text,
+  and reads no `print-object`, MusicXML's way to keep a degree "from printing separately when it has already taken
+  into account in the text attribute of the kind element". Dolet's files (for Sibelius and Finale) spell the kind
+  "7sus" and keep its added 7 so: drawn B♭7sus(7). In MuseNote's catalog: 283 chord symbols in 73 songs.
+- **The fix.** A degree with `print-object="no"` is skipped before the parenthesis opens; a chord whose degrees are
+  all kept has none. A degree the file prints is printed as before, also where the kind's text spells it again
+  (MuseScore 0.9 to 1.3's exports: 3,195 chord symbols in 765 songs, which MuseNote corrects in its files).
+- **Output change.** The text of the chord symbols with a degree kept from printing, in the MEI (`<harm>`), the SVG
+  and the exports: exactly 283 in 73 of MuseNote's songs, no other text (every song's harms compared, tb.68 against
+  tb.69). Parity against tb.68: 292 of 26,741 outputs differ, all of those 73 songs (each song's MEI and its first
+  page's SVG, and its MEI in the locator's two MusicXML corpora); no MIDI, timemap, pitch map or id.
+- **Guards.** `test_tb69_reader_degrees_staves_engine.cpp`, RC232's four cases: B♭7sus with its 7 kept; of two degrees
+  only the printed one in the parenthesis; a degree with no `print-object` printed; `print-object="yes"` printed. The
+  `print-object` test undone fails the first two.
+
+**Upstream status**: not offered.
+
 ### 160. Syllables laid out on their line as the line breaker counts them (tb.68)
 
 MuseNote plan V3_2_0_103, amendment 2 (root cause RC239, finding W210). Ours: upstream's develop has the same code
