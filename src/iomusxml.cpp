@@ -6361,6 +6361,10 @@ std::string MusicXmlInput::ConvertDegreeToText(pugi::xml_node harmony)
     std::string degreeText = "";
 
     for (pugi::xml_node degree : harmony.children("degree")) {
+        // A degree kept from printing (MusicXML: "when it has already taken into account in the text attribute of the
+        // kind element") is not printed again: Dolet's files spell "7sus" and keep its added 7 so (MuseNote RC232).
+        if (std::string(degree.attribute("print-object").value()) == "no") continue;
+
         if (degreeText == "") {
             degreeText = "(";
         }
