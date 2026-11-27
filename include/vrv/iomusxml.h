@@ -778,6 +778,11 @@ private:
     std::map<const LayerElement *, std::string> m_tupletNumbers;
     /** The tuplet stops the chord being read has given (its later notes may write them again) */
     std::set<std::string> m_chordTupletStops;
+    /**
+     * The staves (by @n) a <staff-details print-object="no"> hides, until a <staff-details> that does not: MusicXML's
+     * attributes hold until they are changed (MuseNote RC243)
+     */
+    std::set<int> m_hiddenStaves;
     /* Verse numbers with a pending <extend type="stop"/> per staff/layer @n, to anchor on the following note */
     std::map<std::pair<int, int>, std::set<int>> m_pendingExtenderStops;
     /* To remember layer of last element (note) to handle chords */

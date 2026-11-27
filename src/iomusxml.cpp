@@ -2013,6 +2013,16 @@ short int MusicXmlInput::ReadMusicXmlPartAttributesAsStaffDef(
             if (!staffDetails) {
                 staffDetails = child.select_node("staff-details[not(@number)]");
             }
+            // A staff these first <attributes> hide is hidden from the first bar on: renamed below, they are not read
+            // again by the bar (MuseNote RC243)
+            if (staffDetails) {
+                if (this->HasAttributeWithValue(staffDetails.node(), "print-object", "no")) {
+                    m_hiddenStaves.insert(i + 1 + staffOffset);
+                }
+                else {
+                    m_hiddenStaves.erase(i + 1 + staffOffset);
+                }
+            }
             short int staffLines = staffDetails.node().select_node("staff-lines").node().text().as_int();
             if (staffLines) {
                 staffDef->SetLines(staffLines);
@@ -2303,6 +2313,20 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
         pugi::xpath_node staffDetails = attributes.select_node(xpath.c_str());
         if (!staffDetails) staffDetails = attributes.select_node("staff-details[not(@number)]");
         staff->SetVisible(this->ConvertWordToBool(staffDetails.node().attribute("print-object").value()));
+        // The bar's own <staff-details> hides or shows the staff from it on; in a bar with none, a staff hidden before
+        // stays hidden: MusicXML's attributes hold until they are changed (MuseNote RC243)
+        const int staffN = i + 1 + staffOffset;
+        if (staffDetails) {
+            if (this->HasAttributeWithValue(staffDetails.node(), "print-object", "no")) {
+                m_hiddenStaves.insert(staffN);
+            }
+            else {
+                m_hiddenStaves.erase(staffN);
+            }
+        }
+        else if (m_hiddenStaves.count(staffN)) {
+            staff->SetVisible(BOOLEAN_false);
+        }
         measure->AddChild(staff);
         // layers will be added in SelectLayer
     }
