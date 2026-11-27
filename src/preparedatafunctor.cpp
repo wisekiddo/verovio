@@ -1059,20 +1059,41 @@ FunctorCode PrepareTimestampsFunctor::VisitStaffDef(StaffDef *staffDef)
 PreparePedalsFunctor::PreparePedalsFunctor(Doc *doc) : DocFunctor(doc)
 {
     m_nextGrpId = 0;
+    m_drawingPedalStyle = PEDALSTYLE_NONE;
 }
 
 FunctorCode PreparePedalsFunctor::VisitPedal(Pedal *pedal)
 {
     if (!pedal->HasDir()) return FUNCTOR_CONTINUE;
 
-    System *system = vrv_cast<System *>(pedal->GetFirstAncestor(SYSTEM));
-    assert(system);
-    data_PEDALSTYLE form = pedal->GetPedalForm(m_doc, system);
+    data_PEDALSTYLE style = static_cast<data_PEDALSTYLE>(m_doc->GetOptions()->m_pedalStyle.GetValue());
+    if (style == PEDALSTYLE_NONE) {
+        if (pedal->HasForm()) {
+            style = pedal->GetForm();
+        }
+        else {
+            style = m_drawingPedalStyle;
+            if (!m_drawingPedalStyleForStaffN.empty()) {
+                int staffN = 0;
+                if (pedal->HasStaff()) {
+                    staffN = pedal->GetStaff().at(0);
+                }
+                else if (pedal->GetStart()) {
+                    const Staff *staff = pedal->GetStart()->GetAncestorStaff(RESOLVE_CROSS_STAFF, false);
+                    if (staff) staffN = staff->GetN();
+                }
+                if (m_drawingPedalStyleForStaffN.contains(staffN)) {
+                    style = m_drawingPedalStyleForStaffN.at(staffN);
+                }
+            }
+        }
+    }
+    pedal->SetDrawingStyle(style);
 
     if (!pedal->GetStart() || pedal->GetEnd() || pedal->HasEndid() || pedal->HasTstamp2()) {
         return FUNCTOR_CONTINUE;
     }
-    if ((form != PEDALSTYLE_line) && (form != PEDALSTYLE_pedline)) return FUNCTOR_CONTINUE;
+    if ((style != PEDALSTYLE_line) && (style != PEDALSTYLE_pedline)) return FUNCTOR_CONTINUE;
 
     std::vector<int> staffNs = pedal->GetStaff();
     if (staffNs.empty()) {
@@ -1120,6 +1141,39 @@ FunctorCode PreparePedalsFunctor::VisitPedal(Pedal *pedal)
             }
             break;
         default: break;
+    }
+
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode PreparePedalsFunctor::VisitScore(Score *score)
+{
+    // Each score starts in its own scoreDef, which is not one of its children: the walk does not reach it
+    // (upstream's VisitScoreOrPartElement; ScoreDefSetCurrentFunctor::VisitScore)
+    m_drawingPedalStyle = PEDALSTYLE_NONE;
+    m_drawingPedalStyleForStaffN.clear();
+    ScoreDef *scoreDef = score->GetScoreDef();
+    if (scoreDef) {
+        scoreDef->Process(*this);
+    }
+
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode PreparePedalsFunctor::VisitScoreDef(ScoreDef *scoreDef)
+{
+    if (scoreDef->HasPedalStyle()) {
+        m_drawingPedalStyle = scoreDef->GetPedalStyle();
+        m_drawingPedalStyleForStaffN.clear();
+    }
+
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode PreparePedalsFunctor::VisitStaffDef(StaffDef *staffDef)
+{
+    if (staffDef->HasPedalStyle() && staffDef->HasN()) {
+        m_drawingPedalStyleForStaffN[staffDef->GetN()] = staffDef->GetPedalStyle();
     }
 
     return FUNCTOR_CONTINUE;

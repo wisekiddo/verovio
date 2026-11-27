@@ -1160,14 +1160,14 @@ void View::DrawPedalLine(
         endRadius = pedal->GetEnd()->GetDrawingRadius(m_doc);
     }
 
-    const data_PEDALSTYLE form = pedal->GetForm();
+    const data_PEDALSTYLE style = pedal->GetDrawingStyle();
     const bool hasStartEndpoint = (spanningType == SPANNING_START_END) || (spanningType == SPANNING_START);
     const bool hasEndEndpoint = (spanningType == SPANNING_START_END) || (spanningType == SPANNING_END);
     const bool startBounce = hasStartEndpoint && (pedal->GetStartJoint() == PedalLineJoint::Bounce);
     const bool endBounce = hasEndEndpoint && (pedal->GetEndJoint() == PedalLineJoint::Bounce);
     const bool startHook
-        = hasStartEndpoint && !startBounce && (form != PEDALSTYLE_pedline) && (form != PEDALSTYLE_pedstar);
-    const bool endStar = hasEndEndpoint && !endBounce && (form == PEDALSTYLE_pedstar);
+        = hasStartEndpoint && !startBounce && (style != PEDALSTYLE_pedline) && (style != PEDALSTYLE_pedstar);
+    const bool endStar = hasEndEndpoint && !endBounce && (style == PEDALSTYLE_pedstar);
     const bool endHook = hasEndEndpoint && !endBounce && !endStar;
 
     const int unit = m_doc->GetDrawingUnit(staff->m_drawingStaffSize);
@@ -1179,8 +1179,8 @@ void View::DrawPedalLine(
         if (!startBounce) {
             startX -= startRadius - lineWidth / 2;
             // With pedline we need to take into account the initial symbol
-            if ((form == PEDALSTYLE_pedline) || (form == PEDALSTYLE_pedstar)) {
-                startX += m_doc->GetGlyphWidth(SMUFL_E650_keyboardPedalPed, staff->m_drawingStaffSize, false)
+            if ((style == PEDALSTYLE_pedline) || (style == PEDALSTYLE_pedstar)) {
+                startX += m_doc->GetGlyphWidth(pedal->GetPedalGlyph(), staff->m_drawingStaffSize, false)
                     + bracketSize / 2;
             }
         }
@@ -2603,16 +2603,16 @@ void View::DrawPedal(DeviceContext *dc, Pedal *pedal, Measure *measure, System *
 
     dc->StartGraphic(pedal, "", pedal->GetID());
 
-    data_PEDALSTYLE form = pedal->GetPedalForm(m_doc, system);
+    const data_PEDALSTYLE style = pedal->GetDrawingStyle();
 
-    bool drawSymbol = (form != PEDALSTYLE_line);
-    if ((form == PEDALSTYLE_pedline) && (pedal->GetDir() != pedalLog_DIR_down)) drawSymbol = false;
+    bool drawSymbol = (style != PEDALSTYLE_line);
+    if ((style == PEDALSTYLE_pedline) && (pedal->GetDir() != pedalLog_DIR_down)) drawSymbol = false;
 
     // Draw a symbol, if it's not a line
     if (drawSymbol) {
 
         bool bounceStar = true;
-        if (form == PEDALSTYLE_altpedstar) bounceStar = false;
+        if (style == PEDALSTYLE_altpedstar) bounceStar = false;
 
         int drawingX = pedal->GetStart()->GetDrawingX() + pedal->GetStart()->GetDrawingRadius(m_doc);
 

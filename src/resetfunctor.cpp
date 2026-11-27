@@ -412,6 +412,7 @@ FunctorCode ResetDataFunctor::VisitPedal(Pedal *pedal)
 
     pedal->SetEndJoint(PedalLineJoint::None);
     pedal->SetStartJoint(PedalLineJoint::None);
+    pedal->SetDrawingStyle(PEDALSTYLE_NONE);
 
     return FUNCTOR_CONTINUE;
 }

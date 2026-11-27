@@ -619,6 +619,9 @@ public:
      */
     ///@{
     FunctorCode VisitPedal(Pedal *pedal) override;
+    FunctorCode VisitScore(Score *score) override;
+    FunctorCode VisitScoreDef(ScoreDef *scoreDef) override;
+    FunctorCode VisitStaffDef(StaffDef *staffDef) override;
     ///@}
 
 protected:
@@ -637,6 +640,10 @@ private:
     std::map<PedalKey, ActivePedalSegment> m_activePedals;
     // Next auto-generated positive drawingGrpId for continuous pedal chains
     int m_nextGrpId;
+    // The current scoreDef pedal style
+    data_PEDALSTYLE m_drawingPedalStyle;
+    // The current staffDef pedal styles
+    std::map<int, data_PEDALSTYLE> m_drawingPedalStyleForStaffN;
 };
 
 //----------------------------------------------------------------------------
