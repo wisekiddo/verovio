@@ -291,6 +291,10 @@ namespace abc {
         int m_line = 0; // the line of the file it ends on
         std::string m_part; // a part starts here (P:)
         std::vector<Change> m_changes; // said after its last event
+        // what its bar line carries, said at the bar's end (MuseNote RC230): the decorations a bar line can hold, and
+        // the texts (chord symbols, annotations)
+        std::vector<std::string> m_endMarks;
+        std::vector<TextMark> m_endTexts;
 
         bool IsEmpty() const { return m_events.empty() && m_overlays.empty(); }
     };
@@ -1066,7 +1070,7 @@ namespace abc {
         }
         // (a tune with no key has no music: its header never ended)
         if (inHeader) tunes.pop_back();
-        // a jump written after a tune's last note, with no bar line after it
+        // what is written after a tune's last note, with no bar line after it (a jump, a chord symbol: RC230)
         for (Tune &tune : tunes) {
             for (Voice &voice : tune.m_voices) {
                 voice.m_overlay = -1;
@@ -1626,17 +1630,45 @@ namespace abc {
     }
 
     /**
-     * A decoration written after a bar's last note, before its bar line ("... !D.S.! |", "... !coda! |"), is the bar
-     * line's (ABC 2.1, 4.14: decorations may be applied to bar lines): it is said at the end of the bar the line
-     * closes, as the bar's last event's. (Only a jump was: a sign or a fermata waited for the next note, in the next
-     * bar, and a coda at the end of an ending's first bar divided the ending: MuseNote RC61)
+     * Whether a decoration can stand at a bar line, by its time: a jump or a sign, a fermata, a breath mark, a dynamic,
+     * a hairpin's start or end, the end of a trill's line. The others are a note's own (an articulation, an ornament, a
+     * fingering, a bowing)
+     */
+    static bool IsBarLineMark(const std::string &name)
+    {
+        static const std::set<std::string> names = { "segno", "coda", "D.S.", "D.C.", "dacoda", "dacapo", "fine",
+            "fermata", "invertedfermata", "breath", "pppp", "ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "ffff", "sfz",
+            "<(", "crescendo(", ">(", "diminuendo(", "<)", "crescendo)", ">)", "diminuendo)", "trill)" };
+        return names.contains(name);
+    }
+
+    /**
+     * What waits for a note when a bar line comes, written after the bar's last note ("... !D.S.! |", "... "G7"y |",
+     * "... "^text" |"), is the bar line's: decorations "may be applied to notes, rests, note groups, and bar lines", one
+     * to be typeset between notes goes on the spacer "y" (ABC 2.1, 4.14), and an annotation stands by "the following
+     * note, rest or bar line" (4.19). It is said at the end of the bar the line closes, by its time: a decoration a bar
+     * line can hold, and the texts. A decoration that is a note's own stays on the bar's last event. A bar line that
+     * closes no music passes it all on to the next note. (Every decoration went on the bar's last event, at that
+     * event's start, and a text waited for the next bar's first note, or was lost at the tune's end: MuseNote RC230.
+     * Before that, only a jump went on the last event: a sign or a fermata waited for the next note, in the next bar,
+     * and a coda at the end of an ending's first bar divided the ending: MuseNote RC61)
      */
     void Reader::MarksAtBarEnd(Voice &voice)
     {
         std::vector<Event> &events = voice.Events();
-        if (events.empty() || voice.m_marks.empty()) return;
-        for (const std::string &name : voice.m_marks) events.back().m_marks.push_back(name);
+        if (events.empty() || (voice.m_marks.empty() && voice.m_texts.empty())) return;
+        Bar &bar = voice.Current();
+        for (const std::string &name : voice.m_marks) {
+            if (IsBarLineMark(name)) {
+                bar.m_endMarks.push_back(name);
+            }
+            else {
+                events.back().m_marks.push_back(name);
+            }
+        }
         voice.m_marks.clear();
+        for (const TextMark &text : voice.m_texts) bar.m_endTexts.push_back(text);
+        voice.m_texts.clear();
     }
 
     /** Ends the voice's bar with [sign] on its right, and begins the next one */
@@ -2351,7 +2383,10 @@ namespace {
         int m_tupletCount = 0;
     };
 
-    /** An event where it stands in the score: for what hangs on it */
+    /**
+     * An event where it stands in the score, for what hangs on it; or a bar's end, for what its bar line carries (no
+     * event: MuseNote RC230)
+     */
     struct Placed {
         const abc::Event *m_event = NULL;
         Measure *m_measure = NULL;
@@ -2359,6 +2394,9 @@ namespace {
         LayerElement *m_last = NULL;
         std::vector<Note *> m_firstNotes; // by head
         std::vector<Note *> m_lastNotes;
+        const abc::Bar *m_bar = NULL; // a bar's end: the bar
+        double m_tstamp = 0; // where it ends, in beats of its meter from 1 (MEI's @tstamp)
+        int m_staff = 0; // the voice's staff
     };
 
     struct StaffPlan {
@@ -2389,6 +2427,10 @@ namespace {
         void Nest(Layer *layer, std::vector<Atom> &atoms);
         void Hang(abc::Tune &tune, std::vector<Placed> &placed);
         void Decorate(abc::Tune &tune, const Placed &at, const std::string &name);
+        void Say(const Placed &at, const abc::TextMark &said);
+        void Anchor(Object *element, const Placed &at);
+        void EndAt(Object *line, const Placed &at);
+        double BarEnd(const std::vector<abc::Event> &events, const abc::Meter &meter) const;
         KeySig *KeySigOf(const abc::Key &key);
         MeterSig *MeterSigOf(const abc::Meter &meter);
         vrv::Clef *ClefOf(const abc::Clef &clef);
@@ -2404,6 +2446,7 @@ namespace {
         abc::Meter m_meter; // the meter where the tune is being written
         // what waits for its end
         std::map<std::string, ControlElement *> m_open; // a trill's line, a hairpin: by what closes it
+        std::map<const Measure *, int> m_measureIndex; // each measure's place in the score: a line's end counts them
         // where a repeat end with no start goes back to (ABC 2.1, 4.8)
         Measure *m_repeatsFrom = NULL;
         bool m_repeatsFromNext = false;
@@ -3173,12 +3216,95 @@ namespace {
         }
     }
 
-    /** A decoration at an event, by its name (ABC 2.1, 4.14) */
+    /**
+     * Where a bar of [events] ends, in beats of [meter] counted from 1 (MEI's @tstamp, as the MusicXML reader places a
+     * direction after a bar's last note): their time as the layer lays them out (FillLayer, Nest). An event takes its
+     * written length (one of no length is written a quarter), a tuplet's events the tuplet's time, and a whole bar's
+     * rest the meter's length; a grace note takes none. The beat is the meter's unit, a quarter where it has none
+     */
+    double Writer::BarEnd(const std::vector<abc::Event> &events, const abc::Meter &meter) const
+    {
+        abc::Len time;
+        int inTuplet = 0; // the events the tuplet still holds
+        abc::Len scale(1, 1);
+        for (const abc::Event &event : events) {
+            if (event.m_grace) continue;
+            if ((event.m_kind == abc::EventKind::BarRest) || (event.m_kind == abc::EventKind::BarSpace)) {
+                time = time + meter.Length();
+                continue;
+            }
+            if (event.m_tupletNum) {
+                inTuplet = event.m_tupletCount;
+                scale = abc::Len(event.m_tupletBase, event.m_tupletNum);
+            }
+            const abc::Len length = event.m_stemless ? abc::Len(1, 4) : event.m_length;
+            time = time + ((inTuplet > 0) ? length * scale : length);
+            if (inTuplet > 0) --inTuplet;
+        }
+        const int unit = (meter.m_unit > 0) ? meter.m_unit : 4;
+        return static_cast<double>(time.n * unit) / static_cast<double>(time.d) + 1.0;
+    }
+
+    /** Where [element] stands: on [at]'s first piece, or at a bar's end, by its time on the voice's staff (RC230) */
+    void Writer::Anchor(Object *element, const Placed &at)
+    {
+        TimePointInterface *point = element->GetTimePointInterface();
+        assert(point);
+        if (at.m_first) {
+            point->SetStartid("#" + at.m_first->GetID());
+        }
+        else {
+            point->SetTstamp(at.m_tstamp);
+            point->SetStaff({ at.m_staff });
+        }
+    }
+
+    /**
+     * Where the [line] (a hairpin, a trill's line) ends: at [at]'s last piece, or at a bar's end, by its time, counted
+     * in measures from the measure the line starts in (RC230)
+     */
+    void Writer::EndAt(Object *line, const Placed &at)
+    {
+        TimeSpanningInterface *span = line->GetTimeSpanningInterface();
+        assert(span);
+        if (at.m_last) {
+            span->SetEndid("#" + at.m_last->GetID());
+            return;
+        }
+        // (a line is made in the measure of its start, and every measure is counted as it is made)
+        const Measure *start = vrv_cast<Measure *>(line->GetParent());
+        span->SetTstamp2({ m_measureIndex.at(at.m_measure) - m_measureIndex.at(start), at.m_tstamp });
+    }
+
+    /** A text at [at]: a chord symbol, or an annotation above or below */
+    void Writer::Say(const Placed &at, const abc::TextMark &said)
+    {
+        Text *text = new Text();
+        text->SetText(UTF8to32(said.m_text));
+        ControlElement *element = NULL;
+        if (!said.m_place) {
+            element = new Harm();
+        }
+        else {
+            Dir *dir = new Dir();
+            dir->SetPlace((said.m_place == '_') ? STAFFREL_below : STAFFREL_above);
+            element = dir;
+        }
+        this->Anchor(element, at);
+        element->AddChild(text);
+        at.m_measure->AddChild(element);
+    }
+
+    /**
+     * A decoration at an event, by its name (ABC 2.1, 4.14); or at a bar's end, by its time, where only what a bar line
+     * can hold comes (Reader::MarksAtBarEnd; MuseNote RC230)
+     */
     void Writer::Decorate(abc::Tune &tune, const Placed &at, const std::string &name)
     {
-        if (!at.m_first) return;
-        const std::string ref = "#" + at.m_first->GetID();
-        const bool isNote = at.m_first->Is({ NOTE, CHORD });
+        if (!at.m_first && !at.m_bar) return;
+        assert(at.m_first || abc::IsBarLineMark(name));
+        const std::string ref = at.m_first ? "#" + at.m_first->GetID() : "";
+        const bool isNote = at.m_first && at.m_first->Is({ NOTE, CHORD });
         const auto artic = [&](data_ARTICULATION articulation) {
             if (!isNote) return;
             Artic *element = vrv_cast<Artic *>(at.m_first->GetChild(0, ARTIC));
@@ -3238,7 +3364,7 @@ namespace {
         }
         else if (name == "trill)") {
             if (m_open.contains(name)) {
-                vrv_cast<Trill *>(m_open[name])->SetEndid("#" + at.m_last->GetID());
+                this->EndAt(m_open[name], at);
                 m_open.erase(name);
             }
         }
@@ -3273,7 +3399,7 @@ namespace {
         }
         else if ((name == "fermata") || (name == "invertedfermata")) {
             Fermata *fermata = new Fermata();
-            fermata->SetStartid(ref);
+            this->Anchor(fermata, at);
             if (name == "invertedfermata") {
                 fermata->SetForm(fermataVis_FORM_inv);
                 fermata->SetPlace(STAFFREL_below);
@@ -3293,12 +3419,12 @@ namespace {
         }
         else if (name == "breath") {
             Breath *breath = new Breath();
-            breath->SetStartid(ref);
+            this->Anchor(breath, at);
             control(breath);
         }
         else if (dynamics.contains(name)) {
             Dynam *dynam = new Dynam();
-            dynam->SetStartid(ref);
+            this->Anchor(dynam, at);
             Text *text = new Text();
             text->SetText(UTF8to32(name));
             dynam->AddChild(text);
@@ -3307,7 +3433,7 @@ namespace {
         else if ((name == "<(") || (name == "crescendo(") || (name == ">(") || (name == "diminuendo(")) {
             const bool isCres = (name == "<(") || (name == "crescendo(");
             Hairpin *hairpin = new Hairpin();
-            hairpin->SetStartid(ref);
+            this->Anchor(hairpin, at);
             hairpin->SetForm(isCres ? hairpinLog_FORM_cres : hairpinLog_FORM_dim);
             m_open[isCres ? "cres" : "dim"] = hairpin;
             control(hairpin);
@@ -3315,14 +3441,14 @@ namespace {
         else if ((name == "<)") || (name == "crescendo)") || (name == ">)") || (name == "diminuendo)")) {
             const std::string which = ((name == "<)") || (name == "crescendo)")) ? "cres" : "dim";
             if (m_open.contains(which)) {
-                vrv_cast<Hairpin *>(m_open[which])->SetEndid("#" + at.m_last->GetID());
+                this->EndAt(m_open[which], at);
                 m_open.erase(which);
             }
         }
         else if ((name == "segno") || (name == "coda") || (name == "D.S.") || (name == "D.C.") || (name == "dacapo")
             || (name == "fine")) {
             RepeatMark *mark = new RepeatMark();
-            mark->SetStartid(ref);
+            this->Anchor(mark, at);
             mark->SetFunc((name == "segno")
                     ? repeatMarkLog_FUNC_segno
                     : (name == "coda") ? repeatMarkLog_FUNC_coda
@@ -3334,7 +3460,7 @@ namespace {
         else if (name == "dacoda") {
             // "To Coda": a direction typed as the readers type it, which the order of play goes by
             Dir *dir = new Dir();
-            dir->SetStartid(ref);
+            this->Anchor(dir, at);
             dir->SetType("tocoda");
             Text *text = new Text();
             text->SetText(UTF8to32("To Coda"));
@@ -3348,12 +3474,20 @@ namespace {
         }
     }
 
-    /** What hangs on the events of one voice, in the order they are played: ties, slurs, decorations and texts */
+    /**
+     * What hangs on the events of one voice, in the order they are played: ties, slurs, decorations and texts; and at a
+     * bar's end, what its bar line carries (MuseNote RC230)
+     */
     void Writer::Hang(abc::Tune &tune, std::vector<Placed> &placed)
     {
         std::vector<Slur *> slurs;
         for (size_t i = 0; i < placed.size(); ++i) {
             const Placed &at = placed[i];
+            if (at.m_bar) {
+                for (const std::string &name : at.m_bar->m_endMarks) this->Decorate(tune, at, name);
+                for (const abc::TextMark &said : at.m_bar->m_endTexts) this->Say(at, said);
+                continue;
+            }
             const abc::Event &event = *at.m_event;
             if (!at.m_first) continue;
             // ties: to the next note of that pitch, when the next event that is no grace note holds one. The same pitch
@@ -3362,6 +3496,8 @@ namespace {
             for (size_t head = 0; head < event.m_heads.size(); ++head) {
                 if (!event.m_heads[head].m_tie || event.m_grace || (head >= at.m_lastNotes.size())) continue;
                 for (size_t j = i + 1; j < placed.size(); ++j) {
+                    // (a bar's end is no event)
+                    if (placed[j].m_bar) continue;
                     const abc::Event &after = *placed[j].m_event;
                     if (after.m_grace) continue;
                     for (size_t other = 0; other < after.m_heads.size(); ++other) {
@@ -3408,23 +3544,7 @@ namespace {
                 reh->AddChild(text);
                 at.m_measure->AddChild(reh);
             }
-            for (const abc::TextMark &said : event.m_texts) {
-                Text *text = new Text();
-                text->SetText(UTF8to32(said.m_text));
-                if (!said.m_place) {
-                    Harm *harm = new Harm();
-                    harm->SetStartid("#" + at.m_first->GetID());
-                    harm->AddChild(text);
-                    at.m_measure->AddChild(harm);
-                }
-                else {
-                    Dir *dir = new Dir();
-                    dir->SetStartid("#" + at.m_first->GetID());
-                    dir->SetPlace((said.m_place == '_') ? STAFFREL_below : STAFFREL_above);
-                    dir->AddChild(text);
-                    at.m_measure->AddChild(dir);
-                }
-            }
+            for (const abc::TextMark &said : event.m_texts) this->Say(at, said);
         }
         // a slur that never ends is none
         for (Slur *slur : slurs) {
@@ -3449,6 +3569,7 @@ namespace {
         m_clefs.clear();
         for (const abc::Voice &voice : tune.m_voices) m_clefs.push_back(voice.m_clef);
         m_open.clear();
+        m_measureIndex.clear();
         m_meter = tune.m_firstMeter;
         m_repeatsFrom = NULL;
         m_repeatsFromNext = false;
@@ -3566,6 +3687,7 @@ namespace {
             // (No number: the file gives none, and a stored score's marks know a bar of an ABC tune by its notes,
             // as the scores read before were written. A number made up here would lose every one of them)
             Measure *measure = new Measure();
+            m_measureIndex[measure] = static_cast<int>(m);
             if (left != BARRENDITION_NONE) measure->SetLeft(left);
             if (right != BARRENDITION_NONE) measure->SetRight(right);
             this->ImplyRepeatStart(measure, holder != section);
@@ -3594,6 +3716,15 @@ namespace {
                     if (m >= tune.m_voices[v].m_bars.size()) continue;
                     const abc::Bar &bar = tune.m_voices[v].m_bars[m];
                     this->FillLayer(tune, v, bar.m_events, layer, measure, k == 0, placed[v]);
+                    // what its bar line carries, at the bar's end, by its time (RC230)
+                    if (!bar.m_endMarks.empty() || !bar.m_endTexts.empty()) {
+                        Placed end;
+                        end.m_measure = measure;
+                        end.m_bar = &bar;
+                        end.m_tstamp = this->BarEnd(bar.m_events, m_meter);
+                        end.m_staff = static_cast<int>(s) + 1;
+                        placed[v].push_back(end);
+                    }
                     for (const std::vector<abc::Event> &overlay : bar.m_overlays) overlays.push_back(&overlay);
                 }
                 // the voices written over the bar with "&": a layer each, after the staff's own
