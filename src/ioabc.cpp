@@ -343,6 +343,8 @@ namespace abc {
         int m_startTimes = 2; // how often the repeat that has started is played, by its start's colons
         std::string m_partLabel; // the name of a part that starts at the next event
         std::vector<EventRef> m_lineEvents; // the notes of its last line of music
+        int m_lineBar = 0; // the bar that line began in: its words and symbols count their bar lines from it
+        int m_lineOf = -1; // the line of the file that line is on
         bool m_lineDone = false; // words were set under that line
         size_t m_lyricAt = 0;
         int m_lyricBar = -1; // the bar the last syllable set stands in
@@ -1856,16 +1858,28 @@ namespace abc {
         if ((i < code.size()) && IsDigit(code[i])) this->Ending(voice, code, i);
     }
 
+    /**
+     * A line of music begins for [voice] on the file's [line]: at the line's start, for the voice it begins in, and
+     * where the line goes on in another voice ("[V:2]"), once a line. Its notes from there and the bar it is in are
+     * what a line of words or of symbols after it is set under, and its verses count from the first. (Only the voice
+     * the line began in was begun: a voice that went on in a line after another kept the notes of its line before;
+     * and a line of words counted its bar lines from its first note's bar, not from the bar the line began in:
+     * MuseNote RC233)
+     */
+    static void BeginLine(Voice &voice, int line)
+    {
+        if (voice.m_lineOf == line) return;
+        voice.m_lineOf = line;
+        voice.m_lineEvents.clear();
+        voice.m_lineBar = static_cast<int>(voice.m_bars.size()) - 1;
+        voice.m_verse = 0;
+        voice.m_breaksBeam = true;
+    }
+
     void Reader::Music(Tune &tune, const std::string &code, int line)
     {
         bool endsLine = true;
-        {
-            // a voice's notes of this line are what a line of words after it is set under
-            Voice &voice = this->Current(tune);
-            voice.m_lineEvents.clear();
-            voice.m_verse = 0;
-            voice.m_breaksBeam = true;
-        }
+        BeginLine(this->Current(tune), line);
         size_t i = 0;
         while (i < code.size()) {
             Voice &voice = this->Current(tune);
@@ -1904,7 +1918,9 @@ namespace abc {
                 // a field in the music: to its "]", or to the end of the line where it has none
                 const size_t end = code.find(']', i);
                 const std::string value = code.substr(i + 3, (end == std::string::npos) ? std::string::npos : end - i - 3);
+                const int before = tune.m_current;
                 this->BodyField(tune, next, value, line);
+                if ((next == 'V') && (tune.m_current != before)) BeginLine(this->Current(tune), line);
                 i = (end == std::string::npos) ? code.size() : end + 1;
             }
             else if (c == '[') {
@@ -2233,10 +2249,12 @@ namespace abc {
             }
             else if (c == '|') {
                 if (!syllable.empty()) place(false);
-                // On to the first note of the bar after the one the last syllable stands in (a syllable held past
-                // its bar's end does not carry the words into the next bar but one)
+                // On to the first note of the bar after the one the last syllable stands in, or, before any, after
+                // the bar the line of music began in (a syllable held past its bar's end does not carry the words
+                // into the next bar but one). (Before any syllable, the bar of the line's first note was counted
+                // from: under a line that begins with bars of rests, the words came a bar or more late: RC233)
                 if (!voice.m_lineEvents.empty()) {
-                    const int bar = (voice.m_lyricBar >= 0) ? voice.m_lyricBar : voice.m_lineEvents.front().m_bar;
+                    const int bar = (voice.m_lyricBar >= 0) ? voice.m_lyricBar : voice.m_lineBar;
                     voice.m_lyricAt = 0;
                     while ((voice.m_lyricAt < voice.m_lineEvents.size())
                         && (voice.m_lineEvents[voice.m_lyricAt].m_bar <= bar)) {
@@ -2252,13 +2270,23 @@ namespace abc {
         if (!syllable.empty()) place(false);
     }
 
-    /** s: a line of symbols under the voice's last line of music: decorations and texts, a note each, "*" for none */
+    /**
+     * s: a line of symbols under the voice's last line of music: decorations and texts, a note each, "*" for none, and
+     * "|" on to the next bar, by the alignment rules of lyrics (ABC 2.1, 4.15; 5.1). (A "|" before the first symbol,
+     * or after one that passed no note, went unheard: the symbols came a bar or more early: MuseNote RC233)
+     */
     void Reader::SymbolLine(Tune &tune, const std::string &raw)
     {
         Voice &voice = this->Current(tune);
         std::string text = raw;
         size_t at = 0;
         size_t i = 0;
+        // the bar the line stands in: the bar its line of music began in, then each note passed and each "|"
+        int bar = voice.m_lineBar;
+        const auto pass = [&]() {
+            if (at < voice.m_lineEvents.size()) bar = voice.m_lineEvents[at].m_bar;
+            ++at;
+        };
         const auto target = [&]() -> Event * {
             if (at >= voice.m_lineEvents.size()) return NULL;
             return this->EventAt(voice, voice.m_lineEvents[at]);
@@ -2267,14 +2295,12 @@ namespace abc {
             const char c = text[i];
             if (c == '%') break;
             if (c == '*') {
-                ++at;
+                pass();
                 ++i;
             }
             else if (c == '|') {
-                if ((at > 0) && (at <= voice.m_lineEvents.size())) {
-                    const int bar = voice.m_lineEvents[at - 1].m_bar;
-                    while ((at < voice.m_lineEvents.size()) && (voice.m_lineEvents[at].m_bar <= bar)) ++at;
-                }
+                while ((at < voice.m_lineEvents.size()) && (voice.m_lineEvents[at].m_bar <= bar)) ++at;
+                ++bar;
                 ++i;
             }
             else if ((c == '"') || (c == tune.m_decoration)) {
@@ -2296,7 +2322,7 @@ namespace abc {
                         event->m_marks.push_back(text.substr(i + 1, end - i - 1));
                     }
                 }
-                ++at;
+                pass();
                 i = end + 1;
             }
             else {
