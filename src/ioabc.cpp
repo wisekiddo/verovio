@@ -2469,7 +2469,7 @@ namespace {
         std::vector<GroupPlan> m_groups;
         std::vector<std::pair<int, int>> m_voicePlace; // each voice's staff and layer, from 1
         std::vector<abc::Clef> m_clefs; // each voice's clef where it is being written
-        abc::Meter m_meter; // the meter where the tune is being written
+        std::vector<abc::Meter> m_meters; // each voice's meter where the tune is being written
         // what waits for its end
         std::map<std::string, ControlElement *> m_open; // a trill's line, a hairpin: by what closes it
         std::map<const Measure *, int> m_measureIndex; // each measure's place in the score: a line's end counts them
@@ -2940,7 +2940,7 @@ namespace {
                 if (event.m_kind == abc::EventKind::BarSpace) {
                     // An unseen bar takes the meter's time: said by spaces of that length, where a meter is known
                     // (an empty bar that says nothing takes none)
-                    const abc::Len length = m_meter.Length();
+                    const abc::Len length = m_meters.at(voiceIndex).Length();
                     if (!length.IsZero()) {
                         for (const auto &[duration, dots] : Pieces(length)) {
                             Space *space = new Space();
@@ -3596,7 +3596,7 @@ namespace {
         for (const abc::Voice &voice : tune.m_voices) m_clefs.push_back(voice.m_clef);
         m_open.clear();
         m_measureIndex.clear();
-        m_meter = tune.m_firstMeter;
+        m_meters.assign(tune.m_voices.size(), tune.m_firstMeter);
         m_repeatsFrom = NULL;
         m_repeatsFromNext = false;
         m_hasRepeatStart = false;
@@ -3676,19 +3676,19 @@ namespace {
                     isFirstSaid = false;
                 }
             }
-            // what changes at the bar's start, for every staff: the meter, and in a tune of one staff the key
+            // What changes at the bar's start: the meter, and in a tune of one staff the key. A meter is the voice's
+            // it is said in, and so its staff's: an inline field "should be repeated in every voice to which" it applies
+            // (ABC 2.1, 7.3). Said alike in every voice, it is the score's. (A meter said in one voice was every
+            // staff's: MuseNote RC220)
             ScoreDef *scoreDef = NULL;
+            std::vector<std::pair<size_t, abc::Meter>> meters; // each voice that says a meter here, and the meter
             for (size_t v = 0; v < tune.m_voices.size(); ++v) {
                 const abc::Voice &voice = tune.m_voices[v];
                 if ((m >= voice.m_bars.size()) || voice.m_bars[m].m_events.empty()) continue;
                 for (const abc::Change &change : voice.m_bars[m].m_events.front().m_changes) {
                     if (change.m_kind == abc::Change::METER) {
-                        if (!scoreDef) scoreDef = new ScoreDef();
-                        if (scoreDef->FindDescendantByType(METERSIG)) continue;
-                        m_meter = change.m_meter;
-                        MeterSig *meterSig = this->MeterSigOf(change.m_meter);
-                        meterSig->IsAttribute(true);
-                        scoreDef->AddChild(meterSig);
+                        // (two at one note of a voice: the first)
+                        if (meters.empty() || (meters.back().first != v)) meters.push_back({ v, change.m_meter });
                     }
                     else if ((change.m_kind == abc::Change::KEY) && (m_staves.size() == 1)) {
                         if (!scoreDef) scoreDef = new ScoreDef();
@@ -3696,6 +3696,40 @@ namespace {
                         KeySig *keySig = this->KeySigOf(change.m_key);
                         if (change.m_key.m_standard) keySig->IsAttribute(true);
                         scoreDef->AddChild(keySig);
+                    }
+                }
+            }
+            if (!meters.empty()) {
+                if (!scoreDef) scoreDef = new ScoreDef();
+                const auto same = [](const abc::Meter &a, const abc::Meter &b) {
+                    return (a.m_counts == b.m_counts) && (a.m_unit == b.m_unit) && (a.m_sym == b.m_sym);
+                };
+                bool everyVoice = (meters.size() == tune.m_voices.size());
+                for (const auto &[v, meter] : meters) everyVoice = everyVoice && same(meter, meters.front().second);
+                if (everyVoice) {
+                    MeterSig *meterSig = this->MeterSigOf(meters.front().second);
+                    meterSig->IsAttribute(true);
+                    scoreDef->AddChild(meterSig);
+                    for (abc::Meter &meter : m_meters) meter = meters.front().second;
+                }
+                else {
+                    StaffGrp *staffGrp = new StaffGrp();
+                    scoreDef->AddChild(staffGrp);
+                    std::set<int> staves;
+                    for (const auto &[v, meter] : meters) {
+                        // (two voices of one staff that say a meter: the first's)
+                        const int n = m_voicePlace.at(v).first;
+                        if (!staves.insert(n).second) continue;
+                        StaffDef *staffDef = new StaffDef();
+                        staffDef->SetN(n);
+                        MeterSig *meterSig = this->MeterSigOf(meter);
+                        meterSig->IsAttribute(true);
+                        staffDef->AddChild(meterSig);
+                        staffGrp->AddChild(staffDef);
+                        // (a staff has one meter: every voice of it takes it)
+                        for (size_t other = 0; other < m_meters.size(); ++other) {
+                            if (m_voicePlace.at(other).first == n) m_meters.at(other) = meter;
+                        }
                     }
                 }
             }
@@ -3747,7 +3781,7 @@ namespace {
                         Placed end;
                         end.m_measure = measure;
                         end.m_bar = &bar;
-                        end.m_tstamp = this->BarEnd(bar.m_events, m_meter);
+                        end.m_tstamp = this->BarEnd(bar.m_events, m_meters.at(v));
                         end.m_staff = static_cast<int>(s) + 1;
                         placed[v].push_back(end);
                     }
