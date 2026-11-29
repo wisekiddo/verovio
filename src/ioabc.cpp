@@ -3766,7 +3766,16 @@ namespace {
             if (!hasTempo && tune.m_tempo.m_said) {
                 Tempo *tempo = this->TempoOf(tune.m_tempo);
                 tempo->SetTstamp(1);
-                measure->AddChild(tempo);
+                // before the first bar's own tempos: one the tune says before its first note changes the header's
+                // there, and of two tempos at one time the later plays. (The header's was written after them, and
+                // played over them: MuseNote RC246)
+                Object *own = measure->GetChild(0, TEMPO);
+                if (own) {
+                    measure->InsertBefore(own, tempo);
+                }
+                else {
+                    measure->AddChild(tempo);
+                }
                 hasTempo = true;
             }
             // An ending ends at a bar line that is more than a plain one, or where the next one starts
