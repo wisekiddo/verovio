@@ -2989,6 +2989,103 @@ subcase (it fails on tb.18); no output of the parity set changes.
 
 **Upstream status**: not offered.
 
+### 176. A syllable is boxed as it is drawn (tb.72)
+
+MuseNote plan V3_2_0_109 (root cause RC203, finding W182). Ours: the ink bounds are our port of a09acec80 (tb.61);
+upstream's develop has the same measure.
+
+- **The cause.** A syllable is drawn with its vertical box deactivated (lyric lines are spaced by the staff alignment),
+  and the SVG writer takes its box's height from ink bounds `View::DrawSyl` stores. It measured the syllable's text with
+  `DeviceContext::GetTextExtent` in the text font: each `_` as the font's underscore (Times at the lyric size, 405: 50
+  units below the baseline). `View::DrawLyricString` draws each `_` as the elision glyph in the music font at the music
+  size (Bravura U+E551 at 720: 103 below). So a syllable drawn only as the mark was boxed over half of it (step 1: 135 in
+  10 songs; 187 with words and a mark, in 41). And a syllable with `@con="b"` draws the mark after its text with its box
+  drawing deactivated, so that lyric spacing does not count it twice: an empty syllable so (an elision written between
+  empty texts, The Girl From Ipanema's) had no extent and no box.
+- **The fix.** `View::GetLyricStringExtent` measures a lyric string as `DrawLyricString` draws it: the text up to each
+  `_` in the current font, each `_` as the elision glyph at the music size. With `lyricElision: unicode` the undertie is
+  drawn in the text, and the text font's metrics lack it (the engine measures it as an `o`, above the line): the
+  underscore stands for it, below the line, as before. `DrawSyl` stores the text's ink bounds so, and a connector's
+  mark's bounds after the text (`Syl::SetDrawingConnectorInkBounds`, the mark measured as the string `_`). The SVG
+  writer boxes a syllable over its text and its mark; its text's box covers its text, the marks it draws included.
+- **What it changes.** The boxes of syllables that draw an elision mark, in the SVG only. No layout: lyric spacing
+  does not read them. No MEI, MIDI, timemap, pitch map or id.
+- **Left as it was.** Lyric spacing; the undertie's measure in unicode mode.
+
+**Gate of tb.72** (patches 174 to 176, MuseNote plan V3_2_0_109 and its amendment 1, on tb.71; built and gated on
+tb.70 first, then rebased, the same diff, 2026-11-30 and 12-01). Native: the suite, 643 cases (257,349 assertions),
+and under ASan, integer-divide-by-zero and signed-integer-overflow 642 (257,332), no report;
+`test_tb72_boxes_renders_engine.cpp`'s nine cases: eight fail on tb.70, 63 assertions, and the ninth (RC255) runs
+under macOS's `leaks --atExit`, 630 leaks on tb.70 and none on tb.72; each of the 20 parts undone fails a case of its
+fix (`DrawBeamSpan` drawing only is neutral: undone, it computes the same again). Render history, every song of
+MuseNote's corpus (3,198) at its reader's four widths (21,175 pages), each page drawn twice with boxes on and twice
+off: no box moves, no second drawing differs, and the boxes-off drawing is the boxes-on one without its boxes (tb.70,
+on 1,066 of the songs: boxes moved in 387 song-widths). Under ASan, 319 songs' pages drawn in order, reversed and in
+order again: no report. Parity against tb.71: 26,951 outputs, 3,295 SVGs differ and nothing else (seeded ids 3,788 of
+3,788; every input reads back from its MEI, 4,182): boxes of elements drawn in parts (174), stems, beams and their
+boxes (175), syllables' boxes (176); in 5 songs with beams over barlines, page 1's lines drawn at other heights, 175
+alone. The reader's switch: every song drawn as loaded. The locator gate: 0 failures. MuseSync's 24 starters: the
+same. The lyric gate: no song with more or fewer words over each other. The taps of MuseNote's V3_2_0_92: none worse.
+
+### 175. A beam over a barline is computed before its line's stems are drawn, and the coordinates it adds are its own (tb.72)
+
+MuseNote plan V3_2_0_109 (root causes RC252 and RC255, findings W180 and W232, the latter by amendment 1). Ours:
+upstream's develop has the same code.
+
+- **The cause, RC252.** A beam over a barline (`beamSpan`) sets its notes' stem lengths when its segment for a line is
+  computed (`BeamSpanSegment::CalcBeam`). `View::DrawMeasureChildren` computed, before a bar's staves were drawn, the
+  segments of the beamSpans that bar holds, on their own line, from the coordinates the drawing before had left (no
+  reset, none taken again from the beamSpan). A segment on a later line was computed only by `View::DrawBeamSpan`, at
+  that line's end, after its stems were drawn. So each drawing drew those stems at the lengths the drawing before had
+  set, and the beam as computed then. With boxes on, `Page::LayOut` ends with a drawing for the boxes, so the first SVG
+  had the layout's final lengths; with boxes off (MuseNote's library previews), the first SVG drew the lengths of the
+  layout's last drawing, made before `AdjustYPos` and `AlignSystems` moved the lines (step 1: Killing Me Softly, 52
+  stems at five sizes, each a unit off its beam, every one on a later line of its beamSpan; the case's beam over a whole
+  line: 180 to 630 units off, at every width).
+- **The cause, RC255.** `BeamSpanSegment::AppendSpanningCoordinates` stretches a segment that crosses a line to the
+  line's end or start with one or two coordinates, `new BeamElementCoord` copies of its first or last, and nothing
+  freed them: `BeamSegment::Reset` and its destructor empty the list (`ClearCoordRefs`, whose comment said it deletes),
+  and delete none. Each drawing of such a segment leaked them (the case under `leaks --atExit`: 630 leaks on tb.70).
+- **The fix.** `View::DrawSystem` computes, before its bars, every segment the line draws, as `DrawBeamSpan` computed
+  it: reset, its coordinates taken from the beamSpan, the beam computed, the stretching coordinates added. It finds the
+  beamSpans where the line's drawing list does: in its bars, and in its staves' spanning elements
+  (`Staff::m_timeSpanningElements`, which hold those from a line before too). `DrawBeamSpan` only draws a segment so
+  computed, and `DrawMeasureChildren` no longer computes (run again on the computed coordinates, it took the stretching
+  ones back to their notes). The segment owns the coordinates it adds (`m_spanningCoords`), freed when they are added
+  again and with the segment; `ClearCoordRefs`' comment says what it does.
+- **What it changes.** The stems of beams over a barline on a page's first drawing with boxes off: each drawing draws
+  them at the lengths it computes, the layout's own drawings included. No MEI, MIDI, timemap, pitch map or id.
+- **Left as it was.** `AdjustCrossStaffYPosFunctor` still computes a line's segments again, after `AdjustYPos`, on the
+  coordinates the last drawing left; the drawing after computes them anew.
+
+### 174. Each part of an element drawn in parts is boxed when it is drawn (tb.72)
+
+MuseNote plan V3_2_0_109 (root cause RC251, finding W92). Ours: upstream's develop has the same code.
+
+- **The cause.** `View::DrawControlElement` opens the group of a tie, slur, phrase, hairpin, octave, gliss, lv,
+  bracketSpan, beamSpan, score annotation or pitch inflection in its start bar, and closed it at once with its box
+  (`SvgDeviceContext::EndGraphic` writes a floating element's box from its current positioner). Its parts are drawn
+  later, at their lines' ends (`View::DrawTimeSpanningElement`): the first into that placeholder, closed with
+  `EndResumedGraphic`, which writes no box; each later one in a group of its own, with its box. So the first part's box
+  was whatever positioner the element's last drawing had left current: its last part's on another line, one on another
+  page, one from before the page was laid out as drawn (step 1: 4,382 of 4,382 elements drawn in parts on round 2's
+  pages, in 1,752 songs; Alabama Jubilee's tie drawn at x 7,524 boxed at the next line's x 663). An ending (a volta)
+  is drawn in parts the same way, its placeholder opened by `View::DrawSystemElement` and its parts drawn by
+  `View::DrawEnding` (found by the plan's render-history gate: on the patched engine before it, only endings' boxes
+  still moved from a page's first drawing to its second, 63 song-widths in 60 songs).
+- **The fix.** The placeholder closes with no box (no view, as the SVG writer closes its own box groups), and each
+  function that draws a part closes its group with `EndGraphic` either way: a part drawn into the placeholder writes
+  its box there, from the positioner `DrawTimeSpanningElement` set for it just before. An ending likewise
+  (`DrawSystemElement`'s placeholder, `DrawEnding`'s close). An element drawn on several
+  staves has a box for each staff's first part in its placeholder, as each later part has its own group and box. A
+  dir's, dynam's, tempo's, pedal's, trill's, figure's or syllable's extender still ends with `EndResumedGraphic`: their
+  groups were drawn, and boxed, by their own functions.
+- **What it changes.** The first parts' boxes of elements drawn in parts, and the box of an element never drawn (none
+  now; a stale one before). The SVG only, its groups and ids kept. No MEI, MIDI, timemap, pitch map or id.
+- **Left as it was.** `DrawControlElement`'s list names FIGURE, which is `F`, a text element and never a control
+  element: inert, as before. An ending drawn over several staff groups is boxed, in each part, over its last group's
+  bracket, as its later parts were.
+
 ### 173. A meter change in the voice it is said in (tb.71)
 
 MuseNote plan V3_2_0_110 (root cause RC220, finding W195). Ours: the fork's own ABC reader (patch 58; upstream's is
