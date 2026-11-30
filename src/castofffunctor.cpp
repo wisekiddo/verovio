@@ -342,28 +342,32 @@ FunctorCode CastOffSystemsFunctor::VisitSystem(System *system)
 
 int CastOffSystemsFunctor::CalcScoreDefEnd(const std::vector<StaffScoreDefExtents> &staves) const
 {
-    // As AdjustXPosFunctor::VisitMeasure runs, a staff after another: each alignment first takes the shift the staff's
-    // elements before it made; an element drawn moves it, and every one after it, so that its left margin clears what
-    // the staff drew before, and leaves its right margin clear after it; one drawn empty clears that with no margin
-    // and takes no room; the alignment after the run, drawn empty, is moved clear of it all
-    std::array<int, 3> x = { 0, 0, 0 };
-    int end = 0;
-    for (const StaffScoreDefExtents &staff : staves) {
-        int shift = 0;
-        int minPos = staff.minPos;
-        for (size_t i = 0; i < x.size(); ++i) {
-            x.at(i) += shift;
-            const ScoreDefExtent &element = staff.elements.at(i);
+    // As AdjustXPosFunctor::VisitMeasure runs, an alignment after another, each for every staff in turn (MuseNote
+    // RC223): each alignment first takes the shift the alignments before it made; a staff's element drawn there moves
+    // it, and every one after it, so that its left margin clears what the staff drew before, and leaves its right
+    // margin clear after it; one drawn empty clears that with no margin and takes no room; the alignment after the
+    // run, drawn empty, takes the shift and is moved clear of every staff
+    std::vector<int> minPos;
+    for (const StaffScoreDefExtents &staff : staves) minPos.push_back(staff.minPos);
+    int shift = 0;
+    const size_t slots = StaffScoreDefExtents().elements.size();
+    for (size_t i = 0; i < slots; ++i) {
+        int x = shift;
+        for (size_t s = 0; s < staves.size(); ++s) {
+            const ScoreDefExtent &element = staves.at(s).elements.at(i);
             if (!element.present) continue;
-            const int left = element.drawn ? (x.at(i) + element.left - element.leftMargin) : x.at(i);
-            if (left < minPos) {
-                shift += minPos - left;
-                x.at(i) += minPos - left;
-            }
-            minPos = element.drawn ? (x.at(i) + element.right + element.rightMargin) : x.at(i);
+            const int left = element.drawn ? (x + element.left - element.leftMargin) : x;
+            if (left < minPos.at(s)) x += minPos.at(s) - left;
         }
-        end = std::max(end + shift, minPos);
+        shift = x;
+        for (size_t s = 0; s < staves.size(); ++s) {
+            const ScoreDefExtent &element = staves.at(s).elements.at(i);
+            if (!element.present) continue;
+            minPos.at(s) = element.drawn ? (x + element.right + element.rightMargin) : x;
+        }
     }
+    int end = shift;
+    for (const int pos : minPos) end = std::max(end, pos);
     return end;
 }
 

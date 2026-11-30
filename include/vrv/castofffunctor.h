@@ -100,8 +100,8 @@ private:
     /**
      * Where the alignment after a run of scoreDef alignments goes (a line's first measure's left barline, drawn empty;
      * or a measure's end after a cautionary change), the run's alignments all starting at 0, as
-     * AdjustXPosFunctor::VisitMeasure places them: staff by staff, each element moving its alignment, and every one
-     * after it, as far as it must to clear what its staff drew before (MuseNote RC216).
+     * AdjustXPosFunctor::VisitMeasure places them: one at a time for every staff, each moving, and every one after it,
+     * as far as the staff whose element there needs most to clear what that staff drew before (MuseNote RC216, RC223).
      */
     int CalcScoreDefEnd(const std::vector<StaffScoreDefExtents> &staves) const;
 

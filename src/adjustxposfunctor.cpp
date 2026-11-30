@@ -27,9 +27,11 @@ AdjustXPosFunctor::AdjustXPosFunctor(Doc *doc) : DocFunctor(doc)
 {
     m_minPos = 0;
     m_upcomingMinPos = VRV_UNSET;
+    m_minPosAlignment = NULL;
     m_cumulatedXShift = 0;
     m_staffN = 0;
     m_staffSize = 100;
+    m_isNeumeStaff = false;
     m_rightBarLinesOnly = false;
     m_measure = NULL;
 }
@@ -39,7 +41,8 @@ FunctorCode AdjustXPosFunctor::VisitAlignment(Alignment *alignment)
     // Ossia scoreDef should not be aligned because that is taken care of in the dedicated functor
     if (alignment->GetType() < ALIGNMENT_MEASURE_START) return FUNCTOR_SIBLINGS;
 
-    alignment->SetXRel(alignment->GetXRel() + m_cumulatedXShift);
+    // The alignment has taken the shift of the alignments before it, once for every staff (VisitMeasure, MuseNote
+    // RC223)
 
     if ((alignment->GetType() == ALIGNMENT_MEASURE_END) && (alignment->GetXRel() < m_minPos)) {
         alignment->SetXRel(m_minPos);
@@ -52,6 +55,8 @@ FunctorCode AdjustXPosFunctor::VisitAlignmentEnd(Alignment *alignment)
 {
     if (m_upcomingMinPos != VRV_UNSET) {
         m_minPos = m_upcomingMinPos;
+        // What the staff drew at this alignment (MuseNote RC223)
+        m_minPosAlignment = alignment;
         // We reset it for the next aligner
         m_upcomingMinPos = VRV_UNSET;
     }
@@ -209,6 +214,7 @@ FunctorCode AdjustXPosFunctor::VisitMeasure(Measure *measure)
 {
     m_minPos = 0;
     m_upcomingMinPos = VRV_UNSET;
+    m_minPosAlignment = NULL;
     m_cumulatedXShift = 0;
 
     m_measure = measure;
@@ -218,41 +224,67 @@ FunctorCode AdjustXPosFunctor::VisitMeasure(Measure *measure)
 
     const bool hasSystemStartLine = measure->IsFirstInSystem() && system->GetDrawingScoreDef()->HasSystemStartLine();
 
-    Filters filters;
-    Filters *previousFilters = this->SetFilters(&filters);
-
+    // Each staff as the measure starts, and a comparison object for it: its own alignment references, and those of
+    // the barline attributes (-1) that need to be taken into account each time
+    std::vector<AdjustXPosStaffState> staves;
+    std::vector<AttNIntegerAnyComparison> matchStaves;
+    staves.reserve(m_staffNs.size());
+    matchStaves.reserve(m_staffNs.size());
     for (auto staffN : m_staffNs) {
-        m_minPos = 0;
-        m_upcomingMinPos = VRV_UNSET;
-        m_cumulatedXShift = 0;
-        m_staffN = staffN;
-        m_boundingBoxes.clear();
-        m_previousAlignment.Reset();
-        m_currentAlignment.Reset();
+        AdjustXPosStaffState staff;
+        staff.m_staffN = staffN;
         StaffAlignment *staffAlignment = system->m_systemAligner.GetStaffAlignmentForStaffN(staffN);
-        m_staffSize = (staffAlignment) ? staffAlignment->GetStaffSize() : 100;
-        m_isNeumeStaff = (staffAlignment && staffAlignment->GetStaff()) ? staffAlignment->GetStaff()->IsNeume() : false;
+        staff.m_staffSize = (staffAlignment) ? staffAlignment->GetStaffSize() : 100;
+        staff.m_isNeumeStaff
+            = (staffAlignment && staffAlignment->GetStaff()) ? staffAlignment->GetStaff()->IsNeume() : false;
 
         // Prevent collisions of scoredef clefs with thick barlines
         if (hasSystemStartLine) {
-            m_upcomingMinPos = m_doc->GetDrawingBarLineWidth(m_staffSize);
+            staff.m_upcomingMinPos = m_doc->GetDrawingBarLineWidth(staff.m_staffSize);
         }
+        staves.push_back(staff);
+        matchStaves.push_back(AttNIntegerAnyComparison(ALIGNMENT_REFERENCE, { -1, staffN }));
+    }
+    CrossAlignmentReferenceComparison matchCrossStaff;
 
-        // Create ad comparison object for each type / @n
-        std::vector<int> ns;
-        // -1 for barline attributes that need to be taken into account each time
-        ns.push_back(-1);
-        ns.push_back(staffN);
-        AttNIntegerAnyComparison matchStaff(ALIGNMENT_REFERENCE, ns);
-        CrossAlignmentReferenceComparison matchCrossStaff;
-        filters.SetType(Filters::Type::AnyOf);
-        filters = { &matchStaff, &matchCrossStaff };
+    Filters filters;
+    filters.SetType(Filters::Type::AnyOf);
+    Filters *previousFilters = this->SetFilters(&filters);
 
-        m_measureTieEndpoints = measure->GetInternalTieEndpoints();
-        measure->m_measureAligner.Process(*this);
+    m_measureTieEndpoints = measure->GetInternalTieEndpoints();
+
+    // The measure's alignments one at a time, each placed for every staff in turn (MuseNote RC223): it takes the shift
+    // the alignments before it made, once; each staff then moves it, and every alignment after it, as far as the
+    // staff's elements there must go to clear what the staff drew before. So it moves as far as the staff that needs
+    // most, not by each staff's shift on top of another's. A staff placed before at the same alignment has what it
+    // drew there moved with it
+    for (Object *child : measure->m_measureAligner.GetChildren()) {
+        Alignment *alignment = vrv_cast<Alignment *>(child);
+        assert(alignment);
+        // Ossia scoreDef should not be aligned because that is taken care of in the dedicated functor
+        if (alignment->GetType() < ALIGNMENT_MEASURE_START) continue;
+        alignment->SetXRel(alignment->GetXRel() + m_cumulatedXShift);
+        for (size_t i = 0; i < staves.size(); ++i) {
+            this->SwapStaffState(staves.at(i));
+            filters = { &matchStaves.at(i), &matchCrossStaff };
+            const int xRel = alignment->GetXRel();
+            alignment->Process(*this);
+            const int moved = alignment->GetXRel() - xRel;
+            this->SwapStaffState(staves.at(i));
+            if (moved == 0) continue;
+            for (size_t j = 0; j < i; ++j) {
+                if (staves.at(j).m_minPosAlignment == alignment) staves.at(j).m_minPos += moved;
+            }
+        }
     }
 
     this->SetFilters(previousFilters);
+
+    // What follows is for the last staff placed, as when the staves were placed one after another
+    if (!staves.empty()) {
+        m_staffN = staves.back().m_staffN;
+        m_staffSize = staves.back().m_staffSize;
+    }
 
     // There is no reason to adjust a minimum width with mensural music
     if (!measure->IsMeasuredMusic()) return FUNCTOR_SIBLINGS;
@@ -309,6 +341,20 @@ FunctorCode AdjustXPosFunctor::VisitSystem(System *system)
     if (system->GetDrawingScoreDef()) m_staffNs = system->GetDrawingScoreDef()->GetStaffNs();
 
     return FUNCTOR_CONTINUE;
+}
+
+void AdjustXPosFunctor::SwapStaffState(AdjustXPosStaffState &state)
+{
+    std::swap(m_staffN, state.m_staffN);
+    std::swap(m_staffSize, state.m_staffSize);
+    std::swap(m_isNeumeStaff, state.m_isNeumeStaff);
+    std::swap(m_minPos, state.m_minPos);
+    std::swap(m_upcomingMinPos, state.m_upcomingMinPos);
+    std::swap(m_minPosAlignment, state.m_minPosAlignment);
+    std::swap(m_boundingBoxes, state.m_boundingBoxes);
+    std::swap(m_upcomingBoundingBoxes, state.m_upcomingBoundingBoxes);
+    std::swap(m_currentAlignment, state.m_currentAlignment);
+    std::swap(m_previousAlignment, state.m_previousAlignment);
 }
 
 std::pair<int, int> AdjustXPosFunctor::CalculateXPosOffset(LayerElement *layerElement)
