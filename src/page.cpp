@@ -715,6 +715,59 @@ double SafeHarmSqueezeRatio(System *system)
     return std::min(safe, 1.0);
 }
 
+// The harms of a system and where its line ends, against its last barline: each harm by its start (JustifyXFunctor
+// moves the notes; a harm keeps its place by its start) and its right (MuseNote W212)
+struct HarmEnds {
+    int lineEnd = 0;
+    std::vector<std::pair<int, int>> harms;
+};
+
+HarmEnds CalcHarmEnds(System *system)
+{
+    HarmEnds ends;
+    const Measure *last = vrv_cast<const Measure *>(system->GetLast(MEASURE));
+    if (!last) return ends;
+    ends.lineEnd = last->GetDrawingX() + last->GetRightBarLineXRel();
+    ListOfObjects harms = system->FindAllDescendantsByType(HARM);
+    for (Object *object : harms) {
+        Harm *harm = vrv_cast<Harm *>(object);
+        if (!harm->GetStart() || (harm->GetDrawingGrpId() == 0)) continue;
+        ArrayOfFloatingPositioners positioners;
+        system->m_systemAligner.FindAllPositionerPointingTo(&positioners, harm);
+        for (const FloatingPositioner *positioner : positioners) {
+            if (!positioner->HasContentBB() || (positioner->GetContentX2() <= positioner->GetContentX1())) continue;
+            ends.harms.push_back({ harm->GetStart()->GetDrawingX(), positioner->GetContentRight() });
+        }
+    }
+    return ends;
+}
+
+// The lowest ratio JustifyXFunctor may squeeze a system by and keep each of its harms inside the line (MuseNote
+// W212): 0 when it has none
+double SafeHarmEndRatio(const HarmEnds &ends)
+{
+    double safe = 0.0;
+    for (const auto &[start, right] : ends.harms) {
+        const int span = ends.lineEnd - start;
+        if (span <= 0) continue;
+        safe = std::max(safe, 1.0 - (double)(ends.lineEnd - right) / (double)span);
+    }
+    return std::min(safe, 1.0);
+}
+
+// The factor a system's harms are set smaller by for the system to fit its line, [excess] too wide: the room past its
+// last barline that its furthest harm takes (AdjustHarmGrpsSpacingFunctor::VisitSystemEnd) shrinks with that harm
+// (MuseNote W212); 0 to 1
+double HarmEndScale(const HarmEnds &ends, int excess)
+{
+    const auto furthest = std::max_element(ends.harms.begin(), ends.harms.end(),
+        [](const std::pair<int, int> &harm1, const std::pair<int, int> &harm2) { return harm1.second < harm2.second; });
+    if (furthest == ends.harms.end()) return 1.0;
+    const int extent = furthest->second - furthest->first;
+    if (extent <= 0) return 1.0;
+    return std::max(0.0, 1.0 - (double)excess / (double)extent);
+}
+
 } // namespace
 
 void Page::FitHorizontally()
@@ -744,7 +797,12 @@ void Page::FitHorizontally()
             // A squeeze that keeps the words apart, and the harms MIN_HARM_GAP apart (MuseNote W200), is left to
             // JustifyHorizontally, as before
             const double wordsSafe = SafeSqueezeRatio(system, doc);
-            const double harmsSafe = SafeHarmSqueezeRatio(system);
+            // ...and, on a line the breaker counted wider than the page, which no break can shorten, keeps each harm
+            // inside the line (MuseNote W212)
+            const HarmEnds harmEnds = system->m_castOffOverfull ? CalcHarmEnds(system) : HarmEnds();
+            const double harmsSqueezeSafe = SafeHarmSqueezeRatio(system);
+            const double harmsEndSafe = SafeHarmEndRatio(harmEnds);
+            const double harmsSafe = std::max(harmsSqueezeSafe, harmsEndSafe);
             if (ratio >= std::max(wordsSafe, harmsSafe)) continue;
             const int width = system->m_drawingTotalWidth;
             const auto laidOut = laidOutWidths.find(system);
@@ -770,7 +828,15 @@ void Page::FitHorizontally()
                     system->m_drawingLyricScale = std::max(MIN_LYRIC_SCALE, system->m_drawingLyricScale * ratio);
                 }
                 if (harmsToSet) {
-                    system->m_drawingHarmScale = std::max(MIN_LYRIC_SCALE, system->m_drawingHarmScale * ratio);
+                    // By the squeeze, where two would come too close; where one would end past the line, by as much
+                    // as the system is too wide (MuseNote W212)
+                    double factor = (ratio < harmsSqueezeSafe) ? ratio : 1.0;
+                    if (ratio < harmsEndSafe) {
+                        const int excess = system->m_systemLeftMar + system->m_systemRightMar + width
+                            - doc->m_drawingPageContentWidth;
+                        factor = std::min(factor, HarmEndScale(harmEnds, excess));
+                    }
+                    system->m_drawingHarmScale = std::max(MIN_LYRIC_SCALE, system->m_drawingHarmScale * factor);
                 }
             }
             laidOutWidths[system] = width;

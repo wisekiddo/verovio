@@ -83,6 +83,7 @@ void System::Reset()
     m_castOffTotalWidth = 0;
     m_castOffJustifiableWidth = 0;
     m_castOffStartWidth = 0;
+    m_castOffOverfull = false;
     m_drawingSpacingFactor = 1.0;
     m_drawingLyricScale = 1.0;
     m_drawingHarmScale = 1.0;

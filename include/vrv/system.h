@@ -234,6 +234,11 @@ public:
      */
     int m_castOffStartWidth;
     /**
+     * Whether the line breaker counted the system wider than the page: one measure, or measures held together, that no
+     * break can shorten. Page::FitHorizontally keeps its harms inside it too (MuseNote W212).
+     */
+    bool m_castOffOverfull;
+    /**
      * @name The note spacing factor, the lyric scale and the harm scale the system is laid out with (MuseNote RC211,
      * W200). A system laid out wider than the page holds is laid out again with its notes tighter, then with its
      * words or its harms smaller, instead of being squeezed (Page::FitHorizontally). All are 1.0 unless the system

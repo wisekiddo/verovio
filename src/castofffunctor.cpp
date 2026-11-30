@@ -535,6 +535,8 @@ void CastOffSystemsFunctor::CountOverflowRoom(System *system)
     // The line as counted: what it holds beyond its measures, and its measures on the one-line layout
     const int width = last->HasCachedHorizontalLayout() ? last->GetCachedWidth() : last->GetWidth();
     const int lineWidth = system->m_castOffStartWidth + last->GetDrawingXRel() + width - m_shift;
+    // A line counted wider than the page, which no break can shorten (MuseNote W212)
+    system->m_castOffOverfull = (lineWidth > m_systemWidth);
     system->m_castOffStartWidth += this->CalcOverflowRoom(this->CalcHarmRight(system, false, NULL), last, lineWidth);
 }
 
