@@ -224,6 +224,15 @@ public:
     FunctorCode VisitSystemEnd(System *system) override;
     ///@}
 
+    /*
+     * Condensing (the condense option): the staves with nothing to draw on a line hidden. Hiding the staves the file
+     * hides in every measure of a line, condensing or not, where the file hides a staff (MuseNote W221).
+     */
+    ///@{
+    void SetCondense(bool condense) { m_condense = condense; }
+    void SetHasHiddenStaff(bool hasHiddenStaff) { m_hasHiddenStaff = hasHiddenStaff; }
+    ///@}
+
 protected:
     //
 private:
@@ -231,6 +240,12 @@ private:
 public:
     //
 private:
+    // Whether the lines are condensed, whether the file hides a staff, and whether the current line is condensed
+    bool m_condense;
+    bool m_hasHiddenStaff;
+    bool m_condenseSystem;
+    // The staves the current line draws in a measure: a staff the file hides in every measure of it stays hidden
+    std::set<int> m_drawnStaves;
     // The current scoreDef
     ScoreDef *m_currentScoreDef;
     // Flag indicating if we are optimizing encoded layout

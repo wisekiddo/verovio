@@ -418,6 +418,13 @@ void View::DrawGrpSym(DeviceContext *dc, Measure *measure, StaffGrp *staffGrp, i
         return;
     }
 
+    // A brace over the one staff a line draws of a group of several, the others left out of the line, is not drawn: it
+    // would join nothing (MuseNote W221; the owner's choice, 2026-11-29). A group of one staff keeps its brace
+    if ((groupSymbol->GetSymbol() == staffGroupingSym_SYMBOL_brace)
+        && (groupSymbol->GetStartDef() == groupSymbol->GetEndDef()) && (staffGrp->GetList().size() > 1)) {
+        return;
+    }
+
     dc->StartGraphic(groupSymbol, "", groupSymbol->GetID());
 
     const int staffSize = staffGrp->GetMaxStaffSize();

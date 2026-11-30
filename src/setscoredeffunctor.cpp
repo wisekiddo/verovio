@@ -393,6 +393,9 @@ FunctorCode ScoreDefSetCurrentFunctor::VisitSystemEnd(System *system)
 
 ScoreDefOptimizeFunctor::ScoreDefOptimizeFunctor(Doc *doc) : DocFunctor(doc)
 {
+    m_condense = true;
+    m_hasHiddenStaff = false;
+    m_condenseSystem = true;
     m_currentScoreDef = NULL;
     m_encoded = false;
     m_firstScoreDef = true;
@@ -430,6 +433,22 @@ FunctorCode ScoreDefOptimizeFunctor::VisitStaff(Staff *staff)
 
     if (!staffDef) {
         LogDebug("Could not find staffDef for staff (%d) when optimizing scoreDef", staff->GetN());
+        return FUNCTOR_SIBLINGS;
+    }
+
+    // A staff the file hides in the measure draws nothing there: its notes, clef changes, fermatas and tempi show
+    // nothing, and a staff the file hides in every measure of the line is hidden on it (MuseNote W221)
+    if (staff->GetVisible() == BOOLEAN_false) {
+        if (staffDef->GetDrawingVisibility() == OPTIMIZATION_NONE) {
+            staffDef->SetDrawingVisibility(OPTIMIZATION_HIDDEN);
+        }
+        return FUNCTOR_SIBLINGS;
+    }
+    m_drawnStaves.insert(staff->GetN());
+
+    // A line not condensed shows every staff the file shows in a measure of it
+    if (!m_condenseSystem) {
+        staffDef->SetDrawingVisibility(OPTIMIZATION_SHOW);
         return FUNCTOR_SIBLINGS;
     }
 
@@ -475,7 +494,19 @@ FunctorCode ScoreDefOptimizeFunctor::VisitStaffGrpEnd(StaffGrp *staffGrp)
         VisibleStaffDefOrGrpObject visibleStaves;
         const Object *firstVisible = staffGrp->FindDescendantByComparison(&visibleStaves, 1);
         if (firstVisible) {
+            // An instrument's staves are shown together, but for those the file hides in every measure of the line
+            // (hidden, and drawn in none of its measures; MuseNote W221)
+            std::vector<StaffDef *> fileHidden;
+            for (Object *object : staffGrp->FindAllDescendantsByType(STAFFDEF)) {
+                StaffDef *staffDef = vrv_cast<StaffDef *>(object);
+                assert(staffDef);
+                if ((staffDef->GetDrawingVisibility() == OPTIMIZATION_HIDDEN)
+                    && !m_drawnStaves.count(staffDef->GetN())) {
+                    fileHidden.push_back(staffDef);
+                }
+            }
             staffGrp->SetEverythingVisible();
+            for (StaffDef *staffDef : fileHidden) staffDef->SetDrawingVisibility(OPTIMIZATION_HIDDEN);
         }
 
         return FUNCTOR_CONTINUE;
@@ -505,21 +536,27 @@ FunctorCode ScoreDefOptimizeFunctor::VisitStaffGrpEnd(StaffGrp *staffGrp)
 
 FunctorCode ScoreDefOptimizeFunctor::VisitSystem(System *system)
 {
-    system->IsDrawingOptimized(true);
+    // A line not condensed still hides the staves the file hides in every measure of it (MuseNote W221), and is not
+    // marked as optimized (no system divider) unless the document is condensed
+    m_condenseSystem = m_condense;
+    if (m_condense) system->IsDrawingOptimized(true);
 
     if (m_firstScoreDef) {
         m_firstScoreDef = false;
         if (!m_doc->GetOptions()->m_condenseFirstPage.GetValue()) {
-            return FUNCTOR_SIBLINGS;
+            m_condenseSystem = false;
         }
     }
 
     if (system->IsLastOfMdiv()) {
         if (m_doc->GetOptions()->m_condenseNotLastSystem.GetValue()) {
-            return FUNCTOR_SIBLINGS;
+            m_condenseSystem = false;
         }
     }
 
+    if (!m_condenseSystem && !m_hasHiddenStaff) return FUNCTOR_SIBLINGS;
+
+    m_drawnStaves.clear();
     m_currentScoreDef = system->GetDrawingScoreDef();
 
     if (!m_currentScoreDef) return FUNCTOR_SIBLINGS;

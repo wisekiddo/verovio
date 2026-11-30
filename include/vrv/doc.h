@@ -315,9 +315,15 @@ public:
     void ScoreDefSetCurrentDoc(bool force = false);
 
     /**
-     * Optimize the scoreDef once the document is cast-off.
+     * Optimize the scoreDef once the document is cast-off: condensing (the staves with nothing to draw on a line
+     * hidden), or only hiding the staves the file hides in every measure of a line (MuseNote W221).
      */
-    void ScoreDefOptimizeDoc();
+    void ScoreDefOptimizeDoc(bool condense, bool hasHiddenStaff);
+
+    /**
+     * Whether the file hides a staff in a measure (@visible="false")
+     */
+    bool HasHiddenStaff() const;
 
     /**
      * Set the GrpSym start / end for each System once ScoreDef is set and (if necessary) optimized

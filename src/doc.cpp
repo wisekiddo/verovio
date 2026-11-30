@@ -1019,12 +1019,22 @@ void Doc::ScoreDefSetCurrentDoc(bool force)
     m_currentScoreDefDone = true;
 }
 
-void Doc::ScoreDefOptimizeDoc()
+void Doc::ScoreDefOptimizeDoc(bool condense, bool hasHiddenStaff)
 {
     ScoreDefOptimizeFunctor scoreDefOptimize(this);
+    scoreDefOptimize.SetCondense(condense);
+    scoreDefOptimize.SetHasHiddenStaff(hasHiddenStaff);
     this->Process(scoreDefOptimize);
 
     this->ScoreDefSetGrpSymDoc();
+}
+
+bool Doc::HasHiddenStaff() const
+{
+    const ListOfConstObjects staves = this->FindAllDescendantsByType(STAFF, false);
+    return std::any_of(staves.begin(), staves.end(), [](const Object *object) {
+        return (vrv_cast<const Staff *>(object)->GetVisible() == BOOLEAN_false);
+    });
 }
 
 void Doc::ScoreDefSetGrpSymDoc()
@@ -1121,11 +1131,13 @@ void Doc::CastOffDocBase(bool useSb, bool usePb, bool smart)
             break;
         }
     }
+    // A staff the file hides in every measure of a line is hidden on it, condensing or not (MuseNote W221)
+    const bool hasHiddenStaff = this->HasHiddenStaff();
 
     // Reset the scoreDef at the beginning of each system
     this->ScoreDefSetCurrentDoc(true);
-    if (optimize) {
-        this->ScoreDefOptimizeDoc();
+    if (optimize || hasHiddenStaff) {
+        this->ScoreDefOptimizeDoc(optimize, hasHiddenStaff);
     }
 
     // Here we redo the alignment because of the new scoreDefs
@@ -1152,8 +1164,8 @@ void Doc::CastOffDocBase(bool useSb, bool usePb, bool smart)
     delete castOffSinglePage;
 
     this->ScoreDefSetCurrentDoc(true);
-    if (optimize) {
-        this->ScoreDefOptimizeDoc();
+    if (optimize || hasHiddenStaff) {
+        this->ScoreDefOptimizeDoc(optimize, hasHiddenStaff);
     }
 
     m_isCastOff = true;
@@ -1222,12 +1234,17 @@ void Doc::CastOffEncodingDoc()
     this->ResetDataPage();
     this->ScoreDefSetCurrentDoc(true);
 
-    // Optimize the doc if one of the score requires optimization
+    // Optimize the doc if one of the score requires optimization, or if the file hides a staff (MuseNote W221)
+    bool optimize = false;
     for (Score *score : this->GetVisibleScores()) {
         if (score->ScoreDefNeedsOptimization(m_options->m_condense.GetValue())) {
-            this->ScoreDefOptimizeDoc();
+            optimize = true;
             break;
         }
+    }
+    const bool hasHiddenStaff = this->HasHiddenStaff();
+    if (optimize || hasHiddenStaff) {
+        this->ScoreDefOptimizeDoc(optimize, hasHiddenStaff);
     }
 
     m_isCastOff = true;
