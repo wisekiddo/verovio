@@ -2989,6 +2989,121 @@ subcase (it fails on tb.18); no output of the parity set changes.
 
 **Upstream status**: not offered.
 
+### 173. A meter change in the voice it is said in (tb.71)
+
+MuseNote plan V3_2_0_110 (root cause RC220, finding W195). Ours: the fork's own ABC reader (patch 58; upstream's is
+another).
+
+- **The cause.** The writer held one meter for the tune, and a meter said in any voice went into the bar's `scoreDef`,
+  for every staff (its comment: "what changes at the bar's start, for every staff: the meter"). An inline field is the
+  voice's it is written in, and "should be repeated in every voice to which" it applies (ABC 2.1, 7.3). A score whose
+  part 2 alone changes meter, exported to ABC (the change in voice 2 alone) and opened again, had it in every part.
+- **The fix.** The writer keeps each voice's meter (`m_meters`). A meter said in one voice is its staff's: a `staffDef`
+  in the bar's `scoreDef`, as the MusicXML reader writes a part's own change, and every voice of that staff takes it.
+  Said alike in every voice, it is the score's, as before. A voice's meter times its unseen whole bars and its bar's
+  end (patch 170).
+- **Output change.** None for a file that repeats its changes in every voice, as MuseNote's exports do (the 15 of the
+  catalog's exports with a change, and every multi-voice ABC input of the parity set: none says one in one voice
+  only). Parity against tb.70: no output of it differs (one `scoreDef` of The Night Has A Thousand Eyes' reading
+  differs, by its generated id only: patch 171's).
+- **Limit (upstream's).** The engine aligns a measure's timestamps by one meter, its last layer's
+  (`AlignHorizontallyFunctor::VisitMeasureEnd`: "this will not work with different time signature"): a mark at the end
+  of a bar whose staves hold meters of other units is placed by that one.
+- **Guards.** `test_tb71_abc_reader_engine.cpp` (MuseNote's corelib), RC220's case: a change in voice 1 alone is staff
+  1's `staffDef`, and staff 2 keeps its meter; must not change: the change in every voice is the `scoreDef`'s; a tune
+  of one voice. Each of the three parts undone fails a case: two RC220's, and the voices' meters not taken RC230's,
+  as a bar's end is timed by its voice's meter.
+
+**Gate of tb.71** (patches 170 to 173, MuseNote plan V3_2_0_110, on tb.70; built and gated on tb.69 first, then
+rebased, 2026-11-30). Native: the suite, 634 cases (115,367 assertions), and under ASan, integer-divide-by-zero and
+signed-integer-overflow 633 (115,350), no report; `test_tb71_abc_reader_engine.cpp`'s four cases fail on tb.69's
+reader, 26 assertions, and each of the 15 parts undone fails a case of its fix (the same patches, on tb.69). Parity
+against tb.70: 26,951 outputs, 13 differ, every one the MEI reading of one of MuseNote's ABC exports (patches 170 and
+171, above); seeded ids 3,788 of 3,788; every input reads back from its MEI (4,182). The locator gate: 0 failures
+(12,609 of the ABC inputs' 13,395 generated ids kept). MuseSync's 24 starters: the same. The frozen ABC reader's MEI
+of the 194 ABC inputs: the same. MuseNote's export gate, its export code on tb.70 and tb.71: no song-aspect worse; the
+live songs' ABC exports read by the engine: other texts 260 → 35 (the rest the files': elisions, W223, W225).
+
+**Upstream status**: not offered.
+
+### 172. The header's tempo before the first bar's own (tb.71)
+
+MuseNote plan V3_2_0_110 (root cause RC246, finding W222). Ours: the fork's own ABC reader.
+
+- **The cause.** The header's tempo (`Q:`) was written into the first measure after the first bar's own tempos, both
+  at the tune's start. Of two tempos at one time the engine plays the later in the document
+  (`InitMaxMeasureDurationFunctor::VisitTempo`, `Measure::AddTempo`), so a tempo said before the first note
+  (`[Q:]`) lost to the header's: Cello Suite No. 1's ABC export, `Q: 80` then `[Q: 72]` (its file gives both), played
+  at 80 where the song plays 72.
+- **The fix.** The header's tempo goes before the first bar's own tempos; where the bar has none, after its staves, as
+  before.
+- **Output change.** The child order of the first measure, and the tempo played, of a tune that has both. Parity
+  against tb.70: none (no ABC input of the parity set gives both); in MuseNote's export gate, Cello Suite No. 1's ABC
+  export plays 72, its song's tempo (it played 80).
+- **Guards.** `test_tb71_abc_reader_engine.cpp`, RC246's case: the header's `Q:1/4=80` with `[Q:1/4=72]` before the
+  first note plays 72 from the start; must not change: the header's alone plays 80; a later `[Q:]` plays from where
+  it stands. Undone, it fails its case.
+
+**Upstream status**: not offered.
+
+### 171. A voice's line of music begins where it first stands on a line, and its words count from there (tb.71)
+
+MuseNote plan V3_2_0_110 (root cause RC233, finding W207). Ours: the fork's own ABC reader.
+
+- **The cause.** `|` in a line of words "advances to the next bar" (ABC 2.1, 5.1). Before any syllable was set, the
+  reader counted it from the bar of the line's first note: under a line of music that begins with bars of rests
+  (`Z | Z | z2 G,B, |` with `w:  |  | E-ven`), the words came a bar or more late, and those past the line's end were
+  lost. And only the voice a line began in was begun: a voice that went on in a line after another
+  (`[V:2] E4 | F4 | [V:1] C4 | D4 |`) kept the notes of that line, and the words under its next line were set from
+  them. A line of symbols follows the alignment rules of lyrics (4.15); it let a `|` before its first symbol, or one
+  that passed no note, go unheard.
+- **The fix.** A line of music begins for each voice where it first stands on a line of the file, at the line's start
+  or at an inline `[V:]` (`BeginLine`, once a line): its notes from there, the bar it is in (`m_lineBar`), its verses
+  from the first. A line of words counts its bar lines from that bar until a syllable is set. A line of symbols keeps
+  a bar of its own: the line's first, then each note passed and each `|`.
+- **Output change.** The syllables of a line whose words begin with `|` under bars of rests, and of a voice that went
+  on in a line after another. Parity against tb.70: the readings of 7 of MuseNote's ABC exports (Circle Of Life, Don't
+  Speak, Fly Away, Imagine, Nikita, The Night Has A Thousand Eyes, Yellow Submarine): their syllables in their bars,
+  and the generated ids after a syllable now set moved by one. The live songs' ABC exports read by the engine: words
+  in the same bars as their songs 1,806 → 2,037, a bar late 7 → 0.
+- **Guards.** `test_tb71_abc_reader_engine.cpp`, RC233's case: words under two bars of rests, and under one; a voice
+  that went on in a line after another; symbols that begin with `|`, pass a bar of rests, or a bar with none; must
+  not change: `|` first under a first bar of notes, words and symbols that begin with a syllable or a symbol, a line
+  that goes back to a voice, a line that goes on in another voice. Each of the five parts undone fails its case.
+
+**Upstream status**: not offered.
+
+### 170. What a bar line carries stands at the bar's end (tb.71)
+
+MuseNote plan V3_2_0_110 (root cause RC230, finding W204). Ours: the fork's own ABC reader. It refines patch 73.
+
+- **The cause.** Decorations "may be applied to notes, rests, note groups, and bar lines", one to be typeset between
+  notes goes on the spacer `y` (ABC 2.1, 4.14), and an annotation stands by "the following note, rest or bar line"
+  (4.19). Since patch 73 a bar line's decorations were the bar's last event's, drawn at that event's start
+  (`!D.S.!|`: the D.S. at the last note, not at the bar line); a chord symbol or an annotation before a bar line
+  (`"G7"y |`, `"^text" |`) waited for the next bar's first note, and one before the tune's last bar line was lost.
+- **The fix.** What waits for a note when a bar line comes is the bar's (`m_endMarks`, `m_endTexts`) and is written at
+  the bar's end by its time: `@tstamp` = the bar's time in its meter's beats plus 1 (`BarEnd`: the events' lengths as
+  the layer lays them out, a tuplet's in the tuplet's time, a whole bar's rest the meter's), `@staff` = the voice's,
+  as the MusicXML reader writes a direction after a bar's last note. So stand a jump or a sign, a fermata, a breath
+  mark, a dynamic, a hairpin's start, a chord symbol and an annotation; a hairpin or a trill's line ends there by
+  `@tstamp2`, counted in measures from its start. A decoration that is a note's own (an articulation, an ornament, a
+  fingering, a bowing) stays on the bar's last event, and a bar line that closes no music passes it all on to the next
+  note, as since patch 73. The order of play reads a jump by its measure, which stays the same.
+- **Output change.** Those marks of a file read from ABC, by their time at their bar's end. Parity against tb.70: the
+  readings of 12 of MuseNote's ABC exports: each chord symbol written before a bar line at its bar's end by its time,
+  and Don't Speak's after its last note kept (it was lost). In MuseNote's export gate, the ABC exports' marks read
+  back on their bar's last event, 757 in 419 songs, are none.
+- **Guards.** `test_tb71_abc_reader_engine.cpp`, RC230's case: a jump, a To Coda, a Fine at the tune's end, a breath,
+  a fermata, a dynamic, a chord symbol on a spacer (and at the tune's end), an annotation, each at its bar's end; the
+  end of a pickup, of a bar of 6/8, of a bar with a triplet, of a bar after a change of meter; a hairpin and a trill's
+  line ended at a bar line, in their own measure and the next; must not change: a staccato before a bar line on the
+  last note, a mark before a note on its note, a bar line that closes no music. `test_midi_document_engine.cpp`: the
+  chord symbol written after a tune's last note, with no bar line, is the tune's last bar's, at its end (it was lost).
+  Each of the six parts undone fails its case.
+
+**Upstream status**: not offered.
+
 ### 169. A staff the file hides in every measure of a line is left out of it (tb.70)
 
 MuseNote plan V3_2_0_108, amendment 3 (root cause RC249, finding W221). Ours: upstream's develop has the same code
