@@ -65,12 +65,9 @@ void View::DrawSlur(DeviceContext *dc, Slur *slur, int x1, int x2, Staff *staff,
     this->DrawThickBezierCurve(
         dc, points, thicknessCoefficient * curve->GetThickness(), staff->m_drawingStaffSize, penWidth, penStyle);
 
-    if (graphic) {
-        dc->EndResumedGraphic(graphic, this);
-    }
-    else {
-        dc->EndGraphic(slur, this);
-    }
+    // A first part drawn into the placeholder ends there as a later part ends its own group: with the box of the
+    // positioner set for it (MuseNote RC251; the placeholder was closed with none)
+    dc->EndGraphic(slur, this);
 }
 
 FloatingCurvePositioner *View::CalcInitialSlur(

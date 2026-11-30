@@ -81,9 +81,9 @@ void View::DrawControlElement(DeviceContext *dc, ControlElement *element, Measur
     // For dir, dynam, fermata, and harm, we do not consider the @tstamp2 for rendering
     if (element->Is({ ANNOTSCORE, BEAMSPAN, BRACKETSPAN, FIGURE, GLISS, HAIRPIN, LV, OCTAVE, PHRASE, PITCHINFLECTION,
             SLUR, TIE })) {
-        // create placeholder
+        // create placeholder, closed with no box: each part drawn into it writes its own (MuseNote RC251)
         dc->StartGraphic(element, "", element->GetID());
-        dc->EndGraphic(element, this);
+        dc->EndGraphic(element, NULL);
         system->AddToDrawingList(element);
     }
     else if (element->Is(ARPEG)) {
@@ -553,12 +553,9 @@ void View::DrawAnnotScore(
     }
     dc->ResetPen();
 
-    if (graphic) {
-        dc->EndResumedGraphic(graphic, this);
-    }
-    else {
-        dc->EndGraphic(annotScore, this);
-    }
+    // A first part drawn into the placeholder ends there as a later part ends its own group: with the box of the
+    // positioner set for it (MuseNote RC251; the placeholder was closed with none)
+    dc->EndGraphic(annotScore, this);
 }
 
 void View::DrawBracketSpan(
@@ -640,12 +637,9 @@ void View::DrawBracketSpan(
 
     dc->ResetPen();
 
-    if (graphic) {
-        dc->EndResumedGraphic(graphic, this);
-    }
-    else {
-        dc->EndGraphic(bracketSpan, this);
-    }
+    // A first part drawn into the placeholder ends there as a later part ends its own group: with the box of the
+    // positioner set for it (MuseNote RC251; the placeholder was closed with none)
+    dc->EndGraphic(bracketSpan, this);
 }
 
 void View::DrawHairpin(
@@ -804,12 +798,9 @@ void View::DrawHairpin(
     }
     dc->ResetPen();
 
-    if (graphic) {
-        dc->EndResumedGraphic(graphic, this);
-    }
-    else {
-        dc->EndGraphic(hairpin, this);
-    }
+    // A first part drawn into the placeholder ends there as a later part ends its own group: with the box of the
+    // positioner set for it (MuseNote RC251; the placeholder was closed with none)
+    dc->EndGraphic(hairpin, this);
 }
 
 void View::DrawOctave(
@@ -953,12 +944,9 @@ void View::DrawOctave(
         dc->ResetPen();
     }
 
-    if (graphic) {
-        dc->EndResumedGraphic(graphic, this);
-    }
-    else {
-        dc->EndGraphic(octave, this);
-    }
+    // A first part drawn into the placeholder ends there as a later part ends its own group: with the box of the
+    // positioner set for it (MuseNote RC251; the placeholder was closed with none)
+    dc->EndGraphic(octave, this);
 }
 
 void View::DrawPitchInflection(DeviceContext *dc, PitchInflection *pitchInflection, int x1, int x2, Staff *staff,
@@ -1056,12 +1044,9 @@ void View::DrawPitchInflection(DeviceContext *dc, PitchInflection *pitchInflecti
 
     dc->ResetPen();
 
-    if (graphic) {
-        dc->EndResumedGraphic(graphic, this);
-    }
-    else {
-        dc->EndGraphic(pitchInflection, this);
-    }
+    // A first part drawn into the placeholder ends there as a later part ends its own group: with the box of the
+    // positioner set for it (MuseNote RC251; the placeholder was closed with none)
+    dc->EndGraphic(pitchInflection, this);
 }
 
 void View::DrawTie(DeviceContext *dc, Tie *tie, int x1, int x2, Staff *staff, char spanningType, Object *graphic)
@@ -1099,12 +1084,9 @@ void View::DrawTie(DeviceContext *dc, Tie *tie, int x1, int x2, Staff *staff, ch
     this->DrawThickBezierCurve(
         dc, bezier, thicknessCoefficient * thickness, staff->m_drawingStaffSize, penWidth, penStyle);
 
-    if (graphic) {
-        dc->EndResumedGraphic(graphic, this);
-    }
-    else {
-        dc->EndGraphic(tie, this);
-    }
+    // A first part drawn into the placeholder ends there as a later part ends its own group: with the box of the
+    // positioner set for it (MuseNote RC251; the placeholder was closed with none)
+    dc->EndGraphic(tie, this);
 }
 
 void View::DrawPedalLine(
@@ -2277,12 +2259,9 @@ void View::DrawGliss(DeviceContext *dc, Gliss *gliss, int x1, int x2, Staff *sta
         }
     }
 
-    if (graphic) {
-        dc->EndResumedGraphic(graphic, this);
-    }
-    else {
-        dc->EndGraphic(gliss, this);
-    }
+    // A first part drawn into the placeholder ends there as a later part ends its own group: with the box of the
+    // positioner set for it (MuseNote RC251; the placeholder was closed with none)
+    dc->EndGraphic(gliss, this);
 }
 
 void View::DrawHarm(DeviceContext *dc, Harm *harm, Measure *measure, System *system)
@@ -3037,8 +3016,9 @@ void View::DrawSystemElement(DeviceContext *dc, SystemElement *element, System *
         // Create placeholder - A graphic for the end milestone will be created
         // but only if it is on a different system - See View::DrawEnding
         // The Ending is added to the System drawing list by View::DrawMeasure
+        // Closed with no box: each part of the ending drawn into it writes its own (MuseNote RC251)
         dc->StartGraphic(element, "systemMilestone", element->GetID());
-        dc->EndGraphic(element, this);
+        dc->EndGraphic(element, NULL);
     }
     else if (element->Is(PB)) {
         dc->StartGraphic(element, "", element->GetID());
@@ -3263,12 +3243,9 @@ void View::DrawEnding(DeviceContext *dc, Ending *ending, System *system)
         dc->EndCustomGraphic();
     }
 
-    if ((spanningType == SPANNING_START_END) || (spanningType == SPANNING_START)) {
-        dc->EndResumedGraphic(ending, this);
-    }
-    else {
-        dc->EndGraphic(ending, this);
-    }
+    // A first part drawn into the placeholder ends there as a later part ends its own group: with the box of the
+    // positioner set for it (MuseNote RC251; the placeholder was closed with none)
+    dc->EndGraphic(ending, this);
 }
 
 void View::DrawTextEnclosure(DeviceContext *dc, const TextDrawingParams &params, int staffSize)

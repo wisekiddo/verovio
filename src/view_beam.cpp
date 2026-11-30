@@ -462,12 +462,9 @@ void View::DrawBeamSpan(DeviceContext *dc, BeamSpan *beamSpan, System *system, O
         }
     }
 
-    if (graphic) {
-        dc->EndResumedGraphic(graphic, this);
-    }
-    else {
-        dc->EndGraphic(beamSpan, this);
-    }
+    // A first part drawn into the placeholder ends there as a later part ends its own group: with the box of the
+    // positioner set for it (MuseNote RC251; the placeholder was closed with none)
+    dc->EndGraphic(beamSpan, this);
 }
 
 } // namespace vrv
