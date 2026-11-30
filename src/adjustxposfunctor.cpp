@@ -405,8 +405,11 @@ std::pair<int, int> AdjustXPosFunctor::CalculateXPosOffset(LayerElement *layerEl
                 margin = std::max(margin, drawingUnit / 3 + tremWidth / 2);
             }
         }
-        bool hasOverlap = layerElement->HorizontalContentOverlap(boundingBox, margin);
-        if (!hasOverlap) continue;
+        // Only an element wholly right of the box clears it. One wholly left of it is moved as one meeting it: the
+        // alignment only moves right, so another element of it moving it later carried such an element onto the box,
+        // unchecked (a chord's leftmost accidental column onto the note before, MuseNote RC248)
+        if (!layerElement->HasContentBB() || !boundingBox->HasContentBB()) continue;
+        if (layerElement->GetContentLeft() >= boundingBox->GetContentRight() + margin) continue;
 
         // For note to note alignment, make sure there is a standard spacing even if they do not overlap
         // vertically
