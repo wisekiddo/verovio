@@ -501,8 +501,14 @@ void Page::LayOutHorizontally()
     AdjustTupletsXFunctor adjustTupletsX(doc);
     this->Process(adjustTupletsX);
 
-    // Prevent a margin overflow
+    // Prevent a margin overflow, only as far as each line has room where lines are broken to the page's width
+    // (MuseNote RC240): the lines' widths first, as AlignMeasuresFunctor sums them
+    AlignMeasuresFunctor alignMeasuresBefore(doc);
+    this->Process(alignMeasuresBefore);
     AdjustXOverflowFunctor adjustXOverflow(doc->GetDrawingUnit(100));
+    if ((doc->GetOptions()->m_breaks.GetValue() != BREAKS_none) && !doc->GetOptions()->m_adjustPageWidth.GetValue()) {
+        adjustXOverflow.SetLineWidth(doc->m_drawingPageContentWidth);
+    }
     this->Process(adjustXOverflow);
 
     // Adjust measure X position

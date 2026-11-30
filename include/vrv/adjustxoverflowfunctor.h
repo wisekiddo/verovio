@@ -42,7 +42,16 @@ public:
     void SetCurrentSystem(System *system) { m_currentSystem = system; }
     void SetLastMeasure(Measure *measure) { m_lastMeasure = measure; }
     FloatingPositioner *GetWidestPositioner() const { return m_currentWidest; }
+    // The width a line may take: the page's content width, where lines are broken to it (MuseNote RC240)
+    void SetLineWidth(int lineWidth) { m_lineWidth = lineWidth; }
     ///@}
+
+    /**
+     * How far the last measure's widest control event runs past the margin before its right barline: the room
+     * VisitSystemEnd makes for it where the measure ends a line, before the line's room limits it; 0 for none
+     * (MuseNote RC240)
+     */
+    int CalcLastMeasureOverflow() const;
 
     /*
      * Functor interface
@@ -69,6 +78,8 @@ private:
     FloatingPositioner *m_currentWidest;
     // The margin
     int m_margin;
+    // The width a line may take, VRV_UNSET where none limits the room made (MuseNote RC240)
+    int m_lineWidth;
 };
 
 } // namespace vrv

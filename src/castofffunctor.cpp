@@ -137,6 +137,8 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
     // How far right the measure's harms reach on the one-line layout, for each line it is counted in (MuseNote RC231)
     const int harmReach = hasCache ? measure->GetCachedHarmReach() : measure->GetDrawingHarmReach();
     m_harmRights[measure] = (harmReach == VRV_UNSET) ? VRV_UNSET : drawingXRel + harmReach;
+    // The room a line ending with the measure takes for its control events, on the one-line layout (MuseNote RC240)
+    m_overflowRooms[measure] = hasCache ? measure->GetCachedOverflowRoom() : measure->GetDrawingOverflowRoom();
 
     Object *nextMeasure = m_contentSystem->GetNext(measure, MEASURE);
     const bool isLeftoverMeasure = ((NULL == nextMeasure) && m_doc->GetOptions()->m_breaksNoWidow.GetValue()
@@ -146,8 +148,9 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
         const int lineStartWidth = this->CalcLineStartWidth();
         const int cautionaryWidth = this->CalcChangeWidth(
             m_upcomingScoreDef, vrv_cast<const Measure *>(m_currentSystem->GetLast(MEASURE)));
-        // We have overflowing content (dir, dynam, tempo) larger than 5 units, keep it as pending
-        if (overflow > (m_doc->GetDrawingUnit(100) * 5)) {
+        // We have overflowing content (dir, dynam, tempo) larger than 5 units, keep it as pending: with the next
+        // measure, so not the content's last, which the one-line layout makes no room for (MuseNote RC240)
+        if ((overflow > (m_doc->GetDrawingUnit(100) * 5)) && nextMeasure) {
             measure = dynamic_cast<Measure *>(m_contentSystem->Relinquish(measure->GetIdx()));
             assert(measure);
             // A line may start with the first measure held
@@ -164,9 +167,11 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
         }
         // Break it if necessary: the line ending with this measure before a change ends with that change too
         // (MuseNote RC216), and with the room past its last barline that its harms take, those of the measures held
-        // with them (MuseNote RC231), and the line holds the room its first syllables take (MuseNote RC239)
+        // with them (MuseNote RC231), and its control events (MuseNote RC240), and the line holds the room its first
+        // syllables take (MuseNote RC239)
         else if (drawingXRel + width + m_currentScoreDefWidth - m_shift + this->CalcCautionaryWidth(measure)
                 + this->CalcHarmEndWidth(this->CalcHarmRight(m_currentSystem, true, measure), measure)
+                + this->CalcOverflowRoom(this->CalcHarmRight(m_currentSystem, true, measure), measure, VRV_UNSET)
                 + this->CalcSylRoom(m_currentSystem, true, measure)
             > m_systemWidth) {
             int firstHeld = -1;
@@ -183,6 +188,8 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
                 + this->CalcHarmEndWidth(this->CalcHarmRight(m_currentSystem, false, NULL),
                     vrv_cast<const Measure *>(m_currentSystem->GetLast(MEASURE)))
                 + this->CalcSylRoom(m_currentSystem, false, NULL);
+            // ...and with the room its last measure's control events take, as far as it has room (MuseNote RC240)
+            this->CountOverflowRoom(m_currentSystem);
             m_currentSystem = new System();
             m_page->AddChild(m_currentSystem);
             m_shift = drawingXRel;
@@ -205,22 +212,22 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
             if ((lastHeld >= 0)
                 && (drawingXRel + width + m_currentScoreDefWidth - m_shift + this->CalcCautionaryWidth(measure)
                         + this->CalcHarmEndWidth(this->CalcHarmRight(NULL, true, measure), measure)
+                        + this->CalcOverflowRoom(this->CalcHarmRight(NULL, true, measure), measure, VRV_UNSET)
                         + this->CalcSylRoom(NULL, true, measure)
                     > m_systemWidth)) {
                 for (int i = 0; i <= lastHeld; ++i) {
                     m_currentSystem->AddChild(m_pendingElements.at(i));
                 }
-                // The held line ends with what overhangs its last measure, which the layout makes room for
-                // (AdjustXOverflowFunctor), with the change before this measure, cautionary, and with the room past
-                // its last barline that its harms take (MuseNote RC231): all counted with the line's widths for the
-                // spacing estimate
+                // The held line ends with the change before this measure, cautionary, with the room past its last
+                // barline that its harms take (MuseNote RC231), and with what overhangs its last measure, which the
+                // layout makes room for as far as the line has room (AdjustXOverflowFunctor, MuseNote RC240): all
+                // counted with the line's widths for the spacing estimate
                 Measure *lastHeldMeasure = vrv_cast<Measure *>(m_currentSystem->GetLast(MEASURE));
                 assert(lastHeldMeasure);
                 m_currentSystem->m_castOffStartWidth += this->CalcChangeWidth(m_upcomingScoreDef, lastHeldMeasure)
-                    + (lastHeldMeasure->HasCachedHorizontalLayout() ? lastHeldMeasure->GetCachedOverflow()
-                                                                    : lastHeldMeasure->GetDrawingOverflow())
                     + this->CalcHarmEndWidth(this->CalcHarmRight(m_currentSystem, false, NULL), lastHeldMeasure)
                     + this->CalcSylRoom(m_currentSystem, false, NULL);
+                this->CountOverflowRoom(m_currentSystem);
                 m_pendingElements.erase(m_pendingElements.begin(), m_pendingElements.begin() + lastHeld + 1);
                 m_currentSystem = new System();
                 m_page->AddChild(m_currentSystem);
@@ -508,6 +515,29 @@ int CastOffSystemsFunctor::CalcSylRoom(const System *system, bool held, const Me
     return room;
 }
 
+int CastOffSystemsFunctor::CalcOverflowRoom(int harmRight, const Measure *measure, int lineWidth) const
+{
+    // As AdjustXOverflowFunctor::VisitSystemEnd, after AdjustHarmGrpsSpacingFunctor gave the line's harms their room
+    // past its last barline: what the measure's control events take beyond that, as far as the line has room
+    if (!measure) return 0;
+    const auto found = m_overflowRooms.find(measure);
+    if (found == m_overflowRooms.end()) return 0;
+    assert(found->second >= 0);
+    int room = std::max(0, found->second - this->CalcHarmEndWidth(harmRight, measure));
+    if (lineWidth != VRV_UNSET) room = std::min(room, std::max(0, m_systemWidth - lineWidth));
+    return room;
+}
+
+void CastOffSystemsFunctor::CountOverflowRoom(System *system)
+{
+    Measure *last = vrv_cast<Measure *>(system->GetLast(MEASURE));
+    if (!last) return;
+    // The line as counted: what it holds beyond its measures, and its measures on the one-line layout
+    const int width = last->HasCachedHorizontalLayout() ? last->GetCachedWidth() : last->GetWidth();
+    const int lineWidth = system->m_castOffStartWidth + last->GetDrawingXRel() + width - m_shift;
+    system->m_castOffStartWidth += this->CalcOverflowRoom(this->CalcHarmRight(system, false, NULL), last, lineWidth);
+}
+
 CastOffSystemsFunctor::StaffScoreDefExtents CastOffSystemsFunctor::CalcStaffScoreDefExtents(
     const StaffDef *staffDef, bool lineStart) const
 {
@@ -734,13 +764,15 @@ FunctorCode CastOffSystemsFunctor::VisitSystemEnd(System *system)
     // counted with its widths for the spacing estimate (MuseNote RC239)
     m_currentSystem->m_castOffStartWidth += this->CalcSylRoom(m_currentSystem, true, NULL);
 
-    if (m_pendingElements.empty()) return FUNCTOR_CONTINUE;
-
-    // Otherwise add all pending objects
+    // Add all pending objects
     for (Object *pendingElement : m_pendingElements) {
         m_currentSystem->AddChild(pendingElement);
     }
     m_pendingElements.clear();
+
+    // And the room its last measure's control events take, as far as it has room: the one-line layout made none for
+    // it (MuseNote RC240)
+    this->CountOverflowRoom(m_currentSystem);
 
     return FUNCTOR_CONTINUE;
 }

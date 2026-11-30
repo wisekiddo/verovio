@@ -146,6 +146,7 @@ void Measure::Reset()
     m_cachedWidth = VRV_UNSET;
     m_cachedHarmReach = VRV_UNSET;
     m_cachedRightBarLineXRel = VRV_UNSET;
+    m_cachedOverflowRoom = VRV_UNSET;
     m_drawingSylMoveBacks.clear();
     m_cachedSylMoveBacks.clear();
 
@@ -261,6 +262,7 @@ void Measure::CacheXRel(bool restore)
         m_cachedOverflow = this->GetDrawingOverflow();
         m_cachedHarmReach = this->GetDrawingHarmReach();
         m_cachedRightBarLineXRel = this->GetRightBarLineXRel();
+        m_cachedOverflowRoom = this->GetDrawingOverflowRoom();
         m_cachedSylMoveBacks = m_drawingSylMoveBacks;
         m_cachedXRel = m_drawingXRel;
     }
@@ -395,6 +397,20 @@ int Measure::GetDrawingOverflow()
     int measureRightX = this->GetDrawingX() + this->GetWidth();
     int overflow = widestPositioner->GetContentRight() - measureRightX;
     return std::max(0, overflow);
+}
+
+int Measure::GetDrawingOverflowRoom()
+{
+    // As AdjustXOverflowFunctor::VisitSystemEnd measures it where the measure ends a line (MuseNote RC240)
+    const Doc *doc = vrv_cast<const Doc *>(this->GetFirstAncestor(DOC));
+    assert(doc);
+    AdjustXOverflowFunctor adjustXOverflow(doc->GetDrawingUnit(100));
+    System *system = vrv_cast<System *>(this->GetFirstAncestor(SYSTEM));
+    assert(system);
+    adjustXOverflow.SetCurrentSystem(system);
+    adjustXOverflow.SetLastMeasure(this);
+    this->Process(adjustXOverflow);
+    return adjustXOverflow.CalcLastMeasureOverflow();
 }
 
 int Measure::GetDrawingHarmReach()

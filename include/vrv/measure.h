@@ -251,6 +251,7 @@ public:
     int GetCachedWidth() const { return m_cachedWidth; }
     int GetCachedOverflow() const { return m_cachedOverflow; }
     int GetCachedHarmReach() const { return m_cachedHarmReach; }
+    int GetCachedOverflowRoom() const { return m_cachedOverflowRoom; }
     int GetCachedRightBarLineXRel() const { return m_cachedRightBarLineXRel; }
     const std::map<std::tuple<int, bool, int>, int> &GetCachedSylMoveBacks() const { return m_cachedSylMoveBacks; }
     void ResetCachedWidth() { m_cachedWidth = VRV_UNSET; }
@@ -262,6 +263,13 @@ public:
      * Takes into account Dir, Dynam, and Tempo.
      */
     int GetDrawingOverflow();
+
+    /**
+     * How far the measure's widest control event (Dir, Dynam, Tempo) runs past one unit before its right barline: the
+     * room AdjustXOverflowFunctor makes for it where the measure ends a line, as far as the line has room (MuseNote
+     * RC240)
+     */
+    int GetDrawingOverflowRoom();
 
     /**
      * How far right of the measure's left its harms reach, each by its widest positioner, as
@@ -464,6 +472,12 @@ protected:
      */
     int m_cachedHarmReach;
     int m_cachedRightBarLineXRel;
+
+    /**
+     * The cached room of its control events where the measure ends a line (GetDrawingOverflowRoom): the cache has no
+     * positioners to measure (MuseNote RC240)
+     */
+    int m_cachedOverflowRoom;
 
     /**
      * The move back of the measure's first verses, as laid out (GetDrawingSylMoveBacks), and as cached with the

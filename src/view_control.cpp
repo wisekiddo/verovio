@@ -2768,6 +2768,9 @@ void View::DrawTempo(DeviceContext *dc, Tempo *tempo, Measure *measure, System *
         }
         const int staffSize = staff->m_drawingStaffSize;
         int x = tempo->GetDrawingXRelativeToStaff(staff->GetN());
+        // The positioner takes the text's offset from its start, as a harm's and an arpeg's do: its box is measured from
+        // where the text starts, and AdjustTempoFunctor moves it with the text (MuseNote RC253)
+        tempo->GetCurrentFloatingPositioner()->SetDrawingXRel(x - tempo->GetStart()->GetDrawingX());
         int y = tempo->GetDrawingY();
 
         this->SetOffsetStaffSize(tempo, staffSize);

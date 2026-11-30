@@ -28,6 +28,7 @@ AdjustXOverflowFunctor::AdjustXOverflowFunctor(int margin) : Functor()
     m_lastMeasure = NULL;
     m_currentWidest = NULL;
     m_margin = margin;
+    m_lineWidth = VRV_UNSET;
 }
 
 FunctorCode AdjustXOverflowFunctor::VisitControlElement(ControlElement *controlElement)
@@ -87,28 +88,26 @@ FunctorCode AdjustXOverflowFunctor::VisitSystem(System *system)
 
 FunctorCode AdjustXOverflowFunctor::VisitSystemEnd(System *system)
 {
-    // Continue if no measure or no widest element
-    if (!m_lastMeasure || !m_currentWidest) {
+    // Continue if no measure, no widest element, or the right position of the measure is larger than its right
+    int overflow = this->CalcLastMeasureOverflow();
+    if (overflow <= 0) {
         return FUNCTOR_CONTINUE;
     }
 
-    // Continue if the right position of the measure is larger than the widest element right
-    int measureRightX = m_lastMeasure->GetDrawingX() + m_lastMeasure->GetRightBarLineLeft() - m_margin;
-    if (measureRightX > m_currentWidest->GetContentRight()) {
-        return FUNCTOR_CONTINUE;
-    }
-
-    LayerElement *objectX = dynamic_cast<LayerElement *>(m_currentWidest->GetObjectX());
-    if (!objectX) {
-        return FUNCTOR_CONTINUE;
-    }
+    LayerElement *objectX = vrv_cast<LayerElement *>(m_currentWidest->GetObjectX());
+    assert(objectX);
     Alignment *left = objectX->GetAlignment();
     Measure *objectXMeasure = vrv_cast<Measure *>(objectX->GetFirstAncestor(MEASURE));
     if (objectXMeasure != m_lastMeasure) {
         left = m_lastMeasure->GetLeftBarLine()->GetAlignment();
     }
 
-    int overflow = m_currentWidest->GetContentRight() - measureRightX;
+    // Only as far as the line has room: a longer control event runs past the line's end, and the measure keeps its
+    // spacing, which a squeeze of the line would take back from its notes, words and harms (MuseNote RC240)
+    if (m_lineWidth != VRV_UNSET) {
+        overflow = std::min(overflow,
+            m_lineWidth - (system->m_systemLeftMar + system->m_systemRightMar + system->m_drawingTotalWidth));
+    }
     if (overflow > 0) {
         ArrayOfAdjustmentTuples boundaries{ std::make_tuple(
             left, m_lastMeasure->GetRightBarLine()->GetAlignment(), overflow) };
@@ -116,6 +115,16 @@ FunctorCode AdjustXOverflowFunctor::VisitSystemEnd(System *system)
     }
 
     return FUNCTOR_CONTINUE;
+}
+
+int AdjustXOverflowFunctor::CalcLastMeasureOverflow() const
+{
+    // No measure or no widest element
+    if (!m_lastMeasure || !m_currentWidest) return 0;
+    // Nothing to make room for where the widest element is not aligned to a layer element
+    if (!dynamic_cast<LayerElement *>(m_currentWidest->GetObjectX())) return 0;
+    const int measureRightX = m_lastMeasure->GetDrawingX() + m_lastMeasure->GetRightBarLineLeft() - m_margin;
+    return std::max(0, m_currentWidest->GetContentRight() - measureRightX);
 }
 
 } // namespace vrv

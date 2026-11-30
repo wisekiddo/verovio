@@ -62,6 +62,8 @@ FunctorCode AdjustTempoFunctor::VisitTempo(Tempo *tempo)
 
         if (std::abs(left) != std::abs(VRV_UNSET)) {
             tempo->SetDrawingXRelative(staffN, left - start);
+            // Its box, measured where the text was drawn, moves with it (MuseNote RC253)
+            positioner->SetDrawingXRel(left - start);
         }
     }
 

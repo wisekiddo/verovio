@@ -145,6 +145,20 @@ private:
     int CalcSylRoom(const System *system, bool held, const Measure *measure) const;
 
     /**
+     * The room past a line's last barline that the measure's control events (Dir, Dynam, Tempo) take where the line
+     * ends with it, beyond the room its harms reaching as far right as given take (AdjustXOverflowFunctor::
+     * VisitSystemEnd, after AdjustHarmGrpsSpacingFunctor), on the one-line layout; only as far as a line [lineWidth]
+     * wide has room, where given (MuseNote RC240).
+     */
+    int CalcOverflowRoom(int harmRight, const Measure *measure, int lineWidth) const;
+
+    /**
+     * A line closing: the room its last measure's control events take, as far as the line has room, counted with its
+     * widths for the spacing estimate (MuseNote RC240).
+     */
+    void CountOverflowRoom(System *system);
+
+    /**
      * What a staff draws in the scoreDef alignments of a line's start (its clef and key, and a meter where its draw
      * flags set one), or of a change within a line or at its end (what its draw flags set) (MuseNote RC216).
      */
@@ -206,6 +220,9 @@ private:
     // How far right each measure's harms reach on the one-line layout, as the breaker met it: VRV_UNSET for none
     // (MuseNote RC231)
     std::map<const Measure *, int> m_harmRights;
+    // How far each measure's control events run past one unit before its right barline on the one-line layout, which a
+    // line ending with it takes as room (MuseNote RC240)
+    std::map<const Measure *, int> m_overflowRooms;
     // The pending elements (ScoreDef, Endings, etc.) to be placed at the beginning of a system
     ArrayOfObjects m_pendingElements;
     // Indicates to smartly use encoded system breaks
