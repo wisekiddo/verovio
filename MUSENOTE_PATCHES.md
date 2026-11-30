@@ -2989,6 +2989,207 @@ subcase (it fails on tb.18); no output of the parity set changes.
 
 **Upstream status**: not offered.
 
+### 169. A staff the file hides in every measure of a line is left out of it (tb.70)
+
+MuseNote plan V3_2_0_108, amendment 3 (root cause RC249, finding W221). Ours: upstream's develop has the same code
+(aaf87149d, 2026-11-27).
+
+- **The cause.** A staff hidden in a measure (MEI `staff@visible="false"`; the MusicXML reader writes it for a
+  `<staff-details print-object="no">`, 162) is drawn there in an SVG group the viewer hides (`visibility="hidden"`) and
+  laid out as any other: a staff the file hides in every measure of a line kept its room, and its brace or bracket
+  spanned it (MuseNote's V107 check: a piano part's lower staff hidden from its first measure, an empty gap under its
+  upper staff, the brace over both). Verovio leaves a staff out of a line (`ScoreDefOptimizeFunctor`: its staffDef
+  hidden in the line's drawing scoreDef, so no room, not drawn, no group symbol over it) only for the condense option,
+  which by default condenses a score of more than one group symbol and never its first line; and it counted a hidden
+  staff's notes, clef changes, fermatas and tempi as content to show.
+- **The fix.** A measure where the file hides the staff draws nothing there. The functor runs whenever the file hides
+  a staff (`Doc::HasHiddenStaff`), the condense option or not (`ScoreDefOptimizeFunctor::SetCondense`,
+  `SetHasHiddenStaff`): a staff the file hides in every measure of a line is left out of it; a staff the file shows in
+  a measure of it is shown (a condensed line: as before, where it has content). An instrument's staves are shown
+  together (upstream's rule) but for those the file hides in every measure of the line. A line not condensed is not
+  marked as optimized (no system divider). A brace over the one staff a line draws of a group of several, the others
+  left out of it, is not drawn (`View::DrawGrpSym`; the owner's choice for MuseNote, 2026-11-29): it would join
+  nothing, and over one staff it is drawn small and pinched. A group of one staff keeps its brace (725 of MuseNote's
+  corpus files brace a one-staff part); a bracket, a square bracket and a line are drawn as before.
+- **What it changes.** A score that hides a staff in every measure of a line: that line without it, shorter, its
+  group symbols over the staves drawn, and the pages holding more lines; a line condensing leaves one staff of a braced
+  group draws no brace. No song of MuseNote's catalog hides a staff.
+  A document that hides no staff is laid out exactly as before. The SVG and the page count only. No MEI, MIDI,
+  timemap, pitch map or id.
+- **Left as it was.** A staff the file hides in some measures of a line: kept, the viewer hiding it there. MusicXML's
+  `print-spacing="yes"` beside `print-object="no"` (a cutaway score, its room kept) is not read, and the MEI does not
+  tell the two apart (exporters write `print-object="no"` alone for hidden empty staves). Breaks none: no line is
+  optimized, as for condense. A hidden staff's notes keep their horizontal room.
+
+**Gate of tb.70** (patches 163 to 169, MuseNote plan V3_2_0_108 and its amendments 1 to 3, on tb.69). Native: the
+suite, 630 cases (115,043 assertions), and under ASan, integer-divide-by-zero and signed-integer-overflow 629 (115,026),
+no report; `test_tb70_line_ends_engine.cpp`'s 20 cases fail on tb.69 but RC253's (this plan's own regression), and each
+part of each patch undone fails its own case. Parity against tb.69: 26,741 outputs, 318 differ, every one an SVG of a
+song with a direction (317), chord symbols (301) or several staves (3); no MEI, MIDI, timemap, pitch map or id. The
+Debug engine over 3,612 inputs: no failure. MuseNote's reader's switch (paged, continuous, paged again): every song at
+its four widths drawn as loaded. Its chord gate (2,988 songs and 540 corrected, 16 layouts): none over another; past
+the line's end 510 in 73 songs → 408 in 33; set smaller 286 → 581, at two fifths 15 → 143. Its lyric gate: no song with
+more words over each other. Its taps: none broken. Render time: +0.6 % in the median of three alternated passes (−0.2 % summed), within the spread.
+
+### 168. An element wholly left of what the staff drew at the alignment before is laid out too (tb.70)
+
+MuseNote plan V3_2_0_108, amendment 3 (root cause RC248, finding W219). Ours: upstream's develop has the same code
+(aaf87149d, 2026-11-27).
+
+- **The cause.** `AdjustXPosFunctor::CalculateXPosOffset` moves an alignment right as far as each element of it must
+  go to clear the elements the staff drew at the alignment before (`RectRightOverlap`: beside a note, an accidental by
+  its cut-outs and only where the two meet vertically). It skipped an element whose box does not meet the other's
+  horizontally on either side (`HorizontalContentOverlap`): one wholly right of it clears it, but one wholly left of it
+  does not, and the alignment only moves right. An element laid out before another element of the same alignment (or,
+  since 163, another staff's) moved it was carried onto the box it had been left of, unchecked: a chord's leftmost
+  accidental column, wider than the room before the chord (a D eighth, then a chord of four sharps: the D's sharp
+  checked at 1,717..1,858 against the D at 1,973..2,199, skipped, then moved 402 units by the F's sharp, onto the D;
+  12 sharps over a note at the case's 11 layouts on tb.69). The elements' order decided it: two staves each with such a
+  chord were laid out 170 units apart with the staves swapped (the first measure ending 5,476 or 5,646 units in).
+- **The fix.** Only an element wholly right of the box is skipped. One wholly left of it is moved as one meeting it is
+  (`RectRightOverlap` measures the box's right against the element's left: the move takes it past the box).
+- **What it changes.** Where an element of an alignment lay left of an element of the alignment before, meeting it
+  vertically: the alignment moves on past it, its measure wider. No song of MuseNote's corpus (3,198 songs, in its
+  editor's 900 tile, at its reader's 1000 and on one line) changes. The SVG and the page count only. No MEI, MIDI,
+  timemap, pitch map or id.
+- **Left as it was.** Upstream's overlaps themselves: the cut-outs, the margins, a note beside a note at its standard
+  spacing.
+
+### 167. The spacing estimate reads the widths the line breaker counted (tb.70)
+
+MuseNote plan V3_2_0_108, amendment 2 (root cause RC244, finding W220). Ours: 153 is ours.
+
+- **The cause.** `Doc::CastOffDocBase` stores each line's widths for the spacing estimate (153,
+  `System::EstimateJustificationRatio`) from its measures as `AlignMeasuresFunctor` sums them
+  (`StoreCastOffSystemWidths`): their widths and justifiable widths as last laid out. On a load those are the one-line
+  layout's, which the line breaker counts. On a re-layout through the layout cache (`LayOutHorizontallyWithCache(true)`:
+  MuseNote's editor zooms so) they are the page layout's before, stretched and with its line starts: a line of one
+  measure at MuseNote's reader's 1000 read 8,342 justifiable units and 658 not, instead of 2,940 and 13. The estimate
+  compressed the line's notes, to its floor (2,596 units drawn instead of 7,616), and justification stretched them
+  back: a line spaced otherwise than a load at that width, a score's last line (not justified) drawn compressed. tb.68
+  the same.
+- **The fix.** A measure with a cached horizontal layout gives the widths the breaker counted: its cached width (the
+  difference from its current one summed, `m_countedWidthDelta`, into the line's width) and its cached barlines for
+  the justifiable width (`Measure::m_cachedLeftBarLineXRel`, cached now beside 159's right one). The measures' places
+  are left as they are.
+- **What it changes.** A re-layout through the cache: each line spaced as a load's at that width. A load: nothing (the
+  cache holds the widths as laid out). The SVG only. No MEI, MIDI, timemap, pitch map or id.
+- **Left as it was.** The estimate's rule and its floor (153).
+
+### 166. A run of measures held for what overhangs them is broken where it cannot begin a line together (tb.70)
+
+MuseNote plan V3_2_0_108, amendment 1 (root cause RC214, its second way; finding W218). Ours: upstream holds a
+measure whose control events overhang it with the next measure, and never checks that they fit; 151 is ours.
+
+- **The cause.** `CastOffSystemsFunctor::VisitMeasure` holds a measure whose control events (dir, dynam, tempo) run
+  more than 5 units past its barline, to begin a line with the next measure. Patch 151 checks that the measures held
+  and the next one fit a line together, but only when the next one is not held: while held measures follow each
+  other, the run grew unchecked, and it was set on one line however wide, the line squeezed (MuseNote's Cinnamon
+  Girl, measures 4 and 5: 1,110 units wider than the page at its reader's 1000 even without their overhang; in
+  MuseNote's catalog 3 lines at the reader's 1000 and 4 in its editor's 900 tile).
+- **The fix.** The measures held and the measure met must fit a line together, the line beginning with them: 151's
+  check, now made before the measure met is held too (`heldFit`). A measure is held only while they do; where they do
+  not, the line breaks there as at any measure, the measures held take a line alone (151's way), and this one begins
+  the next. Where the measure met is not held, nothing changes: 151's check, computed once.
+- **What it changes.** Where lines break in a score of consecutive measures held for their overhangs, where the run
+  would not fit a line: the SVG and the page count only. No MEI, MIDI, timemap, pitch map or id.
+- **Left as it was.** Upstream's rule of 5 units, and a run that fits: it begins a line with the next measure, as
+  before. A line may still hold a run whose last measure ends it, its overhang as far as the line has room (164).
+  Where the current line could have taken the run and the held measure together but a new line could not (a line
+  whose start is narrower than a new line's), the current line closes before the run: one line less full, none wider.
+
+### 165. A line no break can shorten keeps its chord symbols inside it (tb.70)
+
+MuseNote plan V3_2_0_108 (root cause RC211, its first way; finding W212). Ours: 158 is ours.
+
+- **The cause.** A line the breaker counts wider than the page (one measure, or measures held together, which no break
+  can shorten) is squeezed (`JustifyXFunctor`). `Page::FitHorizontally` (154, 158) lays a line out again where the
+  squeeze would bring words or harms too close, but judged harms only against each other: the line's last harm, its
+  room past the last barline made by `AdjustHarmGrpsSpacingFunctor` (156, 159), was squeezed past the line's end
+  (MuseNote's chord gate on tb.68: 107 harms in 45 songs, in its 16 layouts).
+- **The fix.** The breaker marks a line it counts wider than the page where the line closes
+  (`System::m_castOffOverfull`, in `CastOffSystemsFunctor::CountOverflowRoom`). On such a line `FitHorizontally` judges
+  each harm against the line's last barline as well (`SafeHarmEndRatio`: a harm keeps its place by its start, its
+  width stays): its notes laid out tighter first, as 154 does, then its harms set smaller together, by as much as the
+  line is too wide (`HarmEndScale`: the room the furthest harm takes past the barline shrinks with it; a step by the
+  squeeze's ratio, as for two harms too close, shrank them too slowly to end inside within 154's passes), to two fifths
+  of their size at most (the owner's choice for MuseNote, 2026-11-28).
+- **What it changes.** On lines no break can shorten, harms set smaller, inside the line. The SVG only. No MEI, MIDI,
+  timemap, pitch map or id.
+- **Left as it was.** Lines the breaker counts as fitting: their harms judged against each other only, as before (a
+  line squeezed for another cause, such as a harm timed at its measure's end, MuseNote's W203, is not treated here). A
+  line whose harms cannot end inside even at two fifths is squeezed as before.
+
+### 164. A line's last measure's overhang: the room made only as far as the line has room, and counted on every line (tb.70)
+
+MuseNote plan V3_2_0_108 (root cause RC240, both its ways; findings W211, W192; and RC253, finding W228, found by the
+plan's gates). Ours: upstream's develop has the same code (5109b20dd, 2026-11-25; aaf87149d, 2026-11-27).
+
+- **The cause.** `AdjustXOverflowFunctor::VisitSystemEnd` widens a line's last measure so that its widest control event
+  (dir, dynam, tempo) ends a unit before its right barline. (a) `CastOffSystemsFunctor` counted that room only for held
+  measures taking a line alone (151), and there as the overhang past the measure's end (`GetDrawingOverflow`), short of
+  the unit and the barline: the content's first measure (never held: the hold check runs only where the line holds a
+  measure already) and a measure overhanging by 5 units or less (never held) took it uncounted, the line laid out wider
+  than the page and squeezed (MuseNote's A Man Without Love, its first measure's "GUITAR" 1,565 units past the barline:
+  in its editor's 900 tile the line 1,553 units too wide, its chord 639 past the end). (b) The room was made whatever
+  the line had: a control event longer than the line widened the measure past the page, and the squeeze took the room
+  back from the measure's notes, words and harms, while the event still ran past the line's end (MuseNote's Cinnamon
+  Girl: lyrics typed as a direction of spaced-out text, 11,137 units past its barline, its measure's words drawn over
+  each other even at two fifths of their size).
+- **The fix.** (b) The room is made only as far as the line has room (`AdjustXOverflowFunctor::SetLineWidth`: the
+  page's content width less the line's width, as `AlignMeasuresFunctor` sums it, run once before), where lines are
+  broken to the page (breaks other than none, the page's width not adjusted): the rest of a longer event runs past the
+  line's end, the measure keeping its spacing (the owner's choice for MuseNote, 2026-11-28). The one-line layout the
+  breaker measures has no room: it widens no measure. (a) `Measure::GetDrawingOverflowRoom` is the room as the functor
+  measures it (`AdjustXOverflowFunctor::CalcLastMeasureOverflow`, now shared with `VisitSystemEnd`), cached with the
+  measure's width (`Measure::CacheXRel`: the cache has no positioners to measure). The breaker counts it beyond its
+  harms' room (`CalcOverflowRoom`: the room 159 counts moves the barline first, and the two are shared): in the fit
+  check, for the measure that would end the line; in 151's check that held measures and the next fit; and at every
+  line's close (`CountOverflowRoom`: a break, held measures alone, the content's end; as far as the line has room),
+  replacing 151's count. The content's last measure is never held (there is no next measure to hold it with): on tb.68
+  the one-line layout's widening of it made its overhang none.
+- **A tempo's box (RC253, W228).** `Page::LayOutHorizontally` draws the page, then `AdjustTempoFunctor` sets where a
+  tempo's text starts from its start (`Tempo::m_drawingXRels`: over the meter, for a tempo on its measure's first beat
+  with no start id), then `AdjustXOverflowFunctor` measures from the tempo's box. That box stayed where the drawing had
+  put the text, at the offset the layout before had set (none on a load): the room counted for a line ending with
+  such a measure was the layout's history's. Upstream's widening at a line's end reads it so; this patch's count on
+  the one-line layout made a load and a relayout differ (MuseNote's gate of the reader's switch: 8 songs at its
+  reader's 1000 drawn otherwise after paged, continuous, paged again; All By Myself's first line, one measure under
+  "Slowly ♩ = 58", counted 731 units of room loaded, 138 after the switch). A harm's and an arpeg's positioners take
+  their element's offset (`AdjustHarmGrpsSpacingFunctor`, `View::DrawArpeg`); a tempo's now does too: `DrawTempo`
+  gives it the text's offset before drawing, so its box is measured from where the text starts, and
+  `AdjustTempoFunctor` gives it the new offset, so the box moves with the text.
+- **What it changes.** Where lines break and how a line's last measure is spaced in a score whose control events
+  overhang their measures: a line ends a measure earlier where the room does not fit, and an event longer than the
+  line's room no longer squeezes it. The SVG and the page count only. No MEI, MIDI, timemap, pitch map or id.
+- **Left as it was.** Upstream's rule of 5 units for holding a measure. A break at a div, or at an encoded system break
+  in smart mode, counts no room (152, 159, 160 count none there). With breaks none, or the page's width adjusted, the
+  room is made as before.
+
+### 163. A measure's alignments placed one at a time, for every staff in turn (tb.70)
+
+MuseNote plan V3_2_0_108 (root cause RC223, finding W198). Ours: upstream's develop has the same code (5109b20dd,
+2026-11-25).
+
+- **The cause.** `AdjustXPosFunctor::VisitMeasure` placed a measure's alignments staff by staff: each staff's pass
+  moved an alignment, and every one after it, by that staff's own shift, on top of where the staves before had put
+  them. Where an earlier staff had moved a later alignment far enough already, a later staff's shift was added again:
+  a meter changing on the lower staff alone at a line's start started the line's first measure 550 units past where
+  the meter ends with its margin (two staves in five sharps); a lower staff's cautionary clef moved an upper staff's
+  cautionary meter 89 units further from the barline; inside a measure, two staves each moving an alignment, the later
+  inside the gap the earlier had widened, the measure took both shifts (48 units in a synthetic case).
+- **The fix.** The measure's alignments are walked in order: each takes the shift the alignments before it made, once,
+  and every staff in turn moves it as far as its elements there must go to clear what that staff drew before (each
+  staff's state carried from its previous alignment: `AdjustXPosStaffState`, swapped in and out); so an alignment moves
+  as far as the staff that needs most. A staff placed before at the same alignment has what it drew there moved with
+  it (its minimum position, `m_minPosAlignment`). The shift is no longer applied in `VisitAlignment`. Both of the
+  page's passes (the main one, and tablature's right barlines) take it. `CastOffSystemsFunctor::CalcScoreDefEnd` (152)
+  counts a run of scoreDef alignments in that order.
+- **What it changes.** A measure of several staves where one staff's shift was added on top of another's: narrower,
+  as wide as the staff that needs most. A single staff is laid out exactly as before. The SVG and the page count only.
+  No MEI, MIDI, timemap, pitch map or id.
+- **Left as it was.** Upstream's rules for each staff's elements (nesting, dots and flags, ties, stem modifiers).
+
 ### 162. A staff's visibility read as an attribute that holds (tb.69)
 
 MuseNote plan V3_2_0_107 (root cause RC243, findings W116 and W217). Ours: upstream's develop has the same code
