@@ -1766,6 +1766,9 @@ void BeamSpanSegment::SetSpanningType(int systemIndex, int systemCount)
 
 void BeamSpanSegment::AppendSpanningCoordinates(const Measure *measure)
 {
+    // Those added before were taken out of the coordinates when the segment was reset: free them (MuseNote RC255)
+    m_spanningCoords.clear();
+
     const int spanningType = m_spanningType;
     if (SPANNING_START_END == spanningType) return;
 
@@ -1780,7 +1783,7 @@ void BeamSpanSegment::AppendSpanningCoordinates(const Measure *measure)
 
     // in case if beamSpan starts in current system - stretch beam to the right barline
     if ((SPANNING_START == spanningType) || (SPANNING_MIDDLE == spanningType)) {
-        BeamElementCoord *right = new BeamElementCoord(*back);
+        BeamElementCoord *right = m_spanningCoords.emplace_back(std::make_unique<BeamElementCoord>(*back)).get();
         const int distance = rightSide - back->m_x;
         right->m_x = rightSide;
         right->m_yBeam += distance * slope;
@@ -1788,7 +1791,7 @@ void BeamSpanSegment::AppendSpanningCoordinates(const Measure *measure)
     }
     // otherwise start beam closer to the start of the Measure, to indicate spanning
     if ((SPANNING_END == spanningType) || (SPANNING_MIDDLE == spanningType)) {
-        BeamElementCoord *left = new BeamElementCoord(*front);
+        BeamElementCoord *left = m_spanningCoords.emplace_back(std::make_unique<BeamElementCoord>(*front)).get();
         int offset = 0;
         if (m_beamElementCoordRefs.size() > 1) {
             const int divideBy = 2 * ((int)m_beamElementCoordRefs.size() - 1);

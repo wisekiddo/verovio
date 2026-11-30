@@ -188,6 +188,43 @@ void View::DrawPageElement(DeviceContext *dc, PageElement *element)
 // View - System
 //----------------------------------------------------------------------------
 
+// The segment of every beam over a barline a line draws, computed before its bars are drawn, as View::DrawBeam computes
+// an ordinary beam before its notes: those its bars hold, and those its staves are spanned by from a line before (where
+// the line's drawing list finds them). Each stem is drawn at the length of this drawing, and View::DrawBeamSpan only
+// draws (MuseNote RC252)
+static void CalcBeamSpanSegments(const Doc *doc, System *system)
+{
+    std::vector<BeamSpan *> beamSpans;
+    auto add = [&beamSpans](Object *object) {
+        if (!object->Is(BEAMSPAN)) return;
+        BeamSpan *beamSpan = vrv_cast<BeamSpan *>(object);
+        if (std::find(beamSpans.begin(), beamSpans.end(), beamSpan) == beamSpans.end()) beamSpans.push_back(beamSpan);
+    };
+    for (Object *object : system->FindAllDescendantsByType(BEAMSPAN, false)) add(object);
+    for (Object *object : system->FindAllDescendantsByType(STAFF, false)) {
+        for (Object *spanning : vrv_cast<Staff *>(object)->m_timeSpanningElements) add(spanning);
+    }
+
+    for (BeamSpan *beamSpan : beamSpans) {
+        BeamSpanSegment *segment = beamSpan->GetSegmentForSystem(system);
+        if (!segment) continue;
+        // Reset current segment and set coordinates based on stored begin/end iterators for the ElementCoords
+        segment->Reset();
+        const auto coordsFirst = std::find(
+            beamSpan->m_beamElementCoords.begin(), beamSpan->m_beamElementCoords.end(), segment->GetBeginCoord());
+        const auto coordsLast = std::find(
+            beamSpan->m_beamElementCoords.begin(), beamSpan->m_beamElementCoords.end(), segment->GetEndCoord());
+        if ((coordsFirst == beamSpan->m_beamElementCoords.end())
+            || (coordsLast == beamSpan->m_beamElementCoords.end())) {
+            continue;
+        }
+        ArrayOfBeamElementCoords coord(coordsFirst, coordsLast + 1);
+        segment->InitCoordRefs(&coord);
+        segment->CalcBeam(segment->GetLayer(), segment->GetStaff(), doc, beamSpan, beamSpan->m_drawingPlace);
+        segment->AppendSpanningCoordinates(segment->GetMeasure());
+    }
+}
+
 void View::DrawSystem(DeviceContext *dc, System *system)
 {
     assert(dc);
@@ -205,6 +242,8 @@ void View::DrawSystem(DeviceContext *dc, System *system)
     if (firstMeasure) {
         this->DrawScoreDef(dc, system->GetDrawingScoreDef(), firstMeasure, system->GetDrawingX(), NULL);
     }
+
+    CalcBeamSpanSegments(m_doc, system);
 
     this->DrawSystemChildren(dc, system, system);
 
@@ -1756,14 +1795,7 @@ void View::DrawMeasureChildren(DeviceContext *dc, Object *parent, Measure *measu
     assert(measure);
     assert(system);
 
-    ListOfObjects objects = parent->FindAllDescendantsByType(BEAMSPAN, false);
-    for (Object *element : objects) {
-        BeamSpan *beamSpan = vrv_cast<BeamSpan *>(element);
-        BeamSpanSegment *segment = beamSpan->GetSegmentForSystem(system);
-        if (segment) {
-            segment->CalcBeam(segment->GetLayer(), segment->GetStaff(), m_doc, beamSpan, beamSpan->m_drawingPlace);
-        }
-    }
+    // The segments of the beams over a barline were computed for the whole line (CalcBeamSpanSegments, MuseNote RC252)
 
     for (Object *current : parent->GetChildren()) {
         if (current->Is(OSSIA)) {

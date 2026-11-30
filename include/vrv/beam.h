@@ -59,7 +59,8 @@ public:
     void InitCoordRefs(const ArrayOfBeamElementCoords *beamElementCoords);
 
     /**
-     * Clear the m_beamElementCoords vector and delete all the objects.
+     * Clear the list of coordinates. It deletes none: they are their beam's or beamSpan's, and a beamSpan segment's
+     * own (BeamSpanSegment::AppendSpanningCoordinates) are freed by the segment (MuseNote RC255).
      */
     void ClearCoordRefs();
 
@@ -270,6 +271,10 @@ private:
 
     // spanning type for purposes of adding additional coordinates to segment
     int m_spanningType = SPANNING_START_END;
+
+    // The coordinates AppendSpanningCoordinates adds to stretch the beam to its line's end or start: the segment's own,
+    // freed when they are added again and with the segment (MuseNote RC255)
+    std::vector<std::unique_ptr<BeamElementCoord>> m_spanningCoords;
 };
 
 //----------------------------------------------------------------------------

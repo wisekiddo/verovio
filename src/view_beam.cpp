@@ -440,26 +440,12 @@ void View::DrawBeamSpan(DeviceContext *dc, BeamSpan *beamSpan, System *system, O
         dc->StartGraphic(beamSpan, "", beamSpan->GetID(), SPANNING);
     }
 
+    // The segment was computed before the line's bars were drawn, its stems at these lengths (CalcBeamSpanSegments in
+    // view_page.cpp, MuseNote RC252): one it could not compute has no coordinates
     BeamSpanSegment *segment = beamSpan->GetSegmentForSystem(system);
-    if (segment) {
-        // Reset current segment and set coordinates based on stored begin/end iterators for the ElementCoords
-        segment->Reset();
-
-        const auto coordsFirst = std::find(
-            beamSpan->m_beamElementCoords.begin(), beamSpan->m_beamElementCoords.end(), segment->GetBeginCoord());
-        const auto coordsLast = std::find(
-            beamSpan->m_beamElementCoords.begin(), beamSpan->m_beamElementCoords.end(), segment->GetEndCoord());
-
-        if ((coordsFirst != beamSpan->m_beamElementCoords.end())
-            && (coordsLast != beamSpan->m_beamElementCoords.end())) {
-            ArrayOfBeamElementCoords coord(coordsFirst, coordsLast + 1);
-            segment->InitCoordRefs(&coord);
-            segment->CalcBeam(segment->GetLayer(), segment->GetStaff(), m_doc, beamSpan, beamSpan->m_drawingPlace);
-            segment->AppendSpanningCoordinates(segment->GetMeasure());
-
-            // Draw corresponding beam segment
-            this->DrawBeamSegment(dc, segment, beamSpan, segment->GetLayer(), segment->GetStaff());
-        }
+    if (segment && !segment->GetElementCoordRefs()->empty()) {
+        // Draw corresponding beam segment
+        this->DrawBeamSegment(dc, segment, beamSpan, segment->GetLayer(), segment->GetStaff());
     }
 
     // A first part drawn into the placeholder ends there as a later part ends its own group: with the box of the
