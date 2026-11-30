@@ -502,6 +502,7 @@ AlignMeasuresFunctor::AlignMeasuresFunctor(Doc *doc) : DocFunctor(doc)
 {
     m_shift = 0;
     m_justifiableWidth = 0;
+    m_countedWidthDelta = 0;
     m_applySectionRestartShift = false;
     m_storeCastOffSystemWidths = false;
 }
@@ -525,7 +526,15 @@ FunctorCode AlignMeasuresFunctor::VisitMeasure(Measure *measure)
     measure->SetDrawingXRel(m_shift);
 
     m_shift += measure->GetWidth();
-    m_justifiableWidth += measure->GetRightBarLineXRel() - measure->GetLeftBarLineXRel();
+    // Stored for the spacing estimate, the widths the line breaker counted: a measure laid out from the cache keeps
+    // its widths as last laid out, which the breaker did not count (MuseNote RC244)
+    if (m_storeCastOffSystemWidths && measure->HasCachedHorizontalLayout()) {
+        m_countedWidthDelta += measure->GetCachedWidth() - measure->GetWidth();
+        m_justifiableWidth += measure->GetCachedRightBarLineXRel() - measure->GetCachedLeftBarLineXRel();
+    }
+    else {
+        m_justifiableWidth += measure->GetRightBarLineXRel() - measure->GetLeftBarLineXRel();
+    }
 
     return FUNCTOR_SIBLINGS;
 }
@@ -558,6 +567,7 @@ FunctorCode AlignMeasuresFunctor::VisitSystem(System *system)
     system->SetDrawingXRel(system->m_systemLeftMar + system->GetDrawingLabelsWidth());
     m_shift = 0;
     m_justifiableWidth = 0;
+    m_countedWidthDelta = 0;
 
     return FUNCTOR_CONTINUE;
 }
@@ -565,7 +575,7 @@ FunctorCode AlignMeasuresFunctor::VisitSystem(System *system)
 FunctorCode AlignMeasuresFunctor::VisitSystemEnd(System *system)
 {
     if (m_storeCastOffSystemWidths) {
-        system->m_castOffTotalWidth = m_shift + system->GetDrawingLabelsWidth();
+        system->m_castOffTotalWidth = m_shift + m_countedWidthDelta + system->GetDrawingLabelsWidth();
         system->m_castOffJustifiableWidth = m_justifiableWidth;
     }
     else {

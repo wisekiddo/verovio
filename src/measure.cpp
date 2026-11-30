@@ -146,6 +146,7 @@ void Measure::Reset()
     m_cachedWidth = VRV_UNSET;
     m_cachedHarmReach = VRV_UNSET;
     m_cachedRightBarLineXRel = VRV_UNSET;
+    m_cachedLeftBarLineXRel = VRV_UNSET;
     m_cachedOverflowRoom = VRV_UNSET;
     m_drawingSylMoveBacks.clear();
     m_cachedSylMoveBacks.clear();
@@ -262,6 +263,7 @@ void Measure::CacheXRel(bool restore)
         m_cachedOverflow = this->GetDrawingOverflow();
         m_cachedHarmReach = this->GetDrawingHarmReach();
         m_cachedRightBarLineXRel = this->GetRightBarLineXRel();
+        m_cachedLeftBarLineXRel = this->GetLeftBarLineXRel();
         m_cachedOverflowRoom = this->GetDrawingOverflowRoom();
         m_cachedSylMoveBacks = m_drawingSylMoveBacks;
         m_cachedXRel = m_drawingXRel;

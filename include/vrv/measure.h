@@ -253,6 +253,7 @@ public:
     int GetCachedHarmReach() const { return m_cachedHarmReach; }
     int GetCachedOverflowRoom() const { return m_cachedOverflowRoom; }
     int GetCachedRightBarLineXRel() const { return m_cachedRightBarLineXRel; }
+    int GetCachedLeftBarLineXRel() const { return m_cachedLeftBarLineXRel; }
     const std::map<std::tuple<int, bool, int>, int> &GetCachedSylMoveBacks() const { return m_cachedSylMoveBacks; }
     void ResetCachedWidth() { m_cachedWidth = VRV_UNSET; }
     void ResetCachedOverflow() { m_cachedOverflow = VRV_UNSET; }
@@ -472,6 +473,12 @@ protected:
      */
     int m_cachedHarmReach;
     int m_cachedRightBarLineXRel;
+
+    /**
+     * Where the left barline stands, cached: with the right one, the justifiable width the line breaker counted, which
+     * the spacing estimate reads (MuseNote RC244)
+     */
+    int m_cachedLeftBarLineXRel;
 
     /**
      * The cached room of its control events where the measure ends a line (GetDrawingOverflowRoom): the cache has no

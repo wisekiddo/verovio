@@ -144,6 +144,8 @@ private:
     int m_shift;
     // The cumulated justifiable width
     int m_justifiableWidth;
+    // Storing the cast off widths, what the widths the line breaker counted add to the cumulated shift (MuseNote RC244)
+    int m_countedWidthDelta;
     // Shift next measure due to section restart?
     bool m_applySectionRestartShift;
     // Store castoff system widths if true
