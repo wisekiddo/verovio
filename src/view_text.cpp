@@ -315,6 +315,53 @@ void View::DrawLyricString(
     }
 }
 
+void View::GetLyricStringExtent(DeviceContext *dc, const std::u32string &str, TextExtend *extend)
+{
+    assert(dc);
+    assert(dc->HasFont());
+    assert(extend);
+
+    // Each piece measured alone (GetTextExtent keeps the ascent and descent it is given), the pieces side by side
+    auto add = [dc, extend](const std::u32string &piece) {
+        TextExtend part;
+        dc->GetTextExtent(piece, &part, false);
+        extend->m_width += part.m_width;
+        extend->m_height = std::max(extend->m_height, part.m_height);
+        extend->m_ascent = std::max(extend->m_ascent, part.m_ascent);
+        extend->m_descent = std::max(extend->m_descent, part.m_descent);
+    };
+
+    // With lyricElision unicode, DrawLyricString draws each '_' as the undertie in the text, which the text font's
+    // metrics lack (measured as an 'o', above the line): the underscore, below the line where the undertie is drawn,
+    // stands for it, as before
+    if (m_doc->GetOptions()->m_lyricElision.GetValue() == ELISION_unicode) {
+        add(str);
+        return;
+    }
+
+    // As DrawLyricString splits it: the text up to each '_', then the elision glyph in the music font
+    std::size_t start = 0;
+    while (true) {
+        const std::size_t index = str.find(U'_', start);
+        const std::u32string piece
+            = str.substr(start, (index == std::u32string::npos) ? std::u32string::npos : index - start);
+        if (!piece.empty()) add(piece);
+        if (index == std::u32string::npos) break;
+
+        FontInfo vrvTxt;
+        vrvTxt.SetPointSize(dc->GetFont()->GetPointSize() * m_doc->GetMusicToLyricFontSizeRatio());
+        vrvTxt.SetFaceName(m_doc->GetResources().GetCurrentFont());
+        std::u32string elision;
+        elision.push_back(m_doc->GetOptions()->m_lyricElision.GetValue());
+        vrvTxt.SetSmuflWithFallback((m_doc->GetResources()).IsSmuflFallbackNeeded(elision));
+        dc->SetFont(&vrvTxt);
+        add(elision);
+        dc->ResetFont();
+
+        start = index + 1;
+    }
+}
+
 void View::DrawLb(DeviceContext *dc, Lb *lb, TextDrawingParams &params)
 {
     assert(dc);

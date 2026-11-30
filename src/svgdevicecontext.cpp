@@ -1373,7 +1373,9 @@ void SvgDeviceContext::DrawSvgBoundingBox(Object *object, View *view)
         // alignment, so the syl and its text children only have a horizontal extent. For the SVG output, complete it
         // with the ink bounds of the syllable stored when drawing it.
         Syl *syl = object->Is(SYL) ? vrv_cast<Syl *>(object) : vrv_cast<Syl *>(object->GetFirstAncestor(SYL));
-        if (syl && !syl->HasDrawingTextInkBounds()) syl = NULL;
+        // The syllable's own box covers its connector's mark too, drawn with no box (@con="b", MuseNote RC203)
+        const bool withConnector = syl && object->Is(SYL) && syl->HasDrawingConnectorInkBounds();
+        if (syl && !syl->HasDrawingTextInkBounds() && !withConnector) syl = NULL;
 
         pugi::xml_node currentNode = m_currentNode;
         if (groupInPage) {
@@ -1393,14 +1395,27 @@ void SvgDeviceContext::DrawSvgBoundingBox(Object *object, View *view)
         else if (syl && !box->HasSelfVerticalBB()) {
             // The syl itself has no self bounding box and uses the horizontal extent of its content (its text)
             const bool hasSelfX = box->HasSelfHorizontalBB();
-            if (hasSelfX || (object->Is(SYL) && box->HasContentHorizontalBB())) {
-                const int x1 = object->GetDrawingX() + (hasSelfX ? box->GetSelfX1() : box->GetContentX1());
-                const int x2 = object->GetDrawingX() + (hasSelfX ? box->GetSelfX2() : box->GetContentX2());
-                this->DrawSvgBoundingBoxRectangle(view->ToDeviceContextX(x1),
-                    view->ToDeviceContextY(syl->GetDrawingTextInkTop()),
+            const bool hasText = syl->HasDrawingTextInkBounds()
+                && (hasSelfX || (object->Is(SYL) && box->HasContentHorizontalBB()));
+            if (hasText || withConnector) {
+                // Logical y rises: a top is above its bottom
+                int x1 = 0, x2 = 0, top = 0, bottom = 0;
+                if (hasText) {
+                    x1 = object->GetDrawingX() + (hasSelfX ? box->GetSelfX1() : box->GetContentX1());
+                    x2 = object->GetDrawingX() + (hasSelfX ? box->GetSelfX2() : box->GetContentX2());
+                    top = syl->GetDrawingTextInkTop();
+                    bottom = syl->GetDrawingTextInkBottom();
+                }
+                if (withConnector) {
+                    x1 = hasText ? std::min(x1, syl->GetDrawingConnectorInkLeft()) : syl->GetDrawingConnectorInkLeft();
+                    x2 = hasText ? std::max(x2, syl->GetDrawingConnectorInkRight()) : syl->GetDrawingConnectorInkRight();
+                    top = hasText ? std::max(top, syl->GetDrawingConnectorInkTop()) : syl->GetDrawingConnectorInkTop();
+                    bottom = hasText ? std::min(bottom, syl->GetDrawingConnectorInkBottom())
+                                     : syl->GetDrawingConnectorInkBottom();
+                }
+                this->DrawSvgBoundingBoxRectangle(view->ToDeviceContextX(x1), view->ToDeviceContextY(top),
                     view->ToDeviceContextX(x2) - view->ToDeviceContextX(x1),
-                    view->ToDeviceContextY(syl->GetDrawingTextInkBottom())
-                        - view->ToDeviceContextY(syl->GetDrawingTextInkTop()));
+                    view->ToDeviceContextY(bottom) - view->ToDeviceContextY(top));
             }
         }
 

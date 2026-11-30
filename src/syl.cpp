@@ -74,6 +74,11 @@ void Syl::Reset()
     m_drawingTextInkTop = 0;
     m_drawingTextInkBottom = 0;
     m_hasDrawingTextInkBounds = false;
+    m_drawingConnectorInkLeft = 0;
+    m_drawingConnectorInkRight = 0;
+    m_drawingConnectorInkTop = 0;
+    m_drawingConnectorInkBottom = 0;
+    m_hasDrawingConnectorInkBounds = false;
 }
 
 bool Syl::IsSupportedChild(ClassId classId)

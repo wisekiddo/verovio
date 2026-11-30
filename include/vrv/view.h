@@ -573,6 +573,12 @@ protected:
         int staffSize = 100, bool dimin = false, bool setBBGlyph = false);
     void DrawLyricString(DeviceContext *dc, const std::u32string &str, int staffSize = 100,
         std::optional<TextDrawingParams> params = std::nullopt);
+    /**
+     * The extent of a lyric string as DrawLyricString draws it in the current font: each '_' as the elision glyph at
+     * the music size; with lyricElision unicode, as the text font's underscore, standing for the undertie the font's
+     * metrics lack (MuseNote RC203). The string "_" is a connector's mark as DrawSyl draws it.
+     */
+    void GetLyricStringExtent(DeviceContext *dc, const std::u32string &str, TextExtend *extend);
     void DrawNotFilledEllipse(DeviceContext *dc, int x1, int y1, int x2, int y2, int lineThinkness);
     void DrawFilledRectangle(DeviceContext *dc, int x1, int y1, int x2, int y2);
     void DrawNotFilledRectangle(DeviceContext *dc, int x1, int y1, int x2, int y2, int lineThinkness, int radius);

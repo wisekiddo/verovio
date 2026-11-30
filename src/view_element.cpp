@@ -1860,12 +1860,14 @@ void View::DrawSyl(DeviceContext *dc, LayerElement *element, Layer *layer, Staff
 
     this->CalcOffset(dc, x, y);
 
+    // The ink bounds of the text as DrawLyricString draws it: each '_' as the elision glyph at the music size, not
+    // the text font's underscore (MuseNote RC203)
     syl->ResetDrawingTextInkBounds();
     const std::u32string sylText = syl->GetText();
+    TextExtend textExtent;
     if (!sylText.empty()) {
-        TextExtend inkExtent;
-        dc->GetTextExtent(sylText, &inkExtent, false);
-        syl->SetDrawingTextInkBounds(y + inkExtent.m_ascent, y - inkExtent.m_descent);
+        this->GetLyricStringExtent(dc, sylText, &textExtent);
+        syl->SetDrawingTextInkBounds(y + textExtent.m_ascent, y - textExtent.m_descent);
     }
 
     TextDrawingParams params;
@@ -1882,6 +1884,12 @@ void View::DrawSyl(DeviceContext *dc, LayerElement *element, Layer *layer, Staff
     this->DrawTextChildren(dc, syl, params);
 
     if (syl->GetCon() == sylLog_CON_b) {
+        // The mark is drawn with no box, lyric spacing making its room: the syllable's own box covers it, after the
+        // text (MuseNote RC203)
+        TextExtend markExtent;
+        this->GetLyricStringExtent(dc, U"_", &markExtent);
+        syl->SetDrawingConnectorInkBounds(x + textExtent.m_width, x + textExtent.m_width + markExtent.m_width,
+            y + markExtent.m_ascent, y - markExtent.m_descent);
         dc->ReactivateGraphic();
         dc->DeactivateGraphic();
         if (m_doc->GetOptions()->m_lyricElision.GetValue() == ELISION_unicode) {

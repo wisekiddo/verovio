@@ -103,10 +103,32 @@ public:
         m_drawingTextInkBottom = bottom;
         m_hasDrawingTextInkBounds = true;
     }
-    void ResetDrawingTextInkBounds() { m_hasDrawingTextInkBounds = false; }
+    void ResetDrawingTextInkBounds()
+    {
+        m_hasDrawingTextInkBounds = false;
+        m_hasDrawingConnectorInkBounds = false;
+    }
     bool HasDrawingTextInkBounds() const { return m_hasDrawingTextInkBounds; }
     int GetDrawingTextInkTop() const { return m_drawingTextInkTop; }
     int GetDrawingTextInkBottom() const { return m_drawingTextInkBottom; }
+
+    /**
+     * The ink bounds of the connector's mark (@con="b"), stored when drawing it: it is drawn with no box of its own,
+     * and the syllable's box covers it too (MuseNote RC203)
+     */
+    void SetDrawingConnectorInkBounds(int left, int right, int top, int bottom)
+    {
+        m_drawingConnectorInkLeft = left;
+        m_drawingConnectorInkRight = right;
+        m_drawingConnectorInkTop = top;
+        m_drawingConnectorInkBottom = bottom;
+        m_hasDrawingConnectorInkBounds = true;
+    }
+    bool HasDrawingConnectorInkBounds() const { return m_hasDrawingConnectorInkBounds; }
+    int GetDrawingConnectorInkLeft() const { return m_drawingConnectorInkLeft; }
+    int GetDrawingConnectorInkRight() const { return m_drawingConnectorInkRight; }
+    int GetDrawingConnectorInkTop() const { return m_drawingConnectorInkTop; }
+    int GetDrawingConnectorInkBottom() const { return m_drawingConnectorInkBottom; }
 
     /**
      * Return true when the syl has no textual content.
@@ -160,6 +182,11 @@ private:
     int m_drawingTextInkTop;
     int m_drawingTextInkBottom;
     bool m_hasDrawingTextInkBounds;
+    int m_drawingConnectorInkLeft;
+    int m_drawingConnectorInkRight;
+    int m_drawingConnectorInkTop;
+    int m_drawingConnectorInkBottom;
+    bool m_hasDrawingConnectorInkBounds;
 };
 
 } // namespace vrv
