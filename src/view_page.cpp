@@ -189,21 +189,22 @@ void View::DrawPageElement(DeviceContext *dc, PageElement *element)
 //----------------------------------------------------------------------------
 
 // The segment of every beam over a barline a line draws, computed before its bars are drawn, as View::DrawBeam computes
-// an ordinary beam before its notes: those its bars hold, and those its staves are spanned by from a line before (where
-// the line's drawing list finds them). Each stem is drawn at the length of this drawing, and View::DrawBeamSpan only
-// draws (MuseNote RC252)
+// an ordinary beam before its notes, in the order the beams begin: those its staves are spanned by from a line before
+// (where the line's drawing list finds them, in their order), then those its bars hold. Each stem is drawn at the length
+// of this drawing, and View::DrawBeamSpan only draws (MuseNote RC252). A note two beamSpans hold takes the stem of the
+// one computed last: the one beginning last, the inner of two the file nests, wherever the lines break (MuseNote RC259)
 static void CalcBeamSpanSegments(const Doc *doc, System *system)
 {
+    const ListOfObjects own = system->FindAllDescendantsByType(BEAMSPAN, false);
     std::vector<BeamSpan *> beamSpans;
-    auto add = [&beamSpans](Object *object) {
-        if (!object->Is(BEAMSPAN)) return;
-        BeamSpan *beamSpan = vrv_cast<BeamSpan *>(object);
-        if (std::find(beamSpans.begin(), beamSpans.end(), beamSpan) == beamSpans.end()) beamSpans.push_back(beamSpan);
-    };
-    for (Object *object : system->FindAllDescendantsByType(BEAMSPAN, false)) add(object);
     for (Object *object : system->FindAllDescendantsByType(STAFF, false)) {
-        for (Object *spanning : vrv_cast<Staff *>(object)->m_timeSpanningElements) add(spanning);
+        for (Object *spanning : vrv_cast<Staff *>(object)->m_timeSpanningElements) {
+            if (!spanning->Is(BEAMSPAN) || (std::find(own.begin(), own.end(), spanning) != own.end())) continue;
+            BeamSpan *beamSpan = vrv_cast<BeamSpan *>(spanning);
+            if (std::find(beamSpans.begin(), beamSpans.end(), beamSpan) == beamSpans.end()) beamSpans.push_back(beamSpan);
+        }
     }
+    for (Object *object : own) beamSpans.push_back(vrv_cast<BeamSpan *>(object));
 
     for (BeamSpan *beamSpan : beamSpans) {
         BeamSpanSegment *segment = beamSpan->GetSegmentForSystem(system);
