@@ -5068,6 +5068,7 @@ class HumGrid : public std::vector<GridMeasure*> {
 		void addNullTokens                 (void);
 		void addNullTokensForGraceNotes    (void);
 		void addNullTokensForClefChanges   (void);
+		void addNullTokensForTempos        (void);
 		void addNullTokensForLayoutComments(void);
 		void checkForNullDataHoles         (void);
 
@@ -9374,6 +9375,7 @@ class Tool_mei2hum : public HumTool {
 		GridSlice* sliceAtTime       (GridMeasure* gm, int staffindex, HumNum offset);
 		void       addHiddenVoices   (void);
 		vector<pair<HumNum, HumNum>> hiddenRests(const vector<HumNum>& times);
+		void       insertTempoLine   (GridMeasure* gm, HumNum timestamp, const string& token, bool atLine);
 
 		// static functions
 		static string accidToKern(const string& accid);
@@ -9405,6 +9407,8 @@ class Tool_mei2hum : public HumTool {
 		// What a staff's own change after the start says (a <staffDef> in a section's <scoreDef>), for the measure read
 		// next to start with in that staff's spine: each token with its kind, by staff index (MuseNote RC221)
 		map<int, vector<pair<string, string>>> m_pendingStaffDefs;
+		// A tempo said at the end of a measure (or after it), for the measure read next to start with (MuseNote RC198)
+		string         m_pendingTempo;
 		string         m_beamPrefix;
 		string         m_beamPostfix;
 		string         m_tremoloMarkup;      // Tool_tremolo's markup for the next note or chord written (MuseNote RC132)

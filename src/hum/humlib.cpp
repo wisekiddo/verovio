@@ -13859,6 +13859,65 @@ void HumGrid::addNullTokensForGraceNotes(void) {
 
 //////////////////////////////
 //
+// HumGrid::addNullTokensForTempos -- A tempo line inside a measure (after a
+//     line of its notes) in as many voices as the notes that follow it.  (It
+//     was written in one voice for each staff: the voices were joined before
+//     it and parted again after it, and a reader gave a voice parted again
+//     inside its measure a space where it had been joined, as long as the
+//     line before.  The measure was read back longer than it is, and the
+//     tempo at its end.  MuseNote patch 181.)  A tempo line at a measure's
+//     start stays in one voice for each staff (see
+//     addNullTokensForLayoutComments()).
+//
+
+void HumGrid::addNullTokensForTempos(void) {
+	for (int i=0; i<(int)m_allslices.size(); i++) {
+		GridSlice* tempo = m_allslices[i];
+		if (!tempo->isTempoSlice()) {
+			continue;
+		}
+		GridMeasure* measure = tempo->getMeasure();
+		bool inside = false;
+		for (int j=i-1; j>=0; j--) {
+			if (m_allslices[j]->getMeasure() != measure) {
+				break;
+			}
+			if (m_allslices[j]->isNoteSlice()) {
+				inside = true;
+				break;
+			}
+		}
+		if (!inside) {
+			continue;
+		}
+		GridSlice* next = NULL;
+		for (int j=i+1; j<(int)m_allslices.size(); j++) {
+			if (m_allslices[j]->getMeasure() != measure) {
+				break;
+			}
+			if (m_allslices[j]->isNoteSlice()) {
+				next = m_allslices[j];
+				break;
+			}
+		}
+		if (next == NULL) {
+			continue;
+		}
+		for (int p=0; (p<(int)tempo->size()) && (p<(int)next->size()); p++) {
+			for (int s=0; (s<(int)tempo->at(p)->size()) && (s<(int)next->at(p)->size()); s++) {
+				GridStaff* staff = tempo->at(p)->at(s);
+				while (staff->size() < next->at(p)->at(s)->size()) {
+					staff->push_back(createVoice("*", "P", 0, p, s));
+				}
+			}
+		}
+	}
+}
+
+
+
+//////////////////////////////
+//
 // HumGrid::addNullTokensForLayoutComments -- A layout line in as many
 //     voices as the line its parameters go to, so that no voices are parted
 //     or joined between the two: a reader gives them to the next token of
@@ -14155,6 +14214,7 @@ void HumGrid::addNullTokens(void) {
 	addNullTokensForGraceNotes();
 	adjustClefChanges();
 	addNullTokensForClefChanges();
+	addNullTokensForTempos();
 	addNullTokensForLayoutComments();
 	checkForNullDataHoles();
 }
@@ -103507,6 +103567,12 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 		}
 	}
 	m_pendingStaffDefs.clear();
+	// A tempo said at the end of the measure before: from this one's start
+	// (see parseTempo()).
+	if (!m_pendingTempo.empty()) {
+		insertTempoLine(gm, starttime QUARTER_CONVERT, m_pendingTempo, false);
+		m_pendingTempo.clear();
+	}
 
 	vector<HumNum> durations;
 
@@ -107273,24 +107339,76 @@ void Tool_mei2hum::parseTempo(xml_node tempo, HumNum starttime) {
 		return;
 	}
 
-	// insert tempo
+	stringstream stok;
+	stok << "*MM" << value;
+	string token = stok.str();
+
+	// At its time: before the line of the notes and rests that start
+	// there, or before a line of its own (sliceAtTime()).  With no time, or
+	// at the first beat, at the measure's start as before; at the measure's
+	// end or after it, at the start of the measure that comes next.  (It was
+	// written at its measure's start wherever it stood: the beats before it
+	// were played at its tempo.  MuseNote RC198.)
+	GridMeasure* gm = m_outdata.back();
+	int staffnum = tempo.attribute("staff").as_int(1);
+	if ((staffnum < 1) || (staffnum > m_staffcount)) {
+		staffnum = 1;
+	}
+	HumNum offset = 0;
+	double beat = 0.0;
+	if (readNumber(tempo.attribute("tstamp").value(), beat)) {
+		offset = timeOfBeat(gm, beat, m_currentMeterUnit.at(staffnum - 1));
+	} else {
+		int startstaff = 0;
+		GridSlice* anchor = startOf(tempo, gm, startstaff);
+		if (anchor != NULL) {
+			offset = anchor->getTimestamp() - gm->getTimestamp();
+		}
+	}
+	if (offset > 0) {
+		GridSlice* line = sliceAtTime(gm, staffnum - 1, offset);
+		if (line == NULL) {
+			m_pendingTempo = token;
+			return;
+		}
+		insertTempoLine(gm, line->getTimestamp(), token, true);
+		return;
+	}
 	// In the grid's time, as every other token is.  (The measure's own
 	// start was used unconverted: a tempo mark anywhere but at the very
 	// start of the score was filed a long way before its measure, and the
 	// notes around it were overwritten.)
-	HumNum timestamp = starttime QUARTER_CONVERT;
-	GridMeasure* gm = m_outdata.back();
+	insertTempoLine(gm, starttime QUARTER_CONVERT, token, false);
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::insertTempoLine -- A line of the tempo [token] over every
+//    staff, at [timestamp] in the measure [gm]: when [atLine], before
+//    whatever stands at that time (the line of the notes that start there,
+//    and words over it); otherwise at the measure's start, after its
+//    meter.
+//
+
+void Tool_mei2hum::insertTempoLine(GridMeasure* gm, HumNum timestamp, const string& token, bool atLine) {
 	// As wide as the score, as every other line.  (It was as wide as the
 	// staves read so far: a tempo mark that stands in its measure before
 	// one of the staves made a line of too few fields, and the file was
 	// refused when it was read back.)
 	GridSlice* gs = new GridSlice(gm, timestamp, SliceType::Tempos, m_staffcount);
-	stringstream stok;
-	stok << "*MM" << value;
-	string token = stok.str();
-
 	for (int i=0; i<m_staffcount; i++) {
 		gs->at(i)->at(0)->at(0)->setToken(token);
+	}
+
+	if (atLine) {
+		auto it = gm->begin();
+		while ((it != gm->end()) && ((*it)->getTimestamp() < timestamp)) {
+			it++;
+		}
+		gm->insert(it, gs);
+		return;
 	}
 
 	// insert after time signature at same timestamp if possible
@@ -107316,7 +107434,6 @@ void Tool_mei2hum::parseTempo(xml_node tempo, HumNum starttime) {
 	if (!inserted) {
 		gm->push_back(gs);
 	}
-
 }
 
 
