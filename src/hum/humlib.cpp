@@ -15080,17 +15080,26 @@ void HumGrid::insertSideStaffInfo(HLp line, int part, int staff,
 
 //////////////////////////////
 //
-// HumGrid::insertDataTerminationLine -- Currently presumes
-//    that the last entry contains spines.  And the first
-//    measure in the HumGrid object must contain a slice.
-//    Also need to compensate for *v on previous line.
+// HumGrid::insertDataTerminationLine -- The line that ends the spines:
+//    a *- for each staff, and for each spine beside it.  Its staves are
+//    counted on the last line that has spines.  (They were counted on the
+//    first measure's last line, which a global line can be: a system break
+//    before the first measure, !!LO:LB, ended the file with one *- whatever
+//    its spines, and the file was refused when it was read back: MuseNote
+//    RC258.)  Also need to compensate for *v on previous line.
 //
 
 void HumGrid::insertDataTerminationLine(HumdrumFile& outfile) {
-	if (this->size() == 0) {
-		return;
+	GridSlice* last = NULL;
+	for (int m=(int)this->size()-1; (m>=0) && (last == NULL); m--) {
+		for (auto it = this->at(m)->rbegin(); it != this->at(m)->rend(); it++) {
+			if ((*it)->hasSpines()) {
+				last = *it;
+				break;
+			}
+		}
 	}
-	if (this->at(0)->empty()) {
+	if (last == NULL) {
 		return;
 	}
 	HLp line = new HumdrumLine;
@@ -15101,7 +15110,7 @@ void HumGrid::insertDataTerminationLine(HumdrumFile& outfile) {
 		line->appendToken(token);
 	}
 
-	GridSlice& slice = *this->at(0)->back();
+	GridSlice& slice = *last;
 	int p; // part index
 	int s; // staff index
 	for (p=(int)slice.size()-1; p>=0; p--) {
