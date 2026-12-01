@@ -2989,6 +2989,46 @@ subcase (it fails on tb.18); no output of the parity set changes.
 
 **Upstream status**: not offered.
 
+### 177. A note two beams over a barline hold takes the stem of the beam beginning last (tb.73)
+
+MuseNote plan V3_2_0_109, amendment 2 (root cause RC259, finding W236). Ours: it mends our patch 175 (tb.72).
+
+- **The cause.** A note may stand under two beamSpans: a file's beams that begin twice before they end (Killing Me
+  Softly's bars 15 to 24 and 17 to 24, over the short beams of bars 19 to 22). A stem meets one beam only: it takes
+  the lengths of the segment computed last (`BeamSpanSegment::CalcBeam`). Before tb.72, `View::DrawMeasureChildren`
+  computed the segments of the beamSpans a bar holds before drawing it, so a beam beginning on a line won its notes
+  from one continuing from a line before. Patch 175's `CalcBeamSpanSegments` computes the line's own beamSpans first
+  and the continuing ones after: a continuing beam won the shared notes, and the line's own beam was drawn from its
+  own computation, its stems off it (MuseNote's app check of tb.72: Killing Me Softly's library preview). Which beam
+  won depended on where the lines break.
+- **The fix.** `CalcBeamSpanSegments` computes the continuing beamSpans first, then those the line's bars hold: the
+  order the beams begin (a staff lists the spanning elements from earlier bars in the order the file gives them,
+  `PrepareStaffCurrentTimeSpanningFunctor`). So the beam beginning last, the inner of two the file nests, wins its
+  notes wherever the lines break. Patch 175's computing before the line, and its freeing, are kept.
+- **What it changes.** The stems of notes two beamSpans hold where the outer beam continues from a line before: drawn
+  to the inner beam, as before tb.72, and with them the room the layout gives the line (in 4 of MuseNote's songs, page
+  1's height as on tb.71). No MEI, MIDI, timemap, pitch map or id.
+- **Left as it was.** In a nest, the outer beam has no stems where the inner one holds the notes: a stem meets one
+  beam. A beamSpan the MusicXML reader opens and never closes: nothing drawn.
+
+**Gate of tb.73** (patch 177, MuseNote plan V3_2_0_109's amendment 2, on tb.72, 2026-12-01). Native: the suite, 645
+cases (260,073 assertions), and under ASan, integer-divide-by-zero and signed-integer-overflow 644 (260,056), no report;
+`test_tb73_beam_stems_engine.cpp`'s two cases (each beam's own stems, by note: within its x, the tip on the beam, one
+offset): on tb.72 the first fails, on tb.70 and tb.73 both pass; each of three breaks fails its cases (tb.72's order;
+the continuing beamSpans, or the line's own, not computed before the line); RC255's case and these under
+`leaks --atExit`: no leak. Render history, every song of MuseNote's corpus (3,198) at its reader's four widths (21,175
+pages), each page drawn twice with boxes on and twice off: no box moves, no second drawing differs, and the boxes-off
+drawing is the boxes-on one without its boxes. Parity against tb.72: 26,951 outputs, 7 SVGs differ and nothing else
+(seeded ids 3,788 of 3,788; every input reads back from its MEI, 4,182); against tb.71 those 7 differ only as tb.72
+declared (boxes of elements drawn in parts, stems' first drawing), page 1's heights as on tb.71. tb.72's gate put page
+1's lines at other heights in 5 songs down to patch 175 alone: in 4 of them it was this cause; in the fifth (Misty), 2
+ties drawn above their notes, away from their start notes' stems as drawn (175's, kept). Against tb.71 whole: 3,295 SVGs
+differ, every change of tb.72's kinds, its changes of beams, notes' and staves' boxes gone, and Misty's 2 ties. The
+reader's switch: every song drawn as loaded. The lyric gate: no song judged otherwise than on tb.72. MuseSync's 24
+starters: the same. The taps of MuseNote's V3_2_0_92: none worse, none mended. Each beamSpan's own stems over MuseNote's
+15 songs that have them: none meets none of its stems (tb.72: 14 in the preview, 12 in the reader), and 96 of 152 in the
+preview and 110 of 185 in the reader meet all (tb.72: 82 and 83).
+
 ### 176. A syllable is boxed as it is drawn (tb.72)
 
 MuseNote plan V3_2_0_109 (root cause RC203, finding W182). Ours: the ink bounds are our port of a09acec80 (tb.61);
