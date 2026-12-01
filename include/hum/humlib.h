@@ -9386,6 +9386,9 @@ class Tool_mei2hum : public HumTool {
 		// starts with (a change after the start of the score).
 		string         m_pendingKeySig;
 		string         m_pendingTimeSig;
+		// What a staff's own change after the start says (a <staffDef> in a section's <scoreDef>), for the measure read
+		// next to start with in that staff's spine: each token with its kind, by staff index (MuseNote RC221)
+		map<int, vector<pair<string, string>>> m_pendingStaffDefs;
 		string         m_beamPrefix;
 		string         m_beamPostfix;
 		string         m_tremoloMarkup;      // Tool_tremolo's markup for the next note or chord written (MuseNote RC132)

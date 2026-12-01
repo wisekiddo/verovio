@@ -102219,10 +102219,6 @@ void Tool_mei2hum::parseStaffDef(xml_node staffDef, HumNum starttime) {
 	}
 
 	m_scoreDef.minresize(num);
-	m_scoreDef.staves.at(num-1).clear();
-	m_scoreDef.staves.at(num-1) = m_scoreDef.global;
-
-	fillWithStaffDefAttributes(m_scoreDef.staves.at(num-1), staffDef);
 
 	// MuseNote patch 137 (RC176): the staff's General MIDI program, which
 	// the file is written with as the staff's Humdrum instrument code
@@ -102238,6 +102234,74 @@ void Tool_mei2hum::parseStaffDef(xml_node staffDef, HumNum starttime) {
 			m_staffPrograms[num] = program.as_int();
 		}
 	}
+
+	// A staff's own change after the start of the score (a <staffDef> in a
+	// section's <scoreDef>): what it says, and only that, is written in the
+	// measure that comes next, after its barline, in the staff's own spine,
+	// as a change for the whole score is (see parseMeasure()).  Its key is
+	// read as the staff's, with the staff's transposition.  (It was taken
+	// for the staff's first definition: the staff went back to what the
+	// score said, and all of that was written into the measure before, ahead
+	// of its barline, with the score's first label for a staff the change
+	// names none for.  A reader took the new meter for the measure that had
+	// ended, and the label for another part's: MuseNote RC221.)
+	if (starttime > 0) {
+		mei_staffDef& staff = m_scoreDef.staves.at(num-1);
+		mei_staffDef said(staff);
+		said.clef.clear();
+		said.timesig.clear();
+		said.keysig.clear();
+		said.midibpm.clear();
+		said.label.clear();
+		said.labelabbr.clear();
+		fillWithStaffDefAttributes(said, staffDef);
+		vector<pair<string, string>>& pending = m_pendingStaffDefs[num-1];
+		// A label where the staff is given another one: an instrument that
+		// changes.
+		if (!said.label.empty() && (said.label != staff.label)) {
+			pending.emplace_back("label", said.label);
+			staff.label = said.label;
+		}
+		if (!said.labelabbr.empty() && (said.labelabbr != staff.labelabbr)) {
+			pending.emplace_back("labelabbr", said.labelabbr);
+			staff.labelabbr = said.labelabbr;
+		}
+		if (!said.clef.empty()) {
+			pending.emplace_back("clef", said.clef);
+			staff.clef = said.clef;
+		}
+		if (!said.transpose.empty() && (said.transpose != staff.transpose)) {
+			pending.emplace_back("transpose", said.transpose);
+			staff.transpose = said.transpose;
+			staff.base40 = said.base40;
+		}
+		if (!said.keysig.empty()) {
+			pending.emplace_back("keysig", said.keysig);
+			staff.keysig = said.keysig;
+		}
+		if (!said.timesig.empty()) {
+			pending.emplace_back("timesig", said.timesig);
+			staff.timesig = said.timesig;
+		}
+		if (said.mensural && ((said.maximodus != staff.maximodus) || (said.modus != staff.modus)
+				|| (said.tempus != staff.tempus) || (said.prolatio != staff.prolatio))) {
+			pending.emplace_back("metsig", "*met()_" + to_string(said.maximodus) + to_string(said.modus)
+					+ to_string(said.tempus) + to_string(said.prolatio));
+			staff.maximodus = said.maximodus;
+			staff.modus = said.modus;
+			staff.tempus = said.tempus;
+			staff.prolatio = said.prolatio;
+		}
+		if (!said.midibpm.empty()) {
+			pending.emplace_back("tempo", said.midibpm);
+		}
+		return;
+	}
+
+	m_scoreDef.staves.at(num-1).clear();
+	m_scoreDef.staves.at(num-1) = m_scoreDef.global;
+
+	fillWithStaffDefAttributes(m_scoreDef.staves.at(num-1), staffDef);
 
 	// see leaky memory note below for why there are separate
 	// variables for clef, keysig, etc.
@@ -103161,6 +103225,38 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 	}
 	m_pendingKeySig.clear();
 	m_pendingTimeSig.clear();
+	// A staff's own change that it starts with, in that staff's spine (see
+	// parseStaffDef()).  Said after a change for the whole score, it is the
+	// one in force for that staff.
+	for (const auto& staffchange : m_pendingStaffDefs) {
+		const int i = staffchange.first;
+		if (i >= m_staffcount) {
+			continue;
+		}
+		const HumNum when = starttime QUARTER_CONVERT;
+		for (const auto& change : staffchange.second) {
+			const string& kind = change.first;
+			const string& token = change.second;
+			if (kind == "label") {
+				gm->addLabelToken(token, when, i, 0, 0, m_staffcount, 1);
+			} else if (kind == "labelabbr") {
+				gm->addLabelAbbrToken(token, when, i, 0, 0, m_staffcount, 1);
+			} else if (kind == "clef") {
+				gm->addClefToken(token, when, i, 0, 0, m_staffcount);
+			} else if (kind == "transpose") {
+				gm->addTransposeToken(token, when, i, 0, 0, m_staffcount);
+			} else if (kind == "keysig") {
+				gm->addKeySigToken(token, when, i, 0, 0, m_staffcount);
+			} else if (kind == "timesig") {
+				gm->addTimeSigToken(token, when, i, 0, 0, m_staffcount);
+			} else if (kind == "metsig") {
+				gm->addMeterSigToken(token, when, i, 0, 0, m_staffcount);
+			} else if (kind == "tempo") {
+				gm->addTempoToken(token, when, i, 0, 0, m_staffcount);
+			}
+		}
+	}
+	m_pendingStaffDefs.clear();
 
 	vector<HumNum> durations;
 
