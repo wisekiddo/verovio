@@ -2989,6 +2989,166 @@ subcase (it fails on tb.18); no output of the parity set changes.
 
 **Upstream status**: not offered.
 
+### 183. The Humdrum reader: a held note's words keep its length, a voice of invisible rests alone is no layer, and a bar of rest keeps the words that end it (tb.74)
+
+MuseNote plan V3_2_0_113 (root causes RC265, RC267 and RC268, findings W239, W241 and W242). Ours: upstream's develop
+has the same code.
+
+- **The cause.** `HumdrumInput::getTimingInformation` fills a gap in a voice with a space. A null token that carries a
+  direction (`!LO:TX`) is kept in the voice's list; one inside a held note starts before the note ends, and what the
+  note overlaps it by is kept (`correction`), to be taken from the next gap. Where that gap was smaller than what was
+  kept, the rest was dropped, and the gap to the token after it was filled with a space: with words over a held note at
+  three beats or more, the measure was read back longer than it is, and everything after it late. A pass after the loop
+  (for verovio-humdrum-viewer issue 124) took back a gap made too short by as much, which mends two such words only.
+- **The fix.** What is left of the overlap is kept for the tokens after, and the gap is no space. Issue 124's pass, left
+  with nothing to do, is gone.
+- **What it changes.** A Humdrum file with words (or another layout parameter on a null token) over a held note at
+  three beats or more: its measure keeps its length. Found through MuseNote's Humdrum export of Africa ("2nd", "go",
+  "to time" over a whole note, read back a sixteenth longer and its last 300 notes late), whose words stand at their own
+  beats since patch 180.
+- **The cause (RC267).** Every voice of a staff is read into a layer, and a rest nobody sees (`ryy`) into a `<space>`,
+  which the layout spaces as a note of its length: a voice of nothing but such rests spaced its measure as a voice of
+  notes there would. Patch 180's hidden voice, which gives a mark where no note starts a line of its own, so spaced the
+  read-back of MuseNote's Humdrum export wider than the score (Picnic's second bar 400 units further on), with a layer,
+  spaces and unseen tuplets the score does not have.
+- **The fix (RC267).** In a measure, a voice after the first that holds nothing but such rests (no parameter on them,
+  no other data, no interpretation but a null one, a spine manipulator or a copy of its staff's tempo; what the first
+  layer lends every voice, its clef and `*join`, is the first layer's, and its barlines, which a system break gives a
+  parameter, are the measure's) is no layer (`isInvisibleVoice`, `convertMeasureStaff`). Its rests' lines are read for what stands on them, as a rest nobody sees in a drawn voice is
+  (`processDynamics`, `processDirections`): a dynamic or a hairpin's sign is read after a line's last voice with a token.
+  The lines keep their times: humlib reads them from the rhythm, rests included.
+- **The cause (RC268).** A run of measures of one whole rest is folded into one rest of them (`analyzeMultiRest`), a
+  measure whose rest carries words or a mark on its line kept apart; one whose words stand before its closing barline
+  was folded, and its words went with its barline (patch 180 writes the words that end a measure there: Believe's last
+  "D.S. al Fine").
+- **The fix (RC268).** Such a measure keeps its measure, alone: neither folded into the rests before it nor taking the
+  rests after it.
+- **What it changes.** A Humdrum file with a voice of nothing but invisible rests in a measure: no layer of spaces, and
+  its measure spaced by its notes; one with words before the barline of a measure of rest: the measure and its words.
+  None of the parity corpus's 189 Humdrum inputs changes (none holds any of the three).
+
+### 182. A tempo said before a whole-bar rest is played from its bar (tb.74)
+
+MuseNote plan V3_2_0_113 (root cause RC256, finding W234). Ours: the ABC reader is the fork's own (tb.69).
+
+- **The cause.** `Writer::FillLayer` gathers the tempos said before an event (`[Q:...]`) and writes them once the event's
+  elements are made, each on its first element. A whole-bar rest or space (`Z`, `X`, `Z2`) is made in a branch of its
+  own that leaves the loop before that: its tempo was lost, and the tune played on at the tempo before.
+- **The fix.** The writing is one function (`writeTempos`), called once the event's first element is made, in every
+  branch: a note's, a whole-bar rest's or multi-rest's, and a bar of spaces'.
+- **What it changes.** An ABC input with a tempo before a whole-bar rest or space: its MEI holds that `<tempo>`, on the
+  rest, and its MIDI plays it. Nothing else read from ABC; nothing read from another format.
+
+### 181. A tempo at its time (tb.74)
+
+MuseNote plan V3_2_0_113 (root cause RC198, finding W176). Ours: upstream's develop has the same code.
+
+- **The cause.** `Tool_mei2hum::parseTempo` wrote `*MM` at its measure's start, wherever its `@tstamp` put it: read
+  back, the beats before it were played at its tempo (Defying Gravity's 150 at bar 71's beat 3; 7 songs of MuseNote's
+  corpus play another tempo when their Humdrum export is read back).
+- **The fix.** The tempo's time is read from its `@tstamp` (beats of its staff's meter) or its `@startid`, and its
+  line (`insertTempoLine`) goes before whatever stands at that time: the line of the notes that start there, or a line
+  of its own (180). With no time, or at the first beat, it stays at the measure's start, after its meter, as before. At
+  the measure's end or after it, it is held for the start of the next measure (`m_pendingTempo`). A tempo line inside a
+  measure is written in as many voices as the notes after it (`HumGrid::addNullTokensForTempos`): written in one voice,
+  the voices would be joined before it and parted again after it, and a reader gives a voice parted again inside its
+  measure a space where it was joined, as long as the line before, and reads the measure back longer, the tempo at its
+  end. A tempo line at a measure's start stays in one voice for each staff (patch 19).
+- **What it changes.** The Humdrum export of a score with a tempo after its measure's first beat: its line at its time,
+  in every voice its staves have there.
+
+### 180. Each mark at its own time (tb.74)
+
+MuseNote plan V3_2_0_113 (root cause RC228, widened to its class; finding W202). Ours: upstream's develop has the same
+code; the chord symbols' spine is our patch 20's.
+
+- **The cause.** Humdrum gives a line a time only where some spine starts something on it. The converter placed each
+  mark its own way, and none at a time no note starts at: a chord symbol (`parseHarm`) on a line of null tokens, which
+  a reader spaces evenly between the lines around it (Picnic's Dm7, beat 3 of a dotted half, read back at 2.5); a
+  dynamic (`parseDynam`) at the next note that starts, or the measure's last, and left out where one stood there
+  already; words (`parseDir`) at the note before them; a hairpin (`processHairpin`) at the first note at or after each
+  end, the end in a later measure timed from the measure it starts in (its first note), and its beats counted in the
+  last staff's meter. In MuseNote's corpus, read back from the Humdrum export: 1,446 marks in 487 songs at another
+  time (1,176 chord symbols, 188 words, 74 hairpins and their ends, 5 tempos, 3 dynamics).
+- **The fix.** One placement (`sliceAtTime`): a mark's time from its `@tstamp` (`timeOfBeat`: exactly the time of the
+  notes that start there, else the nearest fraction with a denominator up to 2520), on the line of the notes and rests
+  that start there; where none starts there, a line of its own. A line where none of the mark's staff's notes or rests
+  starts is given its time by a voice of that staff in that measure (`addHiddenVoices`, once every mark is placed):
+  invisible rests (`ryy`) from the measure's start to each such time and on to its end, as humlib's own converters fill
+  a gap; the grid splits the spine for it and joins it again. Each rest is of a length notes are written in
+  (`hiddenRests`): whole notes, halves, quarters and so on, the longest first; around a time that is no sum of such
+  lengths (a third or a fifteenth of a beat), from the time before it that is one to the time after it, every rest is a
+  power of two of the one length all those times are whole numbers of, a tuplet's. (A reader takes two rests of lengths
+  no note is written in, "16%11" then "6...", into one tuplet, the second with no length of its own, and reads the
+  measure back longer.) Words stand over the staff's first voice, as before; at the measure's end, before its barline,
+  which a reader gives them to (they went to its last note). A layout line is written in as many voices as the line its
+  parameters go to (`HumGrid::addNullTokensForLayoutComments`): a reader gives them to the next token of their spine that
+  is data, a barline or an interpretation, a spine manipulator among them, so words before the line that parts the
+  voices for a hidden voice went to the parting, with no time (it was made as wide as the notes around it only where
+  those were as wide on both sides). A hairpin's end that falls at its measure's end closes on the measure's last line
+  with its sign doubled (`[[`, `]]`: at that line's end); its beats are its own staff's. A hairpin's signs are written
+  once every line is made (`writeHairpins`), and so is a chord symbol at its measure's end (`writeHarmsAtEnds`), on the
+  measure's last line: the hidden voices add lines, after the one that was last when the marks were read.
+  `parseMeasure` places its dynamics, tempos and words once its notes and its length are known.
+- **What it changes.** The Humdrum export of a score with a mark at a time none of its staff's notes starts at (each
+  such measure gains a hidden voice of rests, in a tuplet's lengths where a mark stands at a third or a fifteenth of a
+  beat, and the mark its own line; Verovio's reader reads such a voice as no layer since patch 183), with words at a
+  measure's end (before its barline now), or with words on a line where a staff's voices part (the parting now before
+  them). A mark where a note starts stays on that note's line, and no voice is added.
+- **Left as it was.** A mark before its measure's first beat, or after its end, stands where it stood (words on the last
+  note, a dynamic on the first or last). A chord symbol at its measure's end or after it stands on the measure's last
+  line, the nearest Humdrum has (RC266, W240: a limit of the format, which MuseNote's export gate names).
+
+### 179. A staff's own change after its barline (tb.74)
+
+MuseNote plan V3_2_0_113 (root cause RC221, finding W196). Ours: upstream's develop has the same code.
+
+- **The cause.** A `<staffDef>` in a section's `<scoreDef>` (one staff's own change: its meter, key or clef) went to
+  `parseStaffDef`, which took it for the staff's first definition: the staff went back to what the score said, and all
+  of it (label, clef, key, meter, tempo) was written into the measure before, ahead of its barline ("Need to store in
+  next measure (fix later)"), with the score's first label for a staff the change names none for. A reader took the
+  new meter for the measure that had ended, and the label for another part's.
+- **The fix.** A staffDef after the score's start fills a copy of the staff's own state (its transposition kept, for a
+  key) with what it says, and only that is held for the measure that comes next (`m_pendingStaffDefs`), as a change for
+  the whole score is; `parseMeasure` writes it after the barline, in that staff's spine. A label only where the staff
+  is given another one.
+- **What it changes.** The Humdrum export of a score where one staff changes its meter, key or clef alone.
+
+### 178. The last line takes the file's last spines (tb.74)
+
+MuseNote plan V3_2_0_113 (root cause RC258, finding W155). Ours: upstream's develop has the same code.
+
+- **The cause.** `HumGrid::insertDataTerminationLine` counted the staves it ends on the first measure's last line,
+  presuming it has spines. A system break before the first measure (`<sb/>`, `!!LO:LB`) is a global line there: the
+  file ended with one `*-` whatever its spines, and was refused when read back (its start's `*MM120`, patch 131's, was
+  lost with it: that reads the file again).
+- **The fix.** They are counted on the last line that has spines (`GridSlice::hasSpines`).
+- **What it changes.** The Humdrum export of a score with a system or page break before its first measure.
+
+**Gate of tb.74** (patches 178 to 183, MuseNote plan V3_2_0_113 and its amendments 1 and 2, on tb.73; built and gated
+on tb.72 first, 2026-12-01 and 02). Native: the suite, 675 cases (260,609 assertions), and under ASan,
+integer-divide-by-zero and signed-integer-overflow 674 (260,592), no report; `test_tb74_humdrum_export_engine.cpp`,
+`test_tb74_abc_tempo_engine.cpp` and `test_tb74_humdrum_reader_engine.cpp` fail on tb.73 for their own causes, and
+each of 27 breaks (each part of each patch undone in turn) fails its own cases; `test_mei_to_humdrum_engine.cpp`'s cases that held the old placements were judged again (a chord symbol on a
+line of nulls, a dynamic on the next note, words on the note before them or on the measure's last note, hidden rests of
+one length a stretch). Parity against tb.73: 26,951 outputs, none differ (seeded ids 3,788 of 3,788; every input reads
+back from its MEI, 4,182): no input is read through the converter, no ABC input has a tempo before a whole-bar rest,
+and none of the 189 Humdrum inputs has words at three beats of a held note, a voice of invisible rests alone or words
+before the barline of a bar of rest. The locator: no failure. MuseSync's 24 starters: the same. The frozen ABC readers:
+194 files, the same. MuseNote's export gate (the same export code on tb.73 and tb.74, every format; the Humdrum export's
+marks judged from now on): its Humdrum read-back's moved marks 1,446 in 487 songs on tb.73, none on tb.74 (60 chord
+symbols at their bar's end, in 23 songs, named apart: RC266); its tempo aspect 7 songs to none; nothing played worse in
+any format; MusicXML and ABC as on tb.73. Its census against tb.73, each change traced: words kept where tb.73 lost them
+before a line that parts the voices (American Pie, Your Song); words at a bar's end read back as a reader writes a
+barline's text (right-aligned: Boum, Don't Know Why, Wild World, Brown Eyed Girl); In Dreams' tempo read back (as
+`@midi.bpm`, the score's `@mm`); and 9 songs (26 bars) whose own voice of nothing but spaces is read back as nothing,
+as every voice of invisible rests alone (RC267). The gate's first runs on tb.73 failed and found what patches 180, 181
+and 183 now hold: a tempo line inside a measure in one voice (a reader gave the voice parted again a space: 3 songs
+played late), hidden rests of lengths no note is written in (14), words before a line that parts the voices, a
+hairpin's end at a measure's end before the hidden voice's lines, the reader's lost overlap (Africa), its spaces for a
+voice of invisible rests (the read-back spaced wider: about 900 songs), and its fold of a bar of rest with words before
+its barline (2).
+
 ### 177. A note two beams over a barline hold takes the stem of the beam beginning last (tb.73)
 
 MuseNote plan V3_2_0_109, amendment 2 (root cause RC259, finding W236). Ours: it mends our patch 175 (tb.72).
