@@ -12695,6 +12695,59 @@ bool HumdrumInput::replace(std::u32string &str, const std::u32string &oldStr, co
 //     particular measure.
 //
 
+//////////////////////////////
+//
+// isInvisibleVoice -- Whether a layer's tokens [layerdata] hold nothing but rests nobody sees or hears ("4ryy"): no
+//     other data, no parameter on any of them, no interpretation but a null one, a spine manipulator or a tempo that
+//     another voice of its staff says on its line (a converter writes the tempo in every voice), no comment. What the
+//     first layer's list [primary] lends it (its clef, *join: storeStaffLayerTokensForMeasure()) is the first layer's;
+//     its barlines are the measure's (a system break before one gives it a parameter: !!LO:LB).
+//
+
+static bool isInvisibleVoice(const std::vector<hum::HTp> &layerdata, const std::vector<hum::HTp> &primary)
+{
+    bool rests = false;
+    hum::HumRegex hre;
+    for (hum::HTp token : layerdata) {
+        if (token->isBarline() || (std::find(primary.begin(), primary.end(), token) != primary.end())) {
+            continue;
+        }
+        if (token->getLinkedParameterSetCount() > 0) {
+            return false;
+        }
+        if (token->isData()) {
+            // (a null data token is kept in the list only for a parameter on it)
+            if (token->isNull() || !hre.search(*token, "^[0-9]+(%[0-9]+)?\\.*ryy$")) {
+                return false;
+            }
+            rests = true;
+        }
+        else if (token->isInterpretation()) {
+            if (token->isNull() || token->isManipulator()) {
+                continue;
+            }
+            bool copy = false;
+            if (token->compare(0, 3, "*MM") == 0) {
+                hum::HumdrumLine &line = *token->getOwner();
+                for (int i = 0; i < line.getFieldCount(); ++i) {
+                    hum::HTp other = line.token(i);
+                    if ((other != token) && (other->getTrack() == token->getTrack()) && (*other == *token)) {
+                        copy = true;
+                        break;
+                    }
+                }
+            }
+            if (!copy) {
+                return false;
+            }
+        }
+        else if (token->isCommentLocal()) {
+            return false;
+        }
+    }
+    return rests;
+}
+
 bool HumdrumInput::convertMeasureStaff(int track, int startline, int endline, int n, int layercount)
 {
     bool status = true;
@@ -12704,6 +12757,22 @@ bool HumdrumInput::convertMeasureStaff(int track, int startline, int endline, in
     int staffindex = m_currentstaff - 1;
 
     for (int i = 0; i < layercount; ++i) {
+        // A voice of nothing but rests nobody sees or hears, after the first, is no layer. It gives lines their times
+        // (in MuseNote's Humdrum export, the line of a mark where no note starts), and they keep them; read into spaces,
+        // its rests spaced the measure otherwise than its notes do, as wide as a voice that has notes there. (MuseNote
+        // patch 183, RC267.)
+        // What stands on its rests' lines is read as for a rest nobody sees in a voice that is drawn: a dynamic or a
+        // hairpin's sign, which is read after the last voice that has a token on its line.
+        const std::vector<std::vector<hum::HTp>> &layers = m_layertokens[m_rkern[track]];
+        if ((i > 0) && (i < (int)layers.size()) && isInvisibleVoice(layers[i], layers[0])) {
+            for (hum::HTp token : layers[i]) {
+                if (token->isData()) {
+                    processDynamics(token, m_rkern[track]);
+                    processDirections(token, m_rkern[track]);
+                }
+            }
+            continue;
+        }
         m_join = ss.at(staffindex).join;
         status &= convertStaffLayer(track, startline, endline, i);
         if (!status) {
@@ -25813,7 +25882,17 @@ void HumdrumInput::getTimingInformation(std::vector<hum::HumNum> &prespace, std:
         }
         else if (prespace.at(ii) > 0) {
             prespace.at(ii) += correction;
-            if (*layerdata.at(ii) != "*") {
+            if (prespace.at(ii) < 0) {
+                // Still inside the event before, which overlaps the null tokens after it: what is left of the overlap
+                // is kept for the tokens after this one. (It was dropped, and a pass after this loop took back a gap
+                // that the one before it had made too short, by as much (verovio-humdrum-viewer issue 124): with three
+                // null tokens or more inside a held note, each with a direction, the gap to a later one was filled
+                // with a space, and the measure was read back that much longer. Nothing is left over for that pass
+                // now, and it is gone. MuseNote patch 183.)
+                correction = prespace.at(ii);
+                prespace.at(ii) = 0;
+            }
+            else if (*layerdata.at(ii) != "*") {
                 correction = 0;
             }
         }
@@ -25832,20 +25911,6 @@ void HumdrumInput::getTimingInformation(std::vector<hum::HumNum> &prespace, std:
         prespace.back() = layerendtime - startdur.back() - duration.back();
         if (clearDur) {
             prespace.back() = 0;
-        }
-    }
-
-    // See https://github.com/humdrum-tools/verovio-humdrum-viewer/issues/124
-    // This solution may need to be changed for a more general solution.
-    for (int i = 0; i < (int)dataindex.size() - 1; ++i) {
-        int ii = dataindex.at(i);
-        int iii = dataindex.at(i + 1);
-        if (prespace.at(ii) == 0) {
-            continue;
-        }
-        if ((prespace.at(ii) + prespace.at(iii)) == 0) {
-            prespace.at(ii) = 0;
-            prespace.at(iii) = 0;
         }
     }
 }
@@ -32137,6 +32202,23 @@ std::vector<int> HumdrumInput::analyzeMultiRest(hum::HumdrumFile &infile)
         if (hastext) {
             wholerest[i] = 0;
             textrest[i] = 1;
+        }
+    }
+
+    // A whole-measure rest whose measure ends with words (a text on its closing barline, where MuseNote's Humdrum
+    // export writes the words that end a measure: "D.S. al Fine") keeps its measure, alone: neither folded into the
+    // rests before it nor taking the rests after it. (Folded, its words were lost with its barline. MuseNote patch
+    // 183, RC268.)
+    for (int i = 0; i + 1 < (int)wholerest.size(); ++i) {
+        if (wholerest[i] != 1) {
+            continue;
+        }
+        for (int j = 0; j < infile[barindex[i + 1]].getFieldCount(); ++j) {
+            hum::HTp tok = infile.token(barindex[i + 1], j);
+            if (tok->isKernLike() && !tok->getLayoutParameter("TX", "t").empty()) {
+                wholerest[i] = 0;
+                break;
+            }
         }
     }
 
