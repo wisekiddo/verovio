@@ -2934,6 +2934,16 @@ namespace {
                 }
             }
             const int octaveShift = clef.m_dis ? ((clef.m_dis == 15) ? 2 : 1) * (clef.m_disBelow ? -1 : 1) : 0;
+            // The tempos said before the event, on its first element, once it is made: a whole-bar rest's or space's
+            // too. (They were written after a note's elements were made, and a whole-bar rest or space left the loop
+            // before that: its tempo was lost, and the tune played on at the tempo before. MuseNote RC256.)
+            auto writeTempos = [&]() {
+                for (const abc::Tempo &said : tempos) {
+                    Tempo *tempo = this->TempoOf(said);
+                    tempo->SetStartid("#" + at.m_first->GetID());
+                    measure->AddChild(tempo);
+                }
+            };
 
             if ((event.m_kind == abc::EventKind::BarRest) || (event.m_kind == abc::EventKind::BarSpace)) {
                 Atom atom;
@@ -2953,6 +2963,7 @@ namespace {
                             if (!at.m_first) at.m_first = space;
                             at.m_last = space;
                         }
+                        writeTempos();
                         placed.push_back(at);
                         continue;
                     }
@@ -2969,6 +2980,7 @@ namespace {
                 atom.m_event = static_cast<int>(index);
                 atoms.push_back(atom);
                 at.m_first = at.m_last = atom.m_element;
+                writeTempos();
                 placed.push_back(at);
                 continue;
             }
@@ -3097,11 +3109,7 @@ namespace {
                 verse->AddChild(syl);
                 at.m_first->AddChild(verse);
             }
-            for (const abc::Tempo &said : tempos) {
-                Tempo *tempo = this->TempoOf(said);
-                tempo->SetStartid("#" + at.m_first->GetID());
-                measure->AddChild(tempo);
-            }
+            writeTempos();
             placed.push_back(at);
         }
         this->Nest(layer, atoms);
