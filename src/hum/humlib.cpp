@@ -13859,54 +13859,73 @@ void HumGrid::addNullTokensForGraceNotes(void) {
 
 //////////////////////////////
 //
-// HumGrid::addNullTokensForLayoutComments -- Avoid layout in multi-subspine
-//     regions from contracting to a single spine.
+// HumGrid::addNullTokensForLayoutComments -- A layout line in as many
+//     voices as the line its parameters go to, so that no voices are parted
+//     or joined between the two: a reader gives them to the next token of
+//     their spine that is data, a barline or an interpretation, and a spine
+//     manipulator is one.  That line is the next one with spines that is no
+//     comment.  At the end of a measure it is the measure's barline, which
+//     has the fewer of the voices of the measure's last line and of the
+//     next measure's first (addMeasureLines()).  Before a tempo mark or a
+//     section label at a measure's start, written in one voice for each
+//     staff whatever the notes around them are in, a layout line stays in
+//     one voice: the voices are joined before it, and the text of an
+//     ending's bracket stands right above its label (MuseNote patch 19).
+//     (A layout line was made as wide as the notes around it, and only where
+//     those were as wide on both sides: words on the line where a voice
+//     starts stood before the voices were parted, and a reader gave them to
+//     the parting, with no time.  MuseNote patch 180.)
 //
 
 void HumGrid::addNullTokensForLayoutComments(void) {
-	// add null tokens for key changes in other voices
-	GridSlice *lastnote = NULL;
-	GridSlice *nextnote = NULL;
 	for (int i=0; i<(int)m_allslices.size(); i++) {
-		if (!m_allslices[i]->isLocalLayoutSlice()) {
+		GridSlice* layout = m_allslices[i];
+		if (!layout->isLocalLayoutSlice()) {
 			continue;
 		}
-		// cerr << "PROCESSING " << m_allslices[i] << endl;
-		lastnote = NULL;
-		nextnote = NULL;
-
+		GridSlice* target = NULL;
 		for (int j=i+1; j<(int)m_allslices.size(); j++) {
-			if (m_allslices[j]->isTempoSlice()) {
-				// A tempo or a section label before the next notes.  Such
-				// a line is written in one voice for each staff, whatever
-				// the notes around it are in: the voices are joined before
-				// it and parted again after it.  A layout line before it
-				// stays in one voice with it.  (Made as wide as the notes
-				// around, it was left before the join, and what it said
-				// went to the join: the text of an ending's bracket was
-				// lost where its staff is in two voices before and after.)
-				break;
+			GridSlice* slice = m_allslices[j];
+			if (!slice->hasSpines() || slice->isLocalLayoutSlice()
+					|| (slice->getType() == SliceType::LocalComments)) {
+				continue;
 			}
-			if (m_allslices[j]->isNoteSlice()) {
-				nextnote = m_allslices[j];
-				break;
-			}
+			target = slice;
+			break;
 		}
-		if (nextnote == NULL) {
+		if (target == NULL) {
 			continue;
 		}
-
-		for (int j=i-1; j>=0; j--) {
-			if (m_allslices[j]->isNoteSlice()) {
-				lastnote = m_allslices[j];
+		// At the end of its measure: the line before it in the measure,
+		// whose voices the barline takes too where it has fewer.
+		GridSlice* before = NULL;
+		if (target->getMeasure() != layout->getMeasure()) {
+			for (int j=i-1; j>=0; j--) {
+				GridSlice* slice = m_allslices[j];
+				if (slice->getMeasure() != layout->getMeasure()) {
+					break;
+				}
+				if (!slice->hasSpines() || slice->isLocalLayoutSlice()
+						|| (slice->getType() == SliceType::LocalComments)) {
+					continue;
+				}
+				before = slice;
 				break;
 			}
 		}
-		if (lastnote == NULL) {
-			continue;
+		for (int p=0; (p<(int)layout->size()) && (p<(int)target->size()); p++) {
+			for (int s=0; (s<(int)layout->at(p)->size()) && (s<(int)target->at(p)->size()); s++) {
+				// (A staff with no voice on a line is written in one.)
+				int count = std::max(1, (int)target->at(p)->at(s)->size());
+				if ((before != NULL) && (p<(int)before->size()) && (s<(int)before->at(p)->size())) {
+					count = std::min(count, std::max(1, (int)before->at(p)->at(s)->size()));
+				}
+				GridStaff* staff = layout->at(p)->at(s);
+				while ((int)staff->size() < count) {
+					staff->push_back(new GridVoice("!", 0));
+				}
+			}
 		}
-
-		fillInNullTokensForLayoutComments(m_allslices[i], lastnote, nextnote);
 	}
 }
 
@@ -14006,67 +14025,6 @@ void HumGrid::fillInNullTokensForClefChanges(GridSlice* clefslice,
 			for (int i=0; i<diff; i++) {
 				GridVoice* gv = createVoice("*", "P", 0, p, s);
 				clefslice->at(p)->at(s)->push_back(gv);
-			}
-		}
-	}
-}
-
-
-
-//////////////////////////////
-//
-// HumGrid::fillInNullTokensForLayoutComments --
-//
-
-void HumGrid::fillInNullTokensForLayoutComments(GridSlice* layoutslice,
-		GridSlice* lastnote, GridSlice* nextnote) {
-
-	if (layoutslice == NULL) { return; }
-	if (lastnote == NULL)    { return; }
-	if (nextnote == NULL)    { return; }
-
-	// cerr << "CHECKING CLEF SLICE: " << endl;
-	// cerr << "\tclef\t" << layoutslice << endl;
-	// cerr << "\tlast\t" << lastnote << endl;
-	// cerr << "\tnext\t" << nextnote << endl;
-
-	int partcount = (int)layoutslice->size();
-	int staffcount;
-	int vgcount;
-	int v1count;
-	int v2count;
-
-	for (int p=0; p<partcount; p++) {
-		staffcount = (int)lastnote->at(p)->size();
-		for (int s=0; s<staffcount; s++) {
-			v1count = (int)lastnote->at(p)->at(s)->size();
-			v2count = (int)nextnote->at(p)->at(s)->size();
-			vgcount = (int)layoutslice->at(p)->at(s)->size();
-			// if (vgcount < 1) {
-			// 	vgcount = 1;
-			// }
-			if (v1count < 1) {
-				v1count = 1;
-			}
-			if (v2count < 1) {
-				v2count = 1;
-			}
-			// cerr << "p=" << p << "\ts=" << s << "\tv1count = " << v1count;
-			// cerr << "\tv2count = " << v2count;
-			// cerr << "\tvgcount = " << vgcount << endl;
-			if (v1count != v2count) {
-				// Note slices are expanding or contracting so do
-				// not try to adjust clef slice between them.
-				continue;
-			}
-			if (vgcount == v1count) {
-				// Grace note slice does not need to be adjusted.
-			}
-			int diff = v1count - vgcount;
-			// fill in a null for each empty slot in voice
-			for (int i=0; i<diff; i++) {
-				GridVoice* gv = new GridVoice("!", 0);
-				layoutslice->at(p)->at(s)->push_back(gv);
 			}
 		}
 	}
@@ -101349,6 +101307,12 @@ bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
 	m_outdata.removeRedundantClefChanges();
 
 	processHairpins();
+	// Every mark is placed: the voices that give their own lines a time.
+	addHiddenVoices();
+	// And the hairpins' signs, on the lines found for them, and the chord
+	// symbols at a measure's end, on its last line.
+	writeHairpins();
+	writeHarmsAtEnds();
 
 	// A measure that nothing was found in (no staff, or none that the
 	// score has) holds no line, and the grid cannot write such a measure:
@@ -101542,6 +101506,273 @@ static GridSlice* startOf(xml_node mark, GridMeasure* gm, int& staffnum) {
 
 //////////////////////////////
 //
+// nearestFraction -- The fraction nearest to [value] whose denominator is
+//    no larger than [largest] (continued fractions).
+//
+
+static HumNum nearestFraction(double value, int largest) {
+	long long p0 = 0;
+	long long q0 = 1;
+	long long p1 = 1;
+	long long q1 = 0;
+	double x = value;
+	for (int i=0; i<64; i++) {
+		double whole = floor(x);
+		long long a = (long long)whole;
+		long long p2 = a * p1 + p0;
+		long long q2 = a * q1 + q0;
+		if (q2 > largest) {
+			break;
+		}
+		p0 = p1;
+		q0 = q1;
+		p1 = p2;
+		q1 = q2;
+		double rest = x - whole;
+		if (rest < 1e-9) {
+			break;
+		}
+		x = 1.0 / rest;
+	}
+	return HumNum((int)p1, (int)q1);
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::timeOfBeat -- The time of [beat] (a mark's @tstamp, or the
+//    beat of its @tstamp2: 1 is the measure's start), in beats of
+//    [meterunit] notes, as quarter notes from the start of the measure
+//    [gm]: exactly the time of the notes or rests that start there, on any
+//    staff; else the fraction nearest to it with a denominator no larger
+//    than 2520 (a beat written in decimals, "2.333333", is a third).
+//
+
+HumNum Tool_mei2hum::timeOfBeat(GridMeasure* gm, double beat, int meterunit) {
+	if (meterunit < 1) {
+		meterunit = 4;
+	}
+	double quarters = (beat - 1.0) * 4.0 / meterunit;
+	for (GridSlice* slice : *gm) {
+		if (!slice->isNoteSlice()) {
+			continue;
+		}
+		HumNum offset = slice->getTimestamp() - gm->getTimestamp();
+		if (fabs(offset.getFloat() - quarters) < 0.001) {
+			return offset;
+		}
+	}
+	return nearestFraction(quarters, 2520);
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::sliceAtTime -- The line that a mark of the staff
+//    [staffindex] stands on, [offset] quarter notes into the measure [gm]:
+//    the line of the notes and rests that start there, on any staff; where
+//    none starts there, a line of its own, which a voice of the staff, of
+//    rests nobody sees or hears, gives its time (addHiddenVoices()).  NULL
+//    before the measure, and at its end or after it.  (Each mark found its
+//    own line, and none was at a time no note starts at: a chord symbol had
+//    a line with no time of its own, and the others went to a note that
+//    starts: MuseNote RC228.)
+//
+
+GridSlice* Tool_mei2hum::sliceAtTime(GridMeasure* gm, int staffindex, HumNum offset) {
+	if ((offset < 0) || !(offset < gm->getDuration())) {
+		return NULL;
+	}
+	HumNum when = gm->getTimestamp() + offset;
+	GridSlice* found = NULL;
+	auto it = gm->begin();
+	for (; it != gm->end(); it++) {
+		if ((*it)->getTimestamp() > when) {
+			break;
+		}
+		if (((*it)->getTimestamp() == when) && (*it)->isNoteSlice()) {
+			found = *it;
+			break;
+		}
+	}
+	if (found != NULL) {
+		return found;
+	}
+	found = new GridSlice(gm, when, SliceType::Notes, m_staffcount);
+	gm->insert(it, found);
+	map<int, pair<int, set<HumNum>>>& staves = m_hiddenTimes[gm];
+	auto entry = staves.find(staffindex);
+	if (entry == staves.end()) {
+		int voices = 1;
+		for (GridSlice* slice : *gm) {
+			if (slice->isNoteSlice()) {
+				voices = std::max(voices, (int)slice->at(staffindex)->at(0)->size());
+			}
+		}
+		entry = staves.emplace(staffindex, make_pair(voices, set<HumNum>())).first;
+	}
+	entry->second.second.insert(offset);
+	return found;
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::addHiddenVoices -- In each measure, for each staff that a
+//    mark stands on at a time none of the staff's notes or rests starts at
+//    (sliceAtTime()), a voice of rests that nobody sees or hears (ryy): from
+//    the measure's start to the first such time, from each to the next, and
+//    to the measure's end.  Each such line is where something starts, and
+//    that gives it its time.  (A line where nothing starts has no time of
+//    its own: a reader spaces such lines evenly between the lines around
+//    them, and a chord symbol at beat 3 of a dotted half was read back at
+//    beat 2.5.  MuseNote RC228.)  As humlib's own converters fill a gap in
+//    a voice.  Each rest is of a length that notes are written in
+//    (hiddenRests()).
+//
+
+void Tool_mei2hum::addHiddenVoices(void) {
+	for (auto& measure : m_hiddenTimes) {
+		GridMeasure* gm = measure.first;
+		for (auto& staff : measure.second) {
+			vector<HumNum> times(1, HumNum(0));
+			for (const HumNum& time : staff.second.second) {
+				if ((time > 0) && (time < gm->getDuration())) {
+					times.push_back(time);
+				}
+			}
+			times.push_back(gm->getDuration());
+			for (const pair<HumNum, HumNum>& rest : hiddenRests(times)) {
+				gm->addDataToken(Convert::durationToRecip(rest.second) + "ryy", gm->getTimestamp() + rest.first,
+						staff.first, 0, staff.second.first, m_staffcount);
+			}
+		}
+	}
+	m_hiddenTimes.clear();
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::hiddenRests -- The rests of a hidden voice that passes
+//    through [times] (quarter notes from its measure's start, ascending,
+//    from 0 to the measure's end), as (start, length), each of a length
+//    that notes are written in, which a reader takes as it is written.
+//    Between two times that are sums of whole notes, halves, quarters,
+//    eighths and so on: those, the longest first.  A time that is no such
+//    sum (a third of a beat, a fifteenth) is reached in a tuplet: from the
+//    time before it that is such a sum, at its own fineness, to the time
+//    after it, every rest is a power of two of the one length those times
+//    are all whole numbers of.  (One rest of whatever length lay between two
+//    times was written: "16%11" and then "6...", which a reader took into one
+//    tuplet, the second with no length of its own, and read the measure back
+//    longer than it is.)
+//
+
+vector<pair<HumNum, HumNum>> Tool_mei2hum::hiddenRests(const vector<HumNum>& times) {
+	vector<pair<HumNum, HumNum>> output;
+	if (times.size() < 2) {
+		return output;
+	}
+	HumNum end = times.back();
+
+	// The tuplets: for each time that is no sum of halves (its denominator
+	// is no power of two), the stretch between the two such sums around it
+	// at its fineness (the power of two in its denominator), within the
+	// measure; stretches that meet are one.
+	vector<pair<HumNum, HumNum>> tuplets;
+	for (const HumNum& time : times) {
+		int denominator = time.getDenominator();
+		int fineness = 1;
+		while (denominator % 2 == 0) {
+			denominator /= 2;
+			fineness *= 2;
+		}
+		if (denominator == 1) {
+			continue;
+		}
+		// time = numerator / (fineness * denominator), the numerator prime to
+		// the denominator: it lies between floor and ceiling of numerator /
+		// denominator, in units of 1/fineness.
+		int numerator = time.getNumerator();
+		HumNum from(numerator / denominator, fineness);
+		HumNum to(numerator / denominator + 1, fineness);
+		if (from < 0) {
+			from = 0;
+		}
+		if (to > end) {
+			to = end;
+		}
+		tuplets.emplace_back(from, to);
+	}
+	sort(tuplets.begin(), tuplets.end());
+	vector<pair<HumNum, HumNum>> merged;
+	for (const pair<HumNum, HumNum>& stretch : tuplets) {
+		if (!merged.empty() && !(merged.back().second < stretch.first)) {
+			if (merged.back().second < stretch.second) {
+				merged.back().second = stretch.second;
+			}
+		} else {
+			merged.push_back(stretch);
+		}
+	}
+
+	// Every time the rests start or end at: the voice's times, and the ends
+	// of the tuplets.
+	set<HumNum> points(times.begin(), times.end());
+	for (const pair<HumNum, HumNum>& stretch : merged) {
+		points.insert(stretch.first);
+		points.insert(stretch.second);
+	}
+	vector<HumNum> sorted(points.begin(), points.end());
+
+	for (int i=0; i+1<(int)sorted.size(); i++) {
+		HumNum from = sorted[i];
+		HumNum to = sorted[i+1];
+		// The length the rests from [from] to [to] are powers of two of: in a
+		// tuplet, the one length all its times are whole numbers of; else the
+		// stretch's own finest half.
+		HumNum unit(1, (to - from).getDenominator());
+		for (const pair<HumNum, HumNum>& stretch : merged) {
+			if ((stretch.first <= from) && (to <= stretch.second)) {
+				vector<int> denominators;
+				denominators.push_back(stretch.first.getDenominator());
+				denominators.push_back(stretch.second.getDenominator());
+				for (const HumNum& time : times) {
+					if ((stretch.first < time) && (time < stretch.second)) {
+						denominators.push_back(time.getDenominator());
+					}
+				}
+				unit = HumNum(1, Convert::getLcm(denominators));
+				break;
+			}
+		}
+		HumNum count = (to - from) / unit;
+		int units = count.getNumerator();
+		int bit = 1;
+		while (bit <= units / 2) {
+			bit *= 2;
+		}
+		HumNum at = from;
+		for (; bit > 0; bit /= 2) {
+			if (units & bit) {
+				HumNum length = unit * bit;
+				output.emplace_back(at, length);
+				at += length;
+			}
+		}
+	}
+	return output;
+}
+
+
+
+//////////////////////////////
+//
 // Tool_mei2hum::processHairpins --
 //
 
@@ -101555,7 +101786,9 @@ void Tool_mei2hum::processHairpins(void) {
 
 //////////////////////////////
 //
-// Tool_mei2hum::processHairpin -- Currently does not create lines to refine position of hairpin.
+// Tool_mei2hum::processHairpin -- The lines a hairpin's signs go on, a
+//    line of its own where none starts at a sign's time, and its signs;
+//    writeHairpins() writes them.
 //
 //    <hairpin tstamp="1" form="dim" place="below" staff="8" opening="0" endto="4" tstamp2="0m+4.667"/>
 //
@@ -101563,7 +101796,6 @@ void Tool_mei2hum::processHairpins(void) {
 void Tool_mei2hum::processHairpin(hairpin_info& info) {
 	xml_node hairpin = info.hairpin;
 	GridMeasure *gm = info.gm;
-	int mindex = info.mindex;
 
 	string tstamp2 = hairpin.attribute("tstamp2").value();
 	string form    = hairpin.attribute("form").value();
@@ -101604,51 +101836,44 @@ void Tool_mei2hum::processHairpin(hairpin_info& info) {
 	starttime -= 1.0;
 	endtime -= 1.0;
 
-	HumNum measurestart = gm->getTimestamp();
-	HumNum timestamp;   // timestamp of event in measure
-	HumNum mtimestamp;  // starttime of the measure
-	double threshold = 0.001;
-	auto it = gm->begin();
-	GridSlice *lastgs = NULL;
-	// bool found = false;
-
-	while (it != gm->end()) {
-		if (!(*it)->isDataSlice()) {
-			it++;
-			continue;
+	// Each sign at its time (sliceAtTime()): the opening one on the line of
+	// the notes that start where the hairpin starts, or on a line of its
+	// own there; the closing one likewise where it ends, in its own measure.
+	// One that ends at its measure's end closes on the measure's last line,
+	// with the sign doubled ("[[": at that line's end).  (Each went to the
+	// first note at or after its time, and an end in a later measure was
+	// timed from the start of the measure the hairpin starts in: on that
+	// measure's first note.  MuseNote RC228.)
+	auto lineOf = [&](GridMeasure* measure, double beat, bool& atEnd) -> GridSlice* {
+		atEnd = false;
+		HumNum offset = timeOfBeat(measure, beat + 1.0, info.meterunit);
+		GridSlice* line = (offset < 0) ? NULL : sliceAtTime(measure, staffnum - 1, offset);
+		if (line != NULL) {
+			return line;
 		}
-		timestamp = (*it)->getTimestamp();
-		mtimestamp = (timestamp - measurestart) * 4;
-      mtimestamp /= m_currentMeterUnit[mindex];
-		double diff = starttime - mtimestamp.getFloat();
-		if (diff < threshold) {
-			// found = true;
-			lastgs = *it;
-			break;
-		} else if (diff < 0.0) {
-			// found = true;
-			lastgs = *it;
-			break;
+		// before the measure's first beat, on its first line; at its end
+		// or after it, on its last
+		for (GridSlice* slice : *measure) {
+			if (!slice->isDataSlice()) {
+				continue;
+			}
+			line = slice;
+			if (offset < 0) {
+				break;
+			}
 		}
-		lastgs = *it;
-		it++;
-	}
+		atEnd = !(offset < 0);
+		return line;
+	};
 
-	// A sign joins what its line holds already: a dynamic, or the sign of
-	// another hairpin.  (It took its place: "p, a crescendo from that
-	// note, f where it ends" was written with neither dynamic.)  Verovio's
-	// reader takes the letters of such a token for the dynamic and the
-	// rest for hairpins, and an opening sign with a closing one straight
-	// after it ("< [") for a hairpin as long as its note.  So the sign
-	// that opens one stands last, and the sign that closes one first,
-	// unless it closes the hairpin that opens on that very line.
-	GridSlice* opened = lastgs;
-	if (lastgs) {
-		GridPart* part = lastgs->at(staffnum-1);
-		HTp there = part->getDynamics();
-		part->setDynamics(there ? (string)*there + " " + hairopen : hairopen);
-		m_outdata.setDynamicsPresent(staffnum-1);
-	}
+	// The lines are found here, and the signs written once every line is
+	// made (writeHairpins()): a measure's last line is known only after the
+	// voices that give marks their own lines are written.
+	bool atEnd = false;
+	info.staffnum = staffnum;
+	info.open = hairopen;
+	info.opened = lineOf(gm, starttime, atEnd);
+	info.openedAtEnd = atEnd;
 
 	// The measure the hairpin ends in, if the score has it.  (The meter
 	// unit below is kept by staff: its index went on with the measures,
@@ -101658,44 +101883,69 @@ void Tool_mei2hum::processHairpin(hairpin_info& info) {
 		return;
 	}
 	myit += (int)measure;
-	gm = *myit;
-	it = gm->begin();
-	lastgs = NULL;
-	// found = false;
-	while (it != gm->end()) {
-		if (!(*it)->isDataSlice()) {
-			it++;
+	info.closedIn = *myit;
+	info.closed = lineOf(*myit, endtime, atEnd);
+	info.closedAtEnd = atEnd;
+	info.close = atEnd ? hairclose + hairclose : hairclose;
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::writeHairpins -- Each hairpin's signs, on the lines
+//    processHairpin() found for them, once every line is made: a sign at
+//    its measure's end on that measure's last line, which the voices that
+//    give marks their own lines (addHiddenVoices()) may have added to.  (A
+//    hairpin that ends at its measure's end, closed on the line that was
+//    last before them, ended where that line ended: before the measure's
+//    end.  MuseNote RC228.)
+//
+//    A sign joins what its line holds already: a dynamic, or the sign of
+//    another hairpin.  (It took its place: "p, a crescendo from that note,
+//    f where it ends" was written with neither dynamic.)  Verovio's reader
+//    takes the letters of such a token for the dynamic and the rest for
+//    hairpins, and an opening sign with a closing one straight after it
+//    ("< [") for a hairpin as long as its note.  So the sign that opens one
+//    stands last, and the sign that closes one first, unless it closes the
+//    hairpin that opens on that very line.
+//
+
+void Tool_mei2hum::writeHairpins(void) {
+	auto lastLine = [](GridMeasure* measure) -> GridSlice* {
+		GridSlice* line = NULL;
+		for (GridSlice* slice : *measure) {
+			if (slice->isDataSlice()) {
+				line = slice;
+			}
+		}
+		return line;
+	};
+	for (hairpin_info& info : m_hairpins) {
+		GridSlice* opened = info.openedAtEnd ? lastLine(info.gm) : info.opened;
+		if (opened) {
+			GridPart* part = opened->at(info.staffnum-1);
+			HTp there = part->getDynamics();
+			part->setDynamics(there ? (string)*there + " " + info.open : info.open);
+			m_outdata.setDynamicsPresent(info.staffnum-1);
+		}
+		if (info.closedIn == NULL) {
 			continue;
 		}
-		timestamp = (*it)->getTimestamp();
-		mtimestamp = (timestamp - measurestart) * 4;
-		mtimestamp /=  m_currentMeterUnit[mindex];
-		double diff = endtime - mtimestamp.getFloat();
-		if (diff < threshold) {
-			// found = true;
-			lastgs = *it;
-			break;
-		} else if (diff < 0.0) {
-			// found = true;
-			lastgs = *it;
-			break;
+		GridSlice* closed = info.closedAtEnd ? lastLine(info.closedIn) : info.closed;
+		if (closed) {
+			GridPart* part = closed->at(info.staffnum-1);
+			HTp there = part->getDynamics();
+			if (there == NULL) {
+				part->setDynamics(info.close);
+			} else if (closed == opened) {
+				part->setDynamics((string)*there + " " + info.close);
+			} else {
+				part->setDynamics(info.close + " " + (string)*there);
+			}
+			m_outdata.setDynamicsPresent(info.staffnum-1);
 		}
-		lastgs = *it;
-		it++;
 	}
-	if (lastgs) {
-		GridPart* part = lastgs->at(staffnum-1);
-		HTp there = part->getDynamics();
-		if (there == NULL) {
-			part->setDynamics(hairclose);
-		} else if (lastgs == opened) {
-			part->setDynamics((string)*there + " " + hairclose);
-		} else {
-			part->setDynamics(hairclose + " " + (string)*there);
-		}
-		m_outdata.setDynamicsPresent(staffnum-1);
-	}
-
 }
 
 
@@ -103260,6 +103510,24 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 
 	vector<HumNum> durations;
 
+	// The dynamics, tempos and words of the measure, placed once its notes
+	// and its length are known: one may stand at a time no note starts at,
+	// on a line of its own inside the measure (sliceAtTime()).  (Each was
+	// placed as it was read.)
+	vector<xml_node> marks;
+	auto placeMarks = [&]() {
+		for (xml_node mark : marks) {
+			string name = mark.name();
+			if (name == "dynam") {
+				parseDynam(mark, starttime);
+			} else if (name == "tempo") {
+				parseTempo(mark, starttime);
+			} else {
+				parseDir(mark, starttime);
+			}
+		}
+	};
+
 	for (int i=0; i<(int)children.size(); i++) {
 		string nodename = children[i].name();
 		if (nodename == "staff") {
@@ -103289,16 +103557,16 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 		} else if (nodename == "trill") {
 			// handled in process processNode(Start|Stop)Links()
 		} else if (nodename == "dynam") {
-			parseDynam(children[i], starttime);
+			marks.push_back(children[i]);
 		} else if (nodename == "hairpin") {
 			parseHairpin(children[i], starttime);
 		} else if (nodename == "harm") {
 			// A chord symbol is written when the notes of its measure are
 			// known, wherever it stands in it: by who called.
 		} else if (nodename == "tempo") {
-			parseTempo(children[i], starttime);
+			marks.push_back(children[i]);
 		} else if ((nodename == "dir") || (nodename == "repeatMark")) {
-			parseDir(children[i], starttime);
+			marks.push_back(children[i]);
 		} else if (nodename == "reh") {
 			parseReh(children[i], starttime);
 		} else {
@@ -103309,6 +103577,7 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 	// Check that the duration of each layer is the same here.
 
 	if (durations.empty()) {
+		placeMarks();
 		return starttime;
 	}
 
@@ -103392,6 +103661,8 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 		gm->setInvisibleBarline();
 	}
 
+	placeMarks();
+
 	return starttime + measuredur;
 }
 
@@ -103433,6 +103704,9 @@ void Tool_mei2hum::parseHairpin(xml_node hairpin, HumNum starttime) {
 		m_hairpins.back().hairpin = hairpin;
 		m_hairpins.back().gm = *it;
 		m_hairpins.back().mindex = ((int)m_currentMeterUnit.size()) - 1;
+		// its beats are its staff's where it starts (the meter units of
+		// every staff were kept here, and the last staff's was read)
+		m_hairpins.back().meterunit = m_currentMeterUnit.at(staffnum - 1);
 	}
 }
 
@@ -106611,7 +106885,6 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 	// with stof(), which throws on text that is no number: the whole
 	// conversion was given up.)
 	GridMeasure* gm = m_outdata.back();
-	double tsm = gm->getTimestamp().getFloat();
 	double beat = 0.0;
 	int staffnum = 0;
 	GridSlice* anchor = NULL;
@@ -106640,54 +106913,60 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 		return;
 	}
 
-	double at = 0.0;
+	// At its time (sliceAtTime()): on the line of the notes and rests that
+	// start there, or on a line of its own, over the staff's first voice.
+	// (Words between two notes went to the last note of the staff's first
+	// voice before them, and were read back early: MuseNote RC228.)  At the
+	// measure's end (the words that end a measure: "D.C. al Fine", "To
+	// Coda", "Fine"), on a layout line after its last line, which a reader
+	// gives to its barline and reads back at the measure's end: they went to
+	// its last note, and were read back at that note's time.  After the
+	// measure's end, on that last note, as before.
 	if (anchor == NULL) {
-		// Where no note or rest starts at that time (the words at the
-		// end of a measure: "D.C. al Fine", "To Coda", "Fine"), on the
-		// last note or rest of the staff's first voice before it.  Not
-		// on a line where that voice has nothing: Verovio's reader puts
-		// a space into the voice for words on no token, and what follows
-		// is played late.  (Such words were left out.)
-		double tsd = (beat - 1) * 4.0 / m_currentMeterUnit.at(staffnum - 1);
-		at = tsd;
-		for (GridSlice* slice : *gm) {
-			if (!slice->isDataSlice()) {
-				continue;
+		HumNum offset = timeOfBeat(gm, beat, m_currentMeterUnit.at(staffnum - 1));
+		if (offset == gm->getDuration()) {
+			HumNum end = gm->getTimestamp() + gm->getDuration();
+			GridSlice* last = gm->empty() ? NULL : gm->back();
+			if ((last != NULL) && last->isLayoutSlice() && (last->getTimestamp() == end)) {
+				GridVoice* voice = last->at(staffnum-1)->at(0)->at(0);
+				HTp tok = voice->getToken();
+				if (tok == NULL) {
+					voice->setToken(message);
+					return;
+				} else if (tok->isNull()) {
+					tok->setText(message);
+					return;
+				}
 			}
-			double offset = slice->getTimestamp().getFloat() - tsm;
-			if (offset > tsd + 0.0001) {
-				break;
+			GridSlice* ngs = new GridSlice(gm, end, SliceType::Layouts, m_staffcount);
+			ngs->addToken(message, staffnum - 1, 0, 0);
+			gm->push_back(ngs);
+			return;
+		}
+		if (!(offset < 0)) {
+			anchor = sliceAtTime(gm, staffnum - 1, offset);
+			if (anchor == NULL) {
+				for (GridSlice* slice : *gm) {
+					if (!slice->isDataSlice()) {
+						continue;
+					}
+					GridStaff* staff = slice->at(staffnum-1)->at(0);
+					if (!staff->empty() && staff->at(0) && staff->at(0)->getToken()) {
+						anchor = slice;
+					}
+				}
 			}
-			if (offset > tsd - 0.0001) {
-				// a note or rest starts there: on it, as before
-				at = tsd;
-				break;
-			}
-			if (slice->at(staffnum-1)->at(0)->at(0)->getToken()) {
-				at = offset;
-			}
+		}
+		if (anchor == NULL) {
+			cerr << "Warning: dir elements not occuring at note/rest times are not yet supported" << endl;
+			return;
 		}
 	}
-	bool foundslice = false;
-	GridSlice* gs;
+
 	for (auto gsit = gm->begin(); gsit != gm->end(); gsit++) {
-		gs = *gsit;
-		if (!gs->isDataSlice()) {
+		if (*gsit != anchor) {
 			continue;
 		}
-		double gsts = gs->getTimestamp().getFloat();
-		double difference = (gsts-tsm) - at;
-		if (anchor ? (gs != anchor) : !(fabs(difference) < 0.0001)) {
-			continue;
-		}
-		// GridVoice* voice = gs->at(staffnum-1)->at(0)->at(0);
-		// HTp token = voice->getToken();
-		// if (token != NULL) {
-		// 	token->setValue("LO", "TX", "t", text);
-		// } else {
-		// 	cerr << "Strange null-token error while inserting dir element." << endl;
-		// }
-		foundslice = true;
 
 		// Found data line which should prefixed with a layout line
 		// should be done with HumHash post-processing, but do it manually for now.
@@ -106702,13 +106981,11 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 			GridVoice* voice = previous->at(staffnum-1)->at(0)->at(0);
 			HTp tok = voice->getToken();
 			if (tok == NULL) {
-				HTp newtok = new HumdrumToken(message);
-				voice->setToken(newtok);
-				tok = voice->getToken();
-				break;
+				voice->setToken(message);
+				return;
 			} else if (tok->isNull()) {
 				tok->setText(message);
-				break;
+				return;
 			}
 		}
 
@@ -106717,18 +106994,12 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 		// had been read so far: words that stand in their measure before
 		// the staff they are for had no place in the line made for them,
 		// and that line had too few fields.)
-		GridSlice* ngs = new GridSlice(gm, gs->getTimestamp(), SliceType::Layouts, m_staffcount);
-		int parti = staffnum - 1;
-		int staffi = 0;
-		int voicei = 0;
-		ngs->addToken(message, parti, staffi, voicei);
+		GridSlice* ngs = new GridSlice(gm, anchor->getTimestamp(), SliceType::Layouts, m_staffcount);
+		ngs->addToken(message, staffnum - 1, 0, 0);
 		gm->insert(gsit, ngs);
-
-		break;
+		return;
 	}
-	if (!foundslice) {
-		cerr << "Warning: dir elements not occuring at note/rest times are not yet supported" << endl;
-	}
+	cerr << "Warning: dir elements not occuring at note/rest times are not yet supported" << endl;
 }
 
 
@@ -107113,32 +107384,68 @@ void Tool_mei2hum::parseHarm(xml_node harm, HumNum starttime) {
 		cerr << "Warning: harm for a staff the score does not have" << CURRLOC << endl;
 		return;
 	}
-	double tsd = (harm.attribute("tstamp").as_double() - 1.0) * 4.0 / m_currentMeterUnit.at(staffnum - 1);
-
-	// On the line of the notes that start there; when none does, after
-	// the last that started before it.
+	// At its time: on the line of the notes that start there, or on a line
+	// of its own (sliceAtTime()).  At the measure's end or after it, on the
+	// measure's last line, once every line is made (writeHarmsAtEnds()):
+	// a line has no time at its measure's end, and the last line is as
+	// close as Humdrum comes (MuseNote RC266).  (Between two notes it had a
+	// line with nothing in the staves and no time of its own, which a
+	// reader places half way between the notes around it: Picnic's Dm7, at
+	// beat 3 of a dotted half, was read back at 2.5.  MuseNote RC228.)
 	GridMeasure* gm = m_outdata.back();
-	double tsm = gm->getTimestamp().getFloat();
-	GridSlice* target = NULL;
-	auto after = gm->begin();
-	for (auto it = gm->begin(); it != gm->end(); it++) {
-		if (!(*it)->isNoteSlice()) {
-			continue;
-		}
-		if ((*it)->getTimestamp().getFloat() - tsm > tsd + 0.001) {
-			break;
-		}
-		target = *it;
-		after = it;
-		after++;
-	}
-	if (target == NULL) {
-		// before the first beat, with no time said, or in a measure with
-		// nothing in it
+	HumNum offset = timeOfBeat(gm, harm.attribute("tstamp").as_double(), m_currentMeterUnit.at(staffnum - 1));
+	if (offset < 0) {
+		// before the first beat, or with no time said
 		cerr << "Warning: harm with no note or rest to stand on" << CURRLOC << endl;
 		return;
 	}
+	GridSlice* target = sliceAtTime(gm, staffnum - 1, offset);
+	if (target == NULL) {
+		m_harmsAtEnds.push_back(std::make_tuple(gm, staffnum, text));
+		return;
+	}
+	writeHarm(target, staffnum, text);
+}
 
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::writeHarmsAtEnds -- Each chord symbol at its measure's end
+//    or after it (parseHarm()), on the measure's last line of notes, once
+//    every line is made: the voices that give marks their own lines
+//    (addHiddenVoices()) may have added to them.  (One on the line that
+//    was last before them was read back on that line, before the measure's
+//    last.)
+//
+
+void Tool_mei2hum::writeHarmsAtEnds(void) {
+	for (const std::tuple<GridMeasure*, int, string>& harm : m_harmsAtEnds) {
+		GridSlice* target = NULL;
+		for (GridSlice* slice : *std::get<0>(harm)) {
+			if (slice->isNoteSlice()) {
+				target = slice;
+			}
+		}
+		if (target == NULL) {
+			// a measure with nothing in it
+			cerr << "Warning: harm with no note or rest to stand on" << CURRLOC << endl;
+			continue;
+		}
+		writeHarm(target, std::get<1>(harm), std::get<2>(harm));
+	}
+	m_harmsAtEnds.clear();
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::writeHarm -- The chord symbol [text] of the staff
+//    [staffnum] on the line [target].
+//
+
+void Tool_mei2hum::writeHarm(GridSlice* target, int staffnum, const string& text) {
 	// A spine for the chord symbols of its staff.  (HumGrid keeps count
 	// of them for its first hundred staves: past those a symbol would be
 	// written into a column the file does not have.)
@@ -107148,17 +107455,6 @@ void Tool_mei2hum::parseHarm(xml_node harm, HumNum starttime) {
 		return;
 	}
 
-	double late = tsd - (target->getTimestamp().getFloat() - tsm);
-	if ((late > 0.001) && (tsd < gm->getDuration().getFloat() - 0.001)) {
-		// Between two notes: a line of its own, with nothing in the
-		// staves.  (A reader spaces such lines evenly between the notes
-		// around them: the place is exact for one symbol half way, and
-		// near it otherwise.)  At the measure's end or after it, it
-		// stays on the last note.
-		HumNum when = gm->getTimestamp() + HumNum((int)lround(tsd * 960), 960);
-		target = new GridSlice(gm, when, SliceType::Notes, m_staffcount);
-		gm->insert(after, target);
-	}
 	// Two at the same place are one token, one after the other.  The
 	// same text a second time at that place is not written again: a file
 	// can draw one symbol twice, one on top of the other, and joined to
@@ -107256,55 +107552,47 @@ void Tool_mei2hum::parseDynam(xml_node dynam, HumNum starttime) {
 		cerr << "Error: no timestamp on dynam element" << endl;
 		return;
 	}
-	double tsd = (beat - 1) * 4.0 / meterunit;
-	double tolerance = 0.001;
+	// At its time: on the line of the notes that start there, or on a line
+	// of its own (sliceAtTime()).  (Where no note started at its time it
+	// was moved to the next that did, or to the last of the measure: read
+	// back late, or early.  MuseNote RC228.)
 	GridMeasure* gm = m_outdata.back();
-	double tsm = gm->getTimestamp().getFloat();
-	bool foundslice = false;
+	HumNum offset = timeOfBeat(gm, beat, (int)meterunit);
+	GridSlice* target = (offset < 0) ? NULL : sliceAtTime(gm, staffnum - 1, offset);
+	if (target != NULL) {
+		GridPart* part = target->at(staffnum-1);
+		if (part->getDynamics() != NULL) {
+			// (another at the same beat: it went without a word)
+			cerr << "Warning: a dynamic takes the place of another at its note" << CURRLOC << endl;
+		}
+		part->setDynamics(text);
+		m_outdata.setDynamicsPresent(staffnum-1);
+		return;
+	}
+	// Before the measure's first beat, on its first note or rest; at its end
+	// or after it, on its last.
 	GridSlice *nextgs = NULL;
 	for (auto gs : *gm) {
 		if (!gs->isDataSlice()) {
 			continue;
 		}
-		double gsts = gs->getTimestamp().getFloat();
-		double difference = (gsts-tsm) - tsd;
-		// Where no note or rest starts at its time the dynamic is moved
-		// to the next that does, or to the last of the measure.  (The
-		// test for "past it" was true of every note and rest up to it:
-		// each dynamic went to the first of its measure.)
 		nextgs = gs;
-		if (difference < -tolerance) {
-			continue;
-		}
-		if (difference > tolerance) {
+		if (offset < 0) {
 			break;
 		}
-		GridPart* part = gs->at(staffnum-1);
-		if (part->getDynamics() != NULL) {
-			// (One moved there, or another at the same beat: it went
-			// without a word.)
-			cerr << "Warning: a dynamic takes the place of another at its note" << CURRLOC << endl;
-		}
+	}
+	if (nextgs == NULL) {
+		cerr << "Warning: dynamics not attched to system events "
+				<< "are not yet supported in measure " << m_currentMeasure << endl;
+	} else if (nextgs->at(staffnum-1)->getDynamics() != NULL) {
+		// One is there already, at its own time or moved there before: it
+		// stays.  (Not both in one token: a reader takes the letters of
+		// "f ff" for one dynamic, "fff".)
+		cerr << "Warning: a dynamic with no note of its own is left out" << CURRLOC << endl;
+	} else {
+		GridPart* part = nextgs->at(staffnum-1);
 		part->setDynamics(text);
 		m_outdata.setDynamicsPresent(staffnum-1);
-		foundslice = true;
-		break;
-	}
-	if (!foundslice) {
-		if (nextgs == NULL) {
-			cerr << "Warning: dynamics not attched to system events "
-					<< "are not yet supported in measure " << m_currentMeasure << endl;
-		} else if (nextgs->at(staffnum-1)->getDynamics() != NULL) {
-			// One is there already, at its own time or moved there
-			// before: it stays.  (Not both in one token: a reader takes
-			// the letters of "f ff" for one dynamic, "fff".)
-			cerr << "Warning: a dynamic with no note of its own is left out" << CURRLOC << endl;
-		} else {
-			GridPart* part = nextgs->at(staffnum-1);
-			part->setDynamics(text);
-			m_outdata.setDynamicsPresent(staffnum-1);
-			// Give a time offset for displaying the dynamic here.
-		}
 	}
 }
 

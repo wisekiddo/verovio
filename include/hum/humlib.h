@@ -5073,8 +5073,6 @@ class HumGrid : public std::vector<GridMeasure*> {
 
 		void fillInNullTokensForGraceNotes(GridSlice* graceslice, GridSlice* lastnote,
 		                                   GridSlice* nextnote);
-		void fillInNullTokensForLayoutComments(GridSlice* layoutslice, GridSlice* lastnote,
-		                                   GridSlice* nextnote);
 		void fillInNullTokensForClefChanges (GridSlice* clefslice,
 		                                    GridSlice* lastnote, GridSlice* nextnote);
 		void adjustClefChanges             (void);
@@ -9227,6 +9225,17 @@ class hairpin_info {
 		xml_node hairpin;
 		GridMeasure *gm = NULL;
 		int mindex = 0;
+		int meterunit = 4; // its staff's beat where it starts, which its beats count (MuseNote RC228)
+		// The lines its signs go on (processHairpin()), and whether each is at its measure's end, where it goes on the
+		// measure's last line once every line is made (writeHairpins()); the measure it closes in, and the signs
+		int staffnum = 0;
+		GridSlice* opened = NULL;
+		bool openedAtEnd = false;
+		GridMeasure* closedIn = NULL;
+		GridSlice* closed = NULL;
+		bool closedAtEnd = false;
+		string open;
+		string close;
 };
 
 
@@ -9351,6 +9360,9 @@ class Tool_mei2hum : public HumTool {
 		void   parseHairpin          (xml_node hairpin, HumNum starttime);
 		void   processHairpins       (void);
 		void   processHairpin        (hairpin_info& info);
+		void   writeHairpins         (void);
+		void   writeHarmsAtEnds      (void);
+		void   writeHarm             (GridSlice* target, int staffnum, const string& text);
 		void   processGraceNotes     (HumNum timestamp);
 		string prepareSystemDecoration(xml_node scoreDef);
 		void   getRecursiveSDString  (string& output, xml_node current);
@@ -9358,6 +9370,10 @@ class Tool_mei2hum : public HumTool {
 		string getChildAccidGes      (vector<xml_node>& children);
 		string getChildAccidVis      (vector<xml_node>& children);
 		void   parseBarline          (xml_node barLine, HumNum starttime);
+		HumNum     timeOfBeat        (GridMeasure* gm, double beat, int meterunit);
+		GridSlice* sliceAtTime       (GridMeasure* gm, int staffindex, HumNum offset);
+		void       addHiddenVoices   (void);
+		vector<pair<HumNum, HumNum>> hiddenRests(const vector<HumNum>& times);
 
 		// static functions
 		static string accidToKern(const string& accid);
@@ -9422,6 +9438,14 @@ class Tool_mei2hum : public HumTool {
 		HTp            lastNote = NULL;
 
 		vector<hairpin_info> m_hairpins;
+
+		// In each measure, each staff that a mark stands on at a time none of its notes or rests starts at: the voice
+		// that gives those times (one past the staff's own there), and the times, from the measure's start (MuseNote
+		// RC228)
+		map<GridMeasure*, map<int, pair<int, set<HumNum>>>> m_hiddenTimes;
+		// The chord symbols at a measure's end or after it, written on its last line once every line is made
+		// (writeHarmsAtEnds()): the measure, the staff, the text (MuseNote RC266)
+		vector<std::tuple<GridMeasure*, int, string>> m_harmsAtEnds;
 
 		map<string, vector<xml_node>> m_startlinks;
 		map<string, vector<xml_node>> m_stoplinks;
