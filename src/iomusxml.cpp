@@ -2610,7 +2610,7 @@ void MusicXmlInput::ReadMusicXmlAttributes(
     else if (time && node.select_node("ancestor::part[(preceding-sibling::part)]")) {
         m_meterUnit = time.child("beat-type").text().as_int();
     }
-    if ((index > 0) && firstOfBar) this->RecordStaffChanges(node, measure, index);
+    if (index > 0) this->RecordStaffChanges(node, measure, index, firstOfBar);
 
     pugi::xpath_node measureRepeat = node.select_node("measure-style/measure-repeat");
     pugi::xpath_node measureSlash = node.select_node("measure-style/slash");
@@ -5622,7 +5622,7 @@ ScoreDef *MusicXmlInput::GetOrCreateLastScoreDef(Section *section)
     return scoreDef;
 }
 
-void MusicXmlInput::RecordStaffChanges(pugi::xml_node node, const Measure *measure, int index)
+void MusicXmlInput::RecordStaffChanges(pugi::xml_node node, const Measure *measure, int index, bool firstOfBar)
 {
     assert(measure);
 
@@ -5631,19 +5631,32 @@ void MusicXmlInput::RecordStaffChanges(pugi::xml_node node, const Measure *measu
     for (const Object *child : measure->GetChildren()) {
         if (child->Is(STAFF)) staves.push_back(vrv_cast<const Staff *>(child)->GetN());
     }
-    // A key or meter with a number is its staff's alone, one without each staff's of the part; the first a staff
-    // has in the bar is read, as the first part's is
-    auto record = [&](pugi::xml_node change, const bool isKey) {
+    // A key, meter or transposition with a number is its staff's alone, one without each staff's of the part; the
+    // first a staff has in the bar is read, as the first part's is. A key or meter from the bar's first <attributes>
+    // that says one, a transposition from any (MuseNote RC263: after a part's first, it was read nowhere)
+    auto record = [&](pugi::xml_node change, pugi::xml_node musicxml::StaffChange::*field) {
         const int number = change.attribute("number").as_int();
         for (int i = 0; i < (int)staves.size(); ++i) {
             if ((number > 0) && (number != i + 1)) continue;
-            musicxml::StaffChange &staffChange = m_staffChanges[index][staves.at(i)];
-            pugi::xml_node &kept = isKey ? staffChange.m_key : staffChange.m_time;
+            pugi::xml_node &kept = m_staffChanges[index][staves.at(i)].*field;
             if (!kept) kept = change;
         }
     };
-    for (pugi::xml_node key : node.children("key")) record(key, true);
-    for (pugi::xml_node time : node.children("time")) record(time, false);
+    if (firstOfBar) {
+        for (pugi::xml_node key : node.children("key")) record(key, &musicxml::StaffChange::m_key);
+        for (pugi::xml_node time : node.children("time")) record(time, &musicxml::StaffChange::m_time);
+    }
+    for (pugi::xml_node transpose : node.children("transpose")) {
+        record(transpose, &musicxml::StaffChange::m_transpose);
+    }
+}
+
+// A <transpose>'s steps and semitones, its octave change taken in, as readTranspose reads a part's first
+static std::pair<int, int> TranspositionOf(pugi::xml_node transpose)
+{
+    const int octave = transpose.child("octave-change").text().as_int();
+    return { transpose.child("diatonic").text().as_int() + 7 * octave,
+        transpose.child("chromatic").text().as_int() + 12 * octave };
 }
 
 void MusicXmlInput::ResolveStaffChanges(Section *section, int staffCount)
@@ -5675,6 +5688,45 @@ void MusicXmlInput::ResolveStaffChanges(Section *section, int staffCount)
         if (count != m_measureCounts.end()) measureOf.emplace(count->second, measure);
     }
 
+    // The scoreDef before the bar of count [index]: the first part's score-wide one, the one standing there, or one
+    // made there (none where no part has the bar)
+    auto scoreDefBefore = [&](int index, const musicxml::ScoreWideChange *first) -> ScoreDef * {
+        const auto measure = measureOf.find(index);
+        if (measure == measureOf.end()) return NULL;
+        ScoreDef *scoreDef = first ? first->m_scoreDef : NULL;
+        if (!scoreDef) {
+            Object *previous = section->GetPrevious(measure->second);
+            if (previous && previous->Is(SCOREDEF)) scoreDef = vrv_cast<ScoreDef *>(previous);
+        }
+        if (!scoreDef) {
+            scoreDef = new ScoreDef();
+            section->InsertBefore(measure->second, scoreDef);
+        }
+        return scoreDef;
+    };
+    // The staffDef of staff [n] in [scoreDef]'s staffGrp, each made where there is none
+    auto staffDefOf = [](ScoreDef *scoreDef, int n) -> StaffDef * {
+        StaffGrp *staffGrp = vrv_cast<StaffGrp *>(scoreDef->GetFirst(STAFFGRP));
+        if (!staffGrp) {
+            staffGrp = new StaffGrp();
+            scoreDef->AddChild(staffGrp);
+        }
+        StaffDef *staffDef = NULL;
+        for (Object *child : staffGrp->GetChildren()) {
+            if (child->Is(STAFFDEF) && (vrv_cast<StaffDef *>(child)->GetN() == n)) {
+                staffDef = vrv_cast<StaffDef *>(child);
+            }
+        }
+        if (!staffDef) {
+            staffDef = new StaffDef();
+            staffDef->SetN(n);
+            staffGrp->AddChild(staffDef);
+        }
+        return staffDef;
+    };
+    // Each staff's transposition in effect: its first, taken when its first change is met, then each it changes to
+    std::map<int, std::pair<int, int>> transpositions;
+
     // (ConvertKey and ReadMusicXMLMeterSig keep what they read for the bars read after: there are none now)
     KeySig *const currentKeySig = m_currentKeySig;
     const std::vector<int> meterCount = m_meterCount;
@@ -5702,24 +5754,10 @@ void MusicXmlInput::ResolveStaffChanges(Section *section, int staffCount)
             // Else each staff's own, in a staffDef of the bar's scoreDef. The first part's score-wide object goes
             // to the first of its staves it was read for (a copy to the others), so a staff that does not change
             // keeps its key or meter
-            const auto measure = measureOf.find(index);
-            if (measure == measureOf.end()) {
+            ScoreDef *scoreDef = scoreDefBefore(index, first);
+            if (!scoreDef) {
                 LogWarning("MusicXML import: a key or meter change in bar %d, which no part has", index + 1);
                 continue;
-            }
-            ScoreDef *scoreDef = first ? first->m_scoreDef : NULL;
-            if (!scoreDef) {
-                Object *previous = section->GetPrevious(measure->second);
-                if (previous && previous->Is(SCOREDEF)) scoreDef = vrv_cast<ScoreDef *>(previous);
-            }
-            if (!scoreDef) {
-                scoreDef = new ScoreDef();
-                section->InsertBefore(measure->second, scoreDef);
-            }
-            StaffGrp *staffGrp = vrv_cast<StaffGrp *>(scoreDef->GetFirst(STAFFGRP));
-            if (!staffGrp) {
-                staffGrp = new StaffGrp();
-                scoreDef->AddChild(staffGrp);
             }
             Object *firstObject = first ? (isKey ? static_cast<Object *>(first->m_keySig) : first->m_meter) : NULL;
             const pugi::xml_node firstNode = first ? (isKey ? first->m_key : first->m_time) : pugi::xml_node();
@@ -5727,17 +5765,7 @@ void MusicXmlInput::ResolveStaffChanges(Section *section, int staffCount)
             for (const auto &[n, staffChange] : staves) {
                 const pugi::xml_node change = isKey ? staffChange.m_key : staffChange.m_time;
                 if (!change) continue;
-                StaffDef *staffDef = NULL;
-                for (Object *child : staffGrp->GetChildren()) {
-                    if (child->Is(STAFFDEF) && (vrv_cast<StaffDef *>(child)->GetN() == n)) {
-                        staffDef = vrv_cast<StaffDef *>(child);
-                    }
-                }
-                if (!staffDef) {
-                    staffDef = new StaffDef();
-                    staffDef->SetN(n);
-                    staffGrp->AddChild(staffDef);
-                }
+                StaffDef *staffDef = staffDefOf(scoreDef, n);
                 if (firstObject && (change == firstNode)) {
                     if (!moved) {
                         staffDef->AddChild(scoreDef->DetachChild(scoreDef->GetChildIndex(firstObject)));
@@ -5754,6 +5782,32 @@ void MusicXmlInput::ResolveStaffChanges(Section *section, int staffCount)
                     this->ReadMusicXMLMeterSig(change, staffDef);
                 }
             }
+        }
+
+        // A change of transposition, each staff's own, written where it differs from the one in effect (a part's
+        // <attributes> may say it again): in a staffDef of the bar's scoreDef, as a key of a staff's own is. It was
+        // read nowhere, and the part played on at its first transposition (MuseNote RC263)
+        for (const auto &[n, staffChange] : staves) {
+            if (!staffChange.m_transpose) continue;
+            const std::pair<int, int> transposition = TranspositionOf(staffChange.m_transpose);
+            auto inEffect = transpositions.find(n);
+            if (inEffect == transpositions.end()) {
+                const ScoreDef *firstScoreDef = m_doc->GetFirstScoreDef();
+                const StaffDef *initial = firstScoreDef ? firstScoreDef->GetStaffDef(n) : NULL;
+                const int diat = (initial && initial->HasTransDiat()) ? initial->GetTransDiat() : 0;
+                const int semi = (initial && initial->HasTransSemi()) ? initial->GetTransSemi() : 0;
+                inEffect = transpositions.emplace(n, std::make_pair(diat, semi)).first;
+            }
+            if (inEffect->second == transposition) continue;
+            ScoreDef *scoreDef = scoreDefBefore(index, first);
+            if (!scoreDef) {
+                LogWarning("MusicXML import: a transposition change in bar %d, which no part has", index + 1);
+                continue;
+            }
+            StaffDef *staffDef = staffDefOf(scoreDef, n);
+            staffDef->SetTransDiat(transposition.first);
+            staffDef->SetTransSemi(transposition.second);
+            inEffect->second = transposition;
         }
     }
 

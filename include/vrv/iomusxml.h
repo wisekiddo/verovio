@@ -152,6 +152,7 @@ namespace musicxml {
     struct StaffChange {
         pugi::xml_node m_key;
         pugi::xml_node m_time;
+        pugi::xml_node m_transpose; // (MuseNote RC263)
     };
 
     // The first part's change of a bar, written score-wide as it is read: the objects, the nodes they were read from,
@@ -684,7 +685,7 @@ private:
      * written once every part is (MuseNote RC127)
      */
     ///@{
-    void RecordStaffChanges(pugi::xml_node node, const Measure *measure, int index);
+    void RecordStaffChanges(pugi::xml_node node, const Measure *measure, int index, bool firstOfBar);
     void ResolveStaffChanges(Section *section, int staffCount);
     ///@}
 
