@@ -10,6 +10,7 @@
 //----------------------------------------------------------------------------
 
 #include <algorithm>
+#include <climits>
 
 //----------------------------------------------------------------------------
 
@@ -44,6 +45,20 @@
 #include "Tunings.h"
 
 namespace vrv {
+
+namespace {
+
+    // A time in MIDI ticks as the MIDI file's int holds it: past INT_MAX, INT_MAX, and below 0, or no number, 0.
+    // Made an int at each call, a time past 17,895,697 quarter notes (at 120 ticks) was undefined behaviour
+    // (MuseNote RC261)
+    int MidiTick(double ticks)
+    {
+        if (!(ticks > 0.0)) return 0;
+        if (ticks >= double(INT_MAX)) return INT_MAX;
+        return int(ticks);
+    }
+
+} // namespace
 
 //----------------------------------------------------------------------------
 // InitOnsetOffsetFunctor
@@ -712,15 +727,9 @@ FunctorCode GenerateMIDIFunctor::VisitBeatRpt(const BeatRpt *beatRpt)
             break;
         else if (event.tick >= (startTime - beatLength) * tpq) {
             if (((event[0] & 0xf0) == 0x80) || ((event[0] & 0xf0) == 0x90)) {
-                m_midiFile->addEvent(m_midiTrack, event.tick + beatLength * tpq, event);
+                m_midiFile->addEvent(m_midiTrack, MidiTick(event.tick + beatLength * tpq), event);
             }
         }
-    }
-
-    for (int i = 0; i < beatLength * tpq; ++i) {
-        // LogWarning("%i", i);
-        // smf::MidiEvent event = m_midiFile->getEvent(m_midiTrack, startTime * tpq);
-        // event.clearVariables();
     }
 
     return FUNCTOR_CONTINUE;
@@ -822,8 +831,8 @@ FunctorCode GenerateMIDIFunctor::VisitLayerEnd(const Layer *layer)
     // stop all previously held notes
     for (auto &[course, held] : m_heldNotes) {
         if (held.m_pitch > 0) {
-            m_midiFile->addNoteOff(
-                m_midiTrack, std::max(0.0, held.m_stopTime * m_midiFile->getTPQ() - 1), m_midiChannel, held.m_pitch);
+            const int tick = MidiTick(held.m_stopTime * m_midiFile->getTPQ() - 1);
+            m_midiFile->addNoteOff(m_midiTrack, tick, m_midiChannel, held.m_pitch);
         }
     }
 
@@ -861,7 +870,7 @@ FunctorCode GenerateMIDIFunctor::VisitMeasure(const Measure *measure)
         const bool scoreStart = (m_totalTime == 0.0) && (offset == 0);
         if (!scoreStart && (tempo == m_currentTempo)) continue;
         m_currentTempo = tempo;
-        const int tick = (m_totalTime + offset.ToDouble()) * m_midiFile->getTPQ();
+        const int tick = MidiTick((m_totalTime + offset.ToDouble()) * m_midiFile->getTPQ());
         // Check if there was already a tempo event added for the given tick
         if (m_tempoEventTicks.insert(tick).second) {
             m_midiFile->addTempo(0, tick, m_currentTempo);
@@ -923,8 +932,8 @@ FunctorCode GenerateMIDIFunctor::VisitNote(const Note *note)
         for (const auto &midiNote : m_expandedNotes.at(note)) {
             const double stopTime = startTime + midiNote.duration;
 
-            m_midiFile->addNoteOn(m_midiTrack, startTime * tpq, channel, midiNote.pitch, velocity);
-            m_midiFile->addNoteOff(m_midiTrack, std::max(0.0, stopTime * tpq - 1), channel, midiNote.pitch);
+            m_midiFile->addNoteOn(m_midiTrack, MidiTick(startTime * tpq), channel, midiNote.pitch, velocity);
+            m_midiFile->addNoteOff(m_midiTrack, MidiTick(stopTime * tpq - 1), channel, midiNote.pitch);
 
             startTime = stopTime;
         }
@@ -949,7 +958,7 @@ FunctorCode GenerateMIDIFunctor::VisitNote(const Note *note)
             for (auto &[heldCourse, held] : m_heldNotes) {
                 if ((held.m_pitch > 0) && ((held.m_stopTime <= startTime) || (held.m_pitch == pitch))) {
                     m_midiFile->addNoteOff(
-                        m_midiTrack, std::max(0.0, held.m_stopTime * tpq - 1), channel, held.m_pitch);
+                        m_midiTrack, MidiTick(held.m_stopTime * tpq - 1), channel, held.m_pitch);
                     held.m_pitch = 0;
                     held.m_stopTime = 0;
                 }
@@ -964,14 +973,14 @@ FunctorCode GenerateMIDIFunctor::VisitNote(const Note *note)
                     note->GetScoreTimeOffset().ToDouble() + note->GetScoreTimeTiedDuration().ToDouble());
 
             // start this note
-            m_midiFile->addNoteOn(m_midiTrack, startTime * tpq, channel, pitch, velocity);
+            m_midiFile->addNoteOn(m_midiTrack, MidiTick(startTime * tpq), channel, pitch, velocity);
         }
         else {
             const double stopTime
                 = m_totalTime + note->GetScoreTimeOffset().ToDouble() + note->GetScoreTimeTiedDuration().ToDouble();
 
-            m_midiFile->addNoteOn(m_midiTrack, startTime * tpq, channel, pitch, velocity);
-            m_midiFile->addNoteOff(m_midiTrack, std::max(0.0, stopTime * tpq - 1), channel, pitch);
+            m_midiFile->addNoteOn(m_midiTrack, MidiTick(startTime * tpq), channel, pitch, velocity);
+            m_midiFile->addNoteOff(m_midiTrack, MidiTick(stopTime * tpq - 1), channel, pitch);
         }
     }
 
@@ -1007,11 +1016,15 @@ FunctorCode GenerateMIDIFunctor::VisitPedal(const Pedal *pedal)
 
     // todo: check pedal @func to switch between sustain/soften/damper pedals?
     switch (pedal->GetDir()) {
-        case pedalLog_DIR_down: m_midiFile->addSustainPedalOn(m_midiTrack, (startTime * tpq), m_midiChannel); break;
-        case pedalLog_DIR_up: m_midiFile->addSustainPedalOff(m_midiTrack, (startTime * tpq), m_midiChannel); break;
+        case pedalLog_DIR_down:
+            m_midiFile->addSustainPedalOn(m_midiTrack, MidiTick(startTime * tpq), m_midiChannel);
+            break;
+        case pedalLog_DIR_up:
+            m_midiFile->addSustainPedalOff(m_midiTrack, MidiTick(startTime * tpq), m_midiChannel);
+            break;
         case pedalLog_DIR_bounce:
-            m_midiFile->addSustainPedalOff(m_midiTrack, (startTime * tpq), m_midiChannel);
-            m_midiFile->addSustainPedalOn(m_midiTrack, (startTime * tpq) + 0.1, m_midiChannel);
+            m_midiFile->addSustainPedalOff(m_midiTrack, MidiTick(startTime * tpq), m_midiChannel);
+            m_midiFile->addSustainPedalOn(m_midiTrack, MidiTick(startTime * tpq + 0.1), m_midiChannel);
             break;
         default: return FUNCTOR_CONTINUE;
     }
@@ -1031,7 +1044,7 @@ FunctorCode GenerateMIDIFunctor::VisitScoreDef(const ScoreDef *scoreDef)
             totalTime = nextMeasure->GetScoreTimeOnset().ToDouble();
         }
     }
-    const double currentTick = totalTime * m_midiFile->getTPQ();
+    const int currentTick = MidiTick(totalTime * m_midiFile->getTPQ());
 
     smf::MidiEvent midiEvent;
     midiEvent.tick = currentTick;
@@ -1136,7 +1149,7 @@ FunctorCode GenerateMIDIFunctor::VisitSyl(const Syl *syl)
     const double startTime = m_totalTime + note->GetScoreTimeOnset().ToDouble();
     const std::string sylText = UTF32to8(syl->GetText());
 
-    m_midiFile->addLyric(m_midiTrack, startTime * m_midiFile->getTPQ(), sylText);
+    m_midiFile->addLyric(m_midiTrack, MidiTick(startTime * m_midiFile->getTPQ()), sylText);
 
     return FUNCTOR_SIBLINGS;
 }
