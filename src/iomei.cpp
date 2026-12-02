@@ -4647,6 +4647,8 @@ bool MEIInput::ReadScore(Object *parent, pugi::xml_node score)
         : vrv_cast<ScoreDef *>(subtree->FindDescendantByType(SCOREDEF));
     if (!scoreScoreDef) {
         LogError("No top-level scoreDef could be read as child or direct descendant of score.");
+        // (the subtree read, detached from the temporary score, was dropped: MuseNote RC260)
+        delete subtree;
         return false;
     }
     vrvScore->SetScoreDefSubtree(subtree, scoreScoreDef);
@@ -8695,8 +8697,10 @@ bool MEIInput::ReadTupletSpanAsTuplet(Measure *measure, pugi::xml_node tupletSpa
     int endIdx = endChild->GetIdx();
     // LogDebug("%d %d %s!", startIdx, endIdx, start->GetID().c_str());
     for (int i = endIdx; i >= startIdx; --i) {
-        LayerElement *element = dynamic_cast<LayerElement *>(parentLayer->DetachChild(i));
-        if (element) tuplet->InsertChild(element, 0);
+        // Every child of the span goes into the tuplet, an editorial element too (a tuplet holds one). Only layer
+        // elements did: any other child was detached and dropped (MuseNote RC260)
+        Object *child = parentLayer->DetachChild(i);
+        if (child) tuplet->InsertChild(child, 0);
     }
     parentLayer->InsertChild(tuplet, startIdx);
 

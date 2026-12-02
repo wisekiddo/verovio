@@ -387,6 +387,8 @@ private:
     std::map<std::string, std::vector<Object *>> m_shownIds;
     /* the ids held twice that an order named, each said once */
     std::set<std::string> m_idsHeldTwice;
+    /* the parts Expand removed, freed once no record points into them (ClearWrittenIds; MuseNote RC260) */
+    std::vector<Object *> m_removed;
 
 private:
     /** A flag indicating that the generation processed has been run even if the expansion map is empty  */

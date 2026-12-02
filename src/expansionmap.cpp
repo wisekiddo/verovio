@@ -69,7 +69,11 @@ ExpansionMap::ExpansionMap()
     this->Reset();
 }
 
-ExpansionMap::~ExpansionMap() {}
+ExpansionMap::~ExpansionMap()
+{
+    // (what an expansion stopped before its written ids were cleared had removed)
+    for (Object *removed : m_removed) delete removed;
+}
 
 void ExpansionMap::Reset()
 {
@@ -178,6 +182,9 @@ void ExpansionMap::ClearWrittenIds()
     m_writtenIds.clear();
     m_shownIds.clear();
     m_idsHeldTwice.clear();
+    // What Expand removed, now that no record points into it (MuseNote RC260)
+    for (Object *removed : m_removed) delete removed;
+    m_removed.clear();
 }
 
 void ExpansionMap::RecordMade(Object *object)
@@ -552,7 +559,9 @@ Object *ExpansionMap::Expand(Expansion *expansion, std::set<std::string> &existi
 
                 int idx = currSect->GetIdx();
                 LogDebug("ExpansionMap::Expand: Removing unused section/ending/rdg/lem with id %s", del.c_str());
-                currSect->GetParent()->DetachChild(idx);
+                // Kept, and freed when the written ids are cleared: they point into it until every expansion has run.
+                // (Dropped where it was detached, it was never freed: MuseNote RC260)
+                m_removed.push_back(currSect->GetParent()->DetachChild(idx));
             }
         }
     }
