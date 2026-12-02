@@ -3748,9 +3748,13 @@ void MusicXmlInput::ReadMusicXmlNote(
         const std::string stepStr = rest.child("display-step").text().as_string();
         const std::string octaveStr = rest.child("display-octave").text().as_string();
         if (HasAttributeWithValue(node, "print-object", "no")) {
-            Space *space = new Space();
-            element = space;
+            // Each branch makes what it places: a Space made first, before the rest's kind was known, was for a
+            // typeless one neither placed nor freed (MuseNote RC264). A typeless rest still takes the id that Space
+            // took, so every id after it is the one each load gave before (a song's stored annotations key on them)
+            if (typeStr.empty()) Object::GenerateHashID();
             if (!typeStr.empty()) {
+                Space *space = new Space();
+                element = space;
                 space->SetDur(ConvertTypeToDur(typeStr));
                 space->SetDurPpq(duration);
                 if (dots > 0) space->SetDots(dots);
@@ -3790,6 +3794,7 @@ void MusicXmlInput::ReadMusicXmlNote(
             }
             else {
                 MSpace *mSpace = new MSpace();
+                element = mSpace;
                 if (!noteID.empty()) {
                     mSpace->SetID(noteID);
                 }
