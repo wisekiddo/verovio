@@ -106,9 +106,17 @@ Fraction DurationInterface::GetInterfaceAlignmentMensuralDuration(
         return Fraction(1);
     }
 
+    // The ratio the duration takes, numbase over num, as a Fraction (MuseNote RC262): its terms were multiplied in an
+    // int, which a file's own numbers can pass. A term of 0 or less, no valid MEI, counts as 1, as a tuplet's does
+    // (RC210): a numbase of 0 made the note last nothing
+    const auto term = [](int value) { return (value > 0) ? value : 1; };
+    Fraction ratio(term(numBase), term(num));
     if (this->HasNum() || this->HasNumbase()) {
-        if (this->HasNum()) num *= this->GetNum();
-        if (this->HasNumbase()) numBase *= this->GetNumbase();
+        // (its own ratio as one Fraction, exact where its terms are: taken a term at a time, a ratio of two large
+        // numbers lost its precision on the way)
+        const int ownNumbase = this->HasNumbase() ? this->GetNumbase() : 1;
+        const int ownNum = this->HasNum() ? this->GetNum() : 1;
+        ratio = ratio * Fraction(term(ownNumbase), term(ownNum));
     }
     // perfecta in imperfect mensuration (two perfectas in the place of the original three imperfectas)
     else if (this->GetDurQuality() == DURQUALITY_mensural_perfecta) {
@@ -117,8 +125,7 @@ Fraction DurationInterface::GetInterfaceAlignmentMensuralDuration(
             || ((this->GetDur() == DURATION_semibrevis) && (currentMensur->GetProlatio() == PROLATIO_2))
             || (this->GetDur() == DURATION_minima) || (this->GetDur() == DURATION_semiminima)
             || (this->GetDur() == DURATION_fusa) || (this->GetDur() == DURATION_semifusa)) {
-            num *= 2;
-            numBase *= 3;
+            ratio = ratio * Fraction(3, 2);
         }
     }
     // imperfecta in perfect mensuration (three imperfectas in the place of the two original perfectas)
@@ -126,16 +133,14 @@ Fraction DurationInterface::GetInterfaceAlignmentMensuralDuration(
         if (((this->GetDur() == DURATION_longa) && (currentMensur->GetModusminor() != MODUSMINOR_2))
             || ((this->GetDur() == DURATION_brevis) && (currentMensur->GetTempus() != TEMPUS_2))
             || ((this->GetDur() == DURATION_semibrevis) && (currentMensur->GetProlatio() != PROLATIO_2))) {
-            num *= 3;
-            numBase *= 2;
+            ratio = ratio * Fraction(2, 3);
         }
     }
     // altera, maior, or duplex
     else if (this->HasDurQuality()
         && (this->GetDurQuality() == DURQUALITY_mensural_altera || this->GetDurQuality() == DURQUALITY_mensural_maior
             || this->GetDurQuality() == DURQUALITY_mensural_duplex)) {
-        num *= 1;
-        numBase *= 2;
+        ratio = ratio * Fraction(2);
     } // Any other case (minor, perfecta in tempus perfectum, and imperfecta in tempus imperfectum) follows the
       // mensuration and has no @num and @numbase attributes
 
@@ -149,7 +154,7 @@ Fraction DurationInterface::GetInterfaceAlignmentMensuralDuration(
     else {
         duration = this->DurationWithBrevisEquivalence(num, numBase, currentMensur, noteDur);
     }
-    duration = duration * numBase / num;
+    duration = duration * ratio;
 
     return duration;
 }

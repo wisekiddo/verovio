@@ -54,12 +54,14 @@ void Proport::Cumulate(const Proport *proport)
     // Potential reset (tempo change) in CMME - do not cumulate
     if (this->GetType() == "reset?") return;
 
-    // Unset values are not cumulated
+    // Unset values are not cumulated. Each product is a Fraction's, its terms fitted to an int (Fraction::Fit):
+    // multiplied in an int, a file's own numbers could pass it (MuseNote RC262)
     if (proport->HasNum() && this->HasNum()) {
-        m_cumulatedNum = this->GetNum() * proport->GetCumulatedNum();
+        m_cumulatedNum = (Fraction(this->GetNum()) * Fraction(proport->GetCumulatedNum())).GetNumerator();
     }
     if (proport->HasNumbase() && this->HasNumbase()) {
-        m_cumulatedNumbase = this->GetNumbase() * proport->GetCumulatedNumbase();
+        m_cumulatedNumbase
+            = (Fraction(this->GetNumbase()) * Fraction(proport->GetCumulatedNumbase())).GetNumerator();
     }
     if ((m_cumulatedNum != VRV_UNSET) && (m_cumulatedNumbase != VRV_UNSET)) {
         Fraction::Reduce(m_cumulatedNum, m_cumulatedNumbase);
