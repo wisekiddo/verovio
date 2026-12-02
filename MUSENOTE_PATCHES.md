@@ -2989,6 +2989,104 @@ subcase (it fails on tb.18); no output of the parity set changes.
 
 **Upstream status**: not offered.
 
+### 188. A hidden rest's space is made where it is placed (tb.75)
+
+MuseNote plan V3_2_0_114's amendment 1 (root cause RC264, finding W238). Upstream's code (its 6.2.0 reader, kept
+frozen, has it too).
+
+- **The cause.** `MusicXmlInput::ReadMusicXmlNote` made a `Space` for every hidden rest (`print-object="no"`) before it
+  knew what the rest becomes, and only the branch for a rest with a `<type>` used it. A typeless rest that fills its bar
+  became an `mSpace`, one that does not a gap with a `Space` of its own (MuseNote RC56): the first `Space` was neither
+  placed nor freed, one for each such rest at each load (5 of MuseNote's songs, 42 objects a load). And what a typeless
+  rest that fills its bar carries (a fermata, a dynamic) named the unplaced `Space`, an id no element held: it was lost.
+- **The fix.** Each branch makes what it places, and the element read is the one placed: the `mSpace` too. A typeless
+  rest still takes the id the unplaced `Space` took (`Object::GenerateHashID`, no object made), so the seeded ids after
+  it are the ones every load gave: users' annotations key on them. (Without it, every id after a song's first typeless
+  hidden rest moved: parity found 30 outputs of those 5 songs differing in their ids alone.)
+- **What it changes.** Memory; and a fermata or dynamic on a typeless hidden rest that fills its bar, now on the
+  `mSpace`, and drawn. No song of MuseNote's has one: parity, 0 outputs differ.
+
+### 187. A change of transposition is read where it stands (tb.75)
+
+MuseNote plan V3_2_0_114 (root cause RC263, finding W109's MusicXML transposition). Ours.
+
+- **The cause.** The MusicXML reader took a part's `<transpose>` from its first `<attributes>` only (`readTranspose`).
+  `ReadMusicXmlAttributes` read a later bar's key and meter (`RecordStaffChanges`, `ResolveStaffChanges`: MuseNote
+  RC127) but not its `<transpose>`, so a part that changes transposition (a clarinet from B-flat to A) played the rest
+  at the first one: its MIDI and its pitch map off from there.
+- **The fix.** A later `<transpose>` is recorded as its staff's change, from any `<attributes>` of the bar (a numbered
+  one its staff's, one with no number each staff's of the part), and written where it differs from the transposition in
+  effect, in a staffDef of the bar's scoreDef, as a key of a staff's own is. The MIDI writer follows a staffDef's
+  `@trans.semi` already (`GenerateMIDIFunctor::VisitStaffDef`). `ResolveStaffChanges`' finding or making of the bar's
+  scoreDef and a staff's staffDef is one lambda each, for keys and meters as before and for transpositions.
+- **What it changes.** The MEI, MIDI and pitch map of a part that changes transposition after its first bar (none of
+  MuseNote's songs); nothing drawn.
+
+### 186. The mensural durations carry a Fraction (tb.75)
+
+MuseNote plan V3_2_0_114 (root cause RC262, finding W109's mensural durations). Ours: upstream's develop has the same
+code.
+
+- **The cause.** `Proport::Cumulate` multiplied nested proportions' `@num` and `@numbase` in an int, and
+  `DurationInterface::GetInterfaceAlignmentMensuralDuration` multiplied the element's own (and 2 or 3 for perfecta and
+  imperfecta) in: a file's large numbers overflowed (undefined behaviour; two proportions of 50,000 went negative and
+  timed the notes after them backwards). A `@numbase` of 0 (no valid MEI) made a note last nothing. (A division by a 0
+  `@num` was guarded already: `Fraction`'s `operator/` returns the dividend.)
+- **The fix.** Each product is a `Fraction`'s (its terms fitted to an int, `Fraction::Fit`, patch 44), and the ratio the
+  duration takes is one `Fraction`, the element's own ratio taken whole (exact where its terms are). A term of 0 or
+  less counts as 1, as a tuplet's does (MuseNote RC210).
+- **What it changes.** The times of mensural notes whose ratios pass an int, or hold a 0.
+
+### 185. Every MIDI event's tick is made one way, the largest a tick holds past it (tb.75)
+
+MuseNote plan V3_2_0_114 (root cause RC261, finding W109's MIDI writer). Ours: upstream's develop has the same code.
+
+- **The cause.** `GenerateMIDIFunctor` gave each event a time in quarter notes times the ticks a quarter, a `double`
+  made an `int` at each call (notes, held notes' offs, tempos, pedals, lyrics, time signatures, a beat repeat's copies):
+  past 17,895,697 quarter notes (`INT_MAX` ticks at 120 a quarter) undefined behaviour (UBSan: float-cast-overflow).
+  A beat repeat's empty loop counted an int up to the beat's ticks.
+- **The fix.** One conversion, `MidiTick`: past `INT_MAX`, `INT_MAX`; below 0, or no number, 0 (patch 44's rule: past
+  what the terms hold, the largest they hold). Every event's tick goes through it. The empty loop is removed. (The MIDI
+  library's own writer clamps a delta past what a file holds, as before.)
+- **What it changes.** The MIDI of times past 17.9 million quarter notes, which no real score reaches.
+
+### 184. What the engine detaches is freed (tb.75)
+
+MuseNote plan V3_2_0_114 (root cause RC260, finding W89). Ours: upstream's develop has the same code.
+
+- **The cause.** `ExpansionMap::Expand` removed the parts an order of play never plays (a section, an ending, a rdg or
+  lem: `DetachChild`) and dropped them, so each load that leaves a part out kept it until the app quit (30 of
+  MuseNote's songs, 12,249 objects a load; the playback document is made again at each load). They cannot be freed
+  where they are detached: the map's records of the document as written (`m_writtenIds` and `m_shownIds`, which
+  `FindWritten` follows up the parents, and the written score definitions) point into them until every expansion has
+  run. The class, from an audit of every `DetachChild` (35 call sites; 32 move or delete what they detach): two error
+  paths of the MEI reader dropped it, a score whose first child holds no score definition its subtree, and a tuplet
+  over a `tupletSpan` every child that was no layer element (an editorial element, with the notes it holds).
+- **The fix.** The map keeps what Expand removes (`m_removed`) and frees it when it clears its written ids (and in its
+  destructor). The score definition's error path frees its subtree; the tuplet takes every child of its span.
+- **What it changes.** Memory; and a `tupletSpan` over an editorial element keeps the element.
+
+**Gate of tb.75** (patches 184 to 188, MuseNote plan V3_2_0_114 and its amendment 1, on tb.74; built and gated on tb.73
+first, 2026-12-01 and 02). Native: the suite, 686 cases (261,007 assertions), and under ASan, integer-divide-by-zero,
+signed-integer-overflow and float-cast-overflow 685 (260,990), no report. `test_tb75_hardening_engine.cpp`'s 11 cases
+on tb.74: 6 fail for their own causes (the MEI reader's error paths, the three mensural cases, the change of
+transposition, the hidden rests' fermata); 2 show tb.74's fault only under a tool (the left-out parts, 4,080 leaks under
+macOS's `leaks --atExit`; the tick, UBSan's float-cast-overflow); 3 guard the fix and pass there (a slur into the
+ending left out, under ASan; a transposition said again, read as before; the ids a seeded load gives after typeless
+hidden rests). Each of 10 breaks (each part of each patch undone in turn) fails its case or leaks: Expand's parts
+dropped, 4,080 leaks; the score definition's error path, 100; the `tupletSpan`'s child, the case fails; the ticks made
+ints, UBSan (4.8e+10 outside an int); the element's own ratio in an int, and a term of 0 kept, fail; `Cumulate` in an
+int, UBSan's signed overflow; a later transposition recorded nowhere, fails; 188's id call undone, the ids case fails;
+188 undone whole, 252 leaks and its case fails. Every song of the catalog (3,659) loaded and played under `leaks
+--atExit`: none leaks, each played to its end (tb.74: 35 songs, 12,291 objects a load). Parity against tb.74: 26,951
+outputs, none differ (none against tb.73 either); seeded ids 3,788 of 3,788 the same on a fresh thread; every input
+reads back from its MEI (4,182). Render history (3,198 songs, 21,175 pages at the reader's four widths): nothing
+moved. The beams' own stems (15 songs, preview and reader): as on tb.73. MuseSync's 24 starters: the same as on tb.74.
+The reader's switch: 0 of 12,792 song-widths drawn otherwise, paged or continuous, and none after a switch. The
+lyric gate: 2,676 songs, none judged otherwise. The taps: 2,556 song-layouts, none worse, none mended. (The beams, the
+reader's switch, the lyric gate and the taps against tb.73's runs: their corpora are MusicXML only, which tb.74's
+patches do not read otherwise.)
+
 ### 183. The Humdrum reader: a held note's words keep its length, a voice of invisible rests alone is no layer, and a bar of rest keeps the words that end it (tb.74)
 
 MuseNote plan V3_2_0_113 (root causes RC265, RC267 and RC268, findings W239, W241 and W242). Ours: upstream's develop
