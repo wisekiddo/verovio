@@ -4981,6 +4981,28 @@ string Convert::getLanguageName(const string& abbreviation) {
 
 //////////////////////////////
 //
+// addDigit, powerOfTwo -- MuseNote patch 189 (RC273): a number's digits
+//     added up, and a power of two, in 64 bits, for HumNum::fit to make the
+//     value (in an int they wrapped past INT_MAX: undefined behaviour).
+//     ponytail: a number past 10^18 reads as 10^18, so a ratio of two such
+//     numbers reads as 1 (no score writes one; exact up to it). Past 2^31 a
+//     power of two is 2^31: no fraction of int terms tells them apart.
+//
+
+static int64_t addDigit(int64_t value, char digit) {
+	const int64_t most = 1000000000000000000;
+	return (value > (most - (digit - '0')) / 10) ? most : value * 10 + (digit - '0');
+}
+
+
+static int64_t powerOfTwo(int exponent) {
+	return int64_t(1) << std::min(exponent, 31);
+}
+
+
+
+//////////////////////////////
+//
 // Convert::recipToDuration -- Convert **recip rhythmic values into
 //     rational number durations in terms of quarter notes.  For example "4"
 //     will be converted to 1, "4." to 3/2 (1+1/2).  The second parameter
@@ -5032,24 +5054,25 @@ HumNum Convert::recipToDuration(const string& recip, HumNum scale,
 		}
 	}
 	loc = subtok.find("%");
-	int numerator = 1;
-	int denominator = 1;
+	// MuseNote patch 189 (RC273): the numbers in 64 bits, the value made by HumNum::fit
+	int64_t numerator = 1;
+	int64_t denominator = 1;
 	HumNum output;
 	if (loc != string::npos) {
 		// reciprocal rhythm
 		numerator = 1;
 		denominator = subtok[numi++] - '0';
 		while ((numi<(int)subtok.size()) && isdigit(subtok[numi])) {
-			denominator = denominator * 10 + (subtok[numi++] - '0');
+			denominator = addDigit(denominator, subtok[numi++]);
 		}
 		if ((loc + 1 < subtok.size()) && isdigit(subtok[loc+1])) {
 			int xi = (int)loc + 1;
 			numerator = subtok[xi++] - '0';
 			while ((xi<(int)subtok.size()) && isdigit(subtok[xi])) {
-				numerator = numerator * 10 + (subtok[xi++] - '0');
+				numerator = addDigit(numerator, subtok[xi++]);
 			}
 		}
-		output.setValue(numerator, denominator);
+		output = HumNum::fit(numerator, denominator);
 	} else if (numi < 0) {
 		// no rhythm found
 		HumNum zero(0);
@@ -5064,24 +5087,21 @@ HumNum Convert::recipToDuration(const string& recip, HumNum scale,
 				break;
 			}
 		}
-		numerator = (int)pow(2, zerocount);
-		output.setValue(numerator, 1);
+		output = HumNum::fit(powerOfTwo(zerocount), 1);
 	} else {
 		// plain rhythm
 		denominator = subtok[numi++] - '0';
 		while ((numi<(int)subtok.size()) && isdigit(subtok[numi])) {
-			denominator = denominator * 10 + (subtok[numi++] - '0');
+			denominator = addDigit(denominator, subtok[numi++]);
 		}
-		output.setValue(1, denominator);
+		output = HumNum::fit(1, denominator);
 	}
 
 	if (dotcount <= 0) {
 		return output * scale;
 	}
 
-	int bot = (int)pow(2.0, dotcount);
-	int top = (int)pow(2.0, dotcount + 1) - 1;
-	HumNum factor(top, bot);
+	HumNum factor = HumNum::fit(2 * powerOfTwo(dotcount) - 1, powerOfTwo(dotcount));
 	return output * factor * scale;
 }
 
@@ -5125,24 +5145,25 @@ HumNum Convert::recipToDurationIgnoreGrace(const string& recip, HumNum scale,
 		}
 	}
 	loc = subtok.find("%");
-	int numerator = 1;
-	int denominator = 1;
+	// MuseNote patch 189 (RC273): the numbers in 64 bits, the value made by HumNum::fit
+	int64_t numerator = 1;
+	int64_t denominator = 1;
 	HumNum output;
 	if (loc != string::npos) {
 		// reciprocal rhythm
 		numerator = 1;
 		denominator = subtok[numi++] - '0';
 		while ((numi<(int)subtok.size()) && isdigit(subtok[numi])) {
-			denominator = denominator * 10 + (subtok[numi++] - '0');
+			denominator = addDigit(denominator, subtok[numi++]);
 		}
 		if ((loc + 1 < subtok.size()) && isdigit(subtok[loc+1])) {
 			int xi = (int)loc + 1;
 			numerator = subtok[xi++] - '0';
 			while ((xi<(int)subtok.size()) && isdigit(subtok[xi])) {
-				numerator = numerator * 10 + (subtok[xi++] - '0');
+				numerator = addDigit(numerator, subtok[xi++]);
 			}
 		}
-		output.setValue(numerator, denominator);
+		output = HumNum::fit(numerator, denominator);
 	} else if (numi < 0) {
 		// no rhythm found
 		HumNum zero(0);
@@ -5157,24 +5178,21 @@ HumNum Convert::recipToDurationIgnoreGrace(const string& recip, HumNum scale,
 				break;
 			}
 		}
-		numerator = (int)pow(2, zerocount);
-		output.setValue(numerator, 1);
+		output = HumNum::fit(powerOfTwo(zerocount), 1);
 	} else {
 		// plain rhythm
 		denominator = subtok[numi++] - '0';
 		while ((numi<(int)subtok.size()) && isdigit(subtok[numi])) {
-			denominator = denominator * 10 + (subtok[numi++] - '0');
+			denominator = addDigit(denominator, subtok[numi++]);
 		}
-		output.setValue(1, denominator);
+		output = HumNum::fit(1, denominator);
 	}
 
 	if (dotcount <= 0) {
 		return output * scale;
 	}
 
-	int bot = (int)pow(2.0, dotcount);
-	int top = (int)pow(2.0, dotcount + 1) - 1;
-	HumNum factor(top, bot);
+	HumNum factor = HumNum::fit(2 * powerOfTwo(dotcount) - 1, powerOfTwo(dotcount));
 	return output * factor * scale;
 }
 
@@ -17465,8 +17483,9 @@ HumNum::HumNum(void){
 
 
 HumNum::HumNum(int value){
-	top = value;
-	bot = 1;
+	// MuseNote patch 189 (RC273): made by HumNum::fit, as every value (an int's
+	// largest negative has no int opposite)
+	setValue(value, 1);
 }
 
 
@@ -17646,8 +17665,8 @@ HumNum HumNum::getRemainder(void) const {
 //
 
 void HumNum::setValue(int numerator) {
-	top = numerator;
-	bot = 1;
+	// MuseNote patch 189 (RC273): made by HumNum::fit
+	setValue(numerator, 1);
 }
 
 
@@ -17659,7 +17678,9 @@ void HumNum::setValue(int numerator, int denominator) {
 
 
 void HumNum::setValue(const string& ratstring) {
-	int buffer[2];
+	// MuseNote patch 189 (RC273): the terms in 64 bits, the value made by
+	// HumNum::fit
+	int64_t buffer[2];
 	buffer[0] = 0;
 	buffer[1] = 0;
 	int slash = 0;
@@ -17671,12 +17692,12 @@ void HumNum::setValue(const string& ratstring) {
 		if (!isdigit(ratstring[i])) {
 			break;
 		}
-		buffer[slash] = buffer[slash] * 10 + (ratstring[i] - '0');
+		buffer[slash] = addDigit(buffer[slash], ratstring[i]);
 	}
 	if (buffer[1] == 0) {
 		buffer[1] = 1;
 	}
-	setValue(buffer[0], buffer[1]);
+	*this = fit(buffer[0], buffer[1]);
 }
 
 
@@ -17735,24 +17756,82 @@ HumNum& HumNum::makeAbs(void) {
 //
 
 void HumNum::reduce(void) {
-	int a = getNumerator();
-	int b = getDenominator();
-	if (a == 1 || b == 1) {
-		return;
+	// MuseNote patch 189 (RC273): by HumNum::fit, in 64 bits (gcdIterative
+	// negated an int's largest negative)
+	HumNum output = fit(top, bot);
+	top = output.top;
+	bot = output.bot;
+}
+
+
+
+//////////////////////////////
+//
+// HumNum::fit -- MuseNote patch 189 (RC273): the value numerator/denominator,
+//     its terms given in 64 bits: reduced, or, if a term does not fit an int,
+//     the fraction nearest to it toward zero whose terms fit. Every value a
+//     HumNum makes comes from here, its terms the products of int terms or
+//     numbers read from a file: in an int they wrapped past INT_MAX
+//     (undefined behaviour). The algorithm of vrv::Fraction::Fit (MuseNote
+//     patch 44), copied: humlib does not depend on vrv. The sign is on the
+//     numerator. A zero denominator (an infinite value) is kept, as reduce()
+//     kept it; a zero over it is 0.
+//
+
+HumNum HumNum::fit(int64_t numerator, int64_t denominator) {
+	HumNum output;
+	if (denominator == 0) {
+		if (numerator != 0) {
+			output.top = (int)std::max<int64_t>(-INT_MAX, std::min<int64_t>(INT_MAX, numerator));
+			output.bot = 0;
+		}
+		return output;
 	}
-	if (a == 0) {
-		bot = 1;
-		return;
+	if (denominator < 0) {
+		numerator = -numerator;
+		denominator = -denominator;
 	}
-	if (b == 0) {
-		a = 0;
-		b = 0;
-	}
-	int gcdval = gcdIterative(a, b);
+	const int64_t gcdval = std::gcd(numerator, denominator);
 	if (gcdval > 1) {
-		top /= gcdval;
-		bot /= gcdval;
+		numerator /= gcdval;
+		denominator /= gcdval;
 	}
+	int64_t a = (numerator < 0) ? -numerator : numerator;
+	int64_t b = denominator;
+	if ((a <= INT_MAX) && (b <= INT_MAX)) {
+		output.top = (int)numerator;
+		output.bot = (int)b;
+		return output;
+	}
+	// For the magnitude a/b: the last convergent of a/b whose terms fit when
+	// it is below a/b, or else the semiconvergent below a/b next to it, the
+	// two neighbours of a/b among fractions whose terms fit (Stern-Brocot).
+	// Past INT_MAX it is INT_MAX, below 1/INT_MAX 0
+	int64_t p0 = 0, q0 = 1, p1 = 1, q1 = 0; // the convergents before the first: 0/1 and 1/0
+	bool below = false; // whether p1/q1 is below a/b
+	while (b != 0) {
+		const int64_t t = a / b;
+		const int64_t k = std::min({ t, p1 ? (INT_MAX - p0) / p1 : t, q1 ? (INT_MAX - q0) / q1 : t });
+		if (k < t) { // the next convergent does not fit
+			if (!below) {
+				p1 = p0 + k * p1;
+				q1 = q0 + k * q1;
+			}
+			break;
+		}
+		const int64_t p2 = p0 + t * p1, q2 = q0 + t * q1;
+		p0 = p1;
+		q0 = q1;
+		p1 = p2;
+		q1 = q2;
+		below = !below;
+		const int64_t r = a - t * b;
+		a = b;
+		b = r;
+	}
+	output.top = (int)((numerator < 0) ? -p1 : p1);
+	output.bot = (int)q1;
+	return output;
 }
 
 
@@ -17866,20 +17945,14 @@ bool HumNum::isPowerOfTwo(void) const {
 //
 
 HumNum HumNum::operator+(const HumNum& value) const {
-	int a1  = getNumerator();
-	int b1  = getDenominator();
-	int a2  = value.getNumerator();
-	int b2  = value.getDenominator();
-	int ao = a1*b2 + a2 * b1;
-	int bo = b1*b2;
-	HumNum output(ao, bo);
-	return output;
+	// MuseNote patch 189 (RC273): the products in 64 bits, the value made by
+	// HumNum::fit, as in every operator below
+	return fit((int64_t)top * value.bot + (int64_t)value.top * bot, (int64_t)bot * value.bot);
 }
 
 
 HumNum HumNum::operator+(int value) const {
-	HumNum output(value * bot + top, bot);
-	return output;
+	return fit((int64_t)value * bot + top, bot);
 }
 
 
@@ -17892,20 +17965,12 @@ HumNum HumNum::operator+(int value) const {
 //
 
 HumNum HumNum::operator-(const HumNum& value) const {
-	int a1  = getNumerator();
-	int b1  = getDenominator();
-	int a2  = value.getNumerator();
-	int b2  = value.getDenominator();
-	int ao = a1*b2 - a2*b1;
-	int bo = b1*b2;
-	HumNum output(ao, bo);
-	return output;
+	return fit((int64_t)top * value.bot - (int64_t)value.top * bot, (int64_t)bot * value.bot);
 }
 
 
 HumNum HumNum::operator-(int value) const {
-	HumNum output(top - value * bot, bot);
-	return output;
+	return fit(top - (int64_t)value * bot, bot);
 }
 
 
@@ -17917,8 +17982,7 @@ HumNum HumNum::operator-(int value) const {
 //
 
 HumNum HumNum::operator-(void) const {
-	HumNum output(-top, bot);
-	return output;
+	return fit(-(int64_t)top, bot);
 }
 
 
@@ -17930,20 +17994,12 @@ HumNum HumNum::operator-(void) const {
 //
 
 HumNum HumNum::operator*(const HumNum& value) const {
-	int a1  = getNumerator();
-	int b1  = getDenominator();
-	int a2  = value.getNumerator();
-	int b2  = value.getDenominator();
-	int ao = a1*a2;
-	int bo = b1*b2;
-	HumNum output(ao, bo);
-	return output;
+	return fit((int64_t)top * value.top, (int64_t)bot * value.bot);
 }
 
 
 HumNum HumNum::operator*(int value) const {
-	HumNum output(top * value, bot);
-	return output;
+	return fit((int64_t)top * value, bot);
 }
 
 
@@ -17955,28 +18011,12 @@ HumNum HumNum::operator*(int value) const {
 //
 
 HumNum HumNum::operator/(const HumNum& value) const {
-	int a1  = getNumerator();
-	int b1  = getDenominator();
-	int a2  = value.getNumerator();
-	int b2  = value.getDenominator();
-	int ao = a1*b2;
-	int bo = b1*a2;
-	HumNum output(ao, bo);
-	return output;
+	return fit((int64_t)top * value.bot, (int64_t)bot * value.top);
 }
 
 
 HumNum HumNum::operator/(int value) const {
-	int a  = getNumerator();
-	int b  = getDenominator();
-	if (value < 0) {
-		a = -a;
-		b *= -value;
-	} else {
-		b *= value;
-	}
-	HumNum output(a, b);
-	return output;
+	return fit(top, (int64_t)bot * value);
 }
 
 
@@ -36479,9 +36519,9 @@ HumNum HumdrumToken::getDurationNoDots(void) {
 	if (dots == 0) {
 		return getDuration();
 	}
-	int bot = (int)pow(2.0, dots + 1) - 1;
-	int top = (int)pow(2.0, dots);
-	HumNum factor(top, bot);
+	// MuseNote patch 189 (RC273): the powers of two in 64 bits, the factor
+	// made by HumNum::fit
+	HumNum factor = HumNum::fit(powerOfTwo(dots), 2 * powerOfTwo(dots) - 1);
 	return getDuration() * factor;
 
 }
