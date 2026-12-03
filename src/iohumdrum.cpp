@@ -7538,6 +7538,19 @@ void HumdrumInput::addDefaultTempo(ScoreDef *scoreDef)
 
 //////////////////////////////
 //
+// isTripletWholeMeter -- MuseNote patch 196 (RC284): the one %-meter the
+//    reader writes: three triplet whole notes (*Mn/3%2) under *met(3), written
+//    3/1. Both setTimeSig forms write it by this rule, and the start's marks
+//    are stamped by it in the 3/1 written; another %-meter writes no meter.
+//
+
+static bool isTripletWholeMeter(int bot, int bot2, const std::string &metersig)
+{
+    return (metersig == "3") && (bot == 3) && (bot2 == 2);
+}
+
+//////////////////////////////
+//
 // HumdrumInput::fillStaffInfo -- Should use regular expressions
 //    in the future.
 //
@@ -7716,12 +7729,17 @@ void HumdrumInput::fillStaffInfo(hum::HTp staffstart, int staffnumber, int staff
         else if (sscanf(part->c_str(), "*M%d/%d", &top, &bot) == 2) {
             timesig = *part;
             timetok = part;
-            ss[staffindex].meter_bottom = bot;
-            ss[staffindex].meter_top = top;
-            if (bot == 0) {
-                // Can't do breve meters, so switch to semibreve meter (whole notes).
-                ss[staffindex].meter_bottom = 1;
-                ss[staffindex].meter_top *= 2;
+            // MuseNote patch 196 (RC284): a %-meter writes no meter but the one, stamped after the reading (its
+            // *met(3) may come later); its marks keep the meter the engine keeps. Read as *M%d/%d, *M3/3%2 was
+            // stamped in thirds
+            if (part->find('%') == std::string::npos) {
+                ss[staffindex].meter_bottom = bot;
+                ss[staffindex].meter_top = top;
+                if (bot == 0) {
+                    // Can't do breve meters, so switch to semibreve meter (whole notes).
+                    ss[staffindex].meter_bottom = 1;
+                    ss[staffindex].meter_top *= 2;
+                }
             }
         }
         else if (part->find("acclev") != std::string::npos) {
@@ -7922,6 +7940,16 @@ void HumdrumInput::fillStaffInfo(hum::HTp staffstart, int staffnumber, int staff
     if (primarymensuration.empty()) {
         if (timesig.size() > 0) {
             setTimeSig(m_staffdef.back(), timesig, metersig, staffstart, timetok, metertok);
+            // MuseNote patch 196 (RC284): the one %-meter written is stamped in the 3/1 it is written as (setTimeSig
+            // writes no meter on a mensural staff)
+            int ptop = 0;
+            int pbot = 0;
+            int pbot2 = 0;
+            if (!staffstart->isMensLike() && (sscanf(timesig.c_str(), "*M%d/%d%%%d", &ptop, &pbot, &pbot2) == 3)
+                && isTripletWholeMeter(pbot, pbot2, metersig)) {
+                ss[staffindex].meter_top = 3;
+                ss[staffindex].meter_bottom = 1;
+            }
         }
         if (!m_mens && (metersig.size() > 0)) {
             setMeterSymbol(m_staffdef.back(), metersig, staffindex, staffstart, metertok);
@@ -9030,7 +9058,8 @@ void HumdrumInput::setTimeSig(StaffDef *part, const std::string &timesig, const 
     int bot2 = -1000;
     if (sscanf(timesig.c_str(), "*M%d/%d%%%d", &top, &bot, &bot2) == 3) {
         // Such as three-triplet whole notes in a 2/1 measure
-        if ((metersig == "3") && (bot == 3) && (bot2 == 2)) {
+        // (MuseNote patch 196, RC284: the rule its marks are stamped by)
+        if (isTripletWholeMeter(bot, bot2, metersig)) {
             vrvmeter->SetCount({ { 3 }, MeterCountSign::None });
             vrvmeter->SetUnit(1);
             vrvmeter->SetForm(METERFORM_num);
@@ -9107,6 +9136,8 @@ void HumdrumInput::setTimeSig(ELEMENT element, hum::HTp timesigtok, hum::HTp met
         metersig = matches[1];
     }
 
+    // MuseNote patch 196 (RC284): count and unit are the meter written, the marks stamped in it; a unit of -1 is
+    // none written
     int count = -1;
     int unit = -1;
     if (timesigtok && regex_search(*timesigtok, matches, regex("^\\*M(\\d+)/(\\d+)%(\\d+)"))) {
@@ -9114,12 +9145,14 @@ void HumdrumInput::setTimeSig(ELEMENT element, hum::HTp timesigtok, hum::HTp met
         // int top = stoi(matches[1]);
         int bot = stoi(matches[2]);
         int bot2 = stoi(matches[3]);
-        if ((metersig == "3") && (bot == 3) && (bot2 == 2)) {
+        if (isTripletWholeMeter(bot, bot2, metersig)) {
             MeterSig *vrvmetersig = getMeterSig(element);
             vrvmetersig->SetCount({ { 3 }, MeterCountSign::None });
             vrvmetersig->SetUnit(1);
             vrvmetersig->SetForm(METERFORM_num);
             checkMeterSigParameters(vrvmetersig, timesigtok);
+            count = 3;
+            unit = 1;
         }
     }
     else if (timesigtok && regex_search(*timesigtok, matches, regex("^\\*M(\\d+)/(\\d+)"))) {
@@ -9137,9 +9170,10 @@ void HumdrumInput::setTimeSig(ELEMENT element, hum::HTp timesigtok, hum::HTp met
             checkMeterSigParameters(vrvmetersig, timesigtok);
         }
         else if (*metersigtok == "*met()") {
-            unit = stoi(matches[2]);
+            // (MuseNote patch 196, RC284: the count and unit read above, after the breve rule; read again, a breve
+            // meter was written 3/0 and stamped in unit 0)
             MeterSig *vrvmetersig = getMeterSig(element);
-            vrvmetersig->SetCount({ { std::stoi(matches[1]) }, MeterCountSign::None });
+            vrvmetersig->SetCount({ { count }, MeterCountSign::None });
             vrvmetersig->SetUnit(unit);
             vrvmetersig->SetVisible(BOOLEAN_false);
         }
@@ -9159,9 +9193,9 @@ void HumdrumInput::setTimeSig(ELEMENT element, hum::HTp timesigtok, hum::HTp met
             && (metersigtok->find('O') == std::string::npos)) {
             // Only storing the time signature if there is no mensuration
             // otherwise verovio will display both.
-            unit = stoi(matches[2]);
+            // (MuseNote patch 196, RC284: the count and unit read above, after the breve rule)
             MeterSig *vrvmetersig = getMeterSig(element);
-            vrvmetersig->SetCount({ { std::stoi(matches[1]) }, MeterCountSign::None });
+            vrvmetersig->SetCount({ { count }, MeterCountSign::None });
             vrvmetersig->SetUnit(unit);
         }
         else {
@@ -9169,11 +9203,8 @@ void HumdrumInput::setTimeSig(ELEMENT element, hum::HTp timesigtok, hum::HTp met
             // are in reference to it (can't add meter.count since
             // this will also print a time signature.
             // Count now allowed (suppress time signature display with @form="invis").
-            unit = stoi(matches[2]);
-            if (unit == 0) {
-                count *= 2;
-                unit = 1;
-            }
+            // (MuseNote patch 196, RC284: the count and unit read above, after the breve rule; applied again, a
+            // breve meter's count was doubled twice, 12/1)
             MeterSig *vrvmetersig = getMeterSig(element);
             vrvmetersig->SetVisible(BOOLEAN_false);
             vrvmetersig->SetCount({ { count }, MeterCountSign::None });
@@ -9188,6 +9219,11 @@ void HumdrumInput::setTimeSig(ELEMENT element, hum::HTp timesigtok, hum::HTp met
         }
     }
 
+    // MuseNote patch 196 (RC284): the marks are stamped in the meter written; where none is (a %-meter but the
+    // one), in the one the engine keeps (stamped in unit -1, a mark came at 0.333)
+    if (unit < 0) {
+        return;
+    }
     std::vector<humaux::StaffStateVariables> &ss = m_staffstates;
 
     if (staffindex < 0) {
