@@ -5683,6 +5683,26 @@ std::string HumdrumInput::getInstrumentAbbreviation(StaffDef *sd)
 
 //////////////////////////////
 //
+// decorationNumber -- MuseNote patch 192 (RC285): a number of a system
+//    decoration (a staff, a track or a spine), or -1, no number of the score,
+//    when it has more digits than an int holds. Added up digit by digit in an
+//    int it wrapped past INT_MAX (undefined): s4294967298 named staff 2.
+//
+
+static int decorationNumber(const std::string &digits)
+{
+    int64_t value = 0;
+    for (char digit : digits) {
+        value = value * 10 + (digit - '0');
+        if (value > INT_MAX) {
+            return -1;
+        }
+    }
+    return (int)value;
+}
+
+//////////////////////////////
+//
 // HumdrumInput::processStaffDecoration -- Currently only one level
 //    of bracing is allowed.  Probably allow remapping of staff order
 //    with the system decoration, and possible merge two kern spines
@@ -5847,16 +5867,17 @@ bool HumdrumInput::processStaffDecoration(const std::string &decoration)
     }
 
     // Remove any staff numbers that are no longer present (or invalid):
-    std::vector<int> deconums = getStaffNumbers(d);
+    // (each as written, its number read by decorationNumber: MuseNote RC285)
+    std::vector<std::string> deconums = getStaffNumbers(d);
     for (int i = 0; i < (int)deconums.size(); ++i) {
-        auto it = staffToSpineMapping.find(deconums.at(i));
+        auto it = staffToSpineMapping.find(decorationNumber(deconums.at(i)));
         if (it != staffToSpineMapping.end()) {
             continue;
         }
         // The staff number in the decoration string is not present
         // in the list so remove it.
         std::string target = "s";
-        target += to_string(deconums.at(i));
+        target += deconums.at(i);
         target += "(?!\\d)";
         hre.replaceDestructive(d, "", target);
     }
@@ -6164,10 +6185,14 @@ bool HumdrumInput::processStaffDecoration(const std::string &decoration)
             }
         }
         else if (std::isdigit(d[i])) {
-            if (value < 0) {
-                value = 0;
+            // MuseNote patch 192 (RC285): the number read whole, by decorationNumber (-1 past an int): added up
+            // digit by digit in an int it wrapped
+            int end = i;
+            while ((end + 1 < (int)d.size()) && std::isdigit(d[end + 1])) {
+                end++;
             }
-            value = value * 10 + (d[i] - '0');
+            value = decorationNumber(d.substr(i, end - i + 1));
+            i = end;
             if ((i == (int)d.size() - 1) || !std::isdigit(d[i + 1])) {
                 if (staffQ) {
                     auto it = staffToSpineMapping.find(value);
@@ -6463,20 +6488,22 @@ std::string HumdrumInput::getInstrumentClass(hum::HTp start)
 
 //////////////////////////////
 //
-// HumdrumInput::getStaffNumbers -- Extract numbers from list.
+// HumdrumInput::getStaffNumbers -- Extract numbers from list, as written
+//    (MuseNote patch 192, RC285: their digits, each read by decorationNumber,
+//    so that a staff the score does not have is removed as written; read into
+//    an int, a number past INT_MAX wrapped and named another staff).
 //
 
-std::vector<int> HumdrumInput::getStaffNumbers(std::string &deco)
+std::vector<std::string> HumdrumInput::getStaffNumbers(std::string &deco)
 {
-    std::vector<int> output;
+    std::vector<std::string> output;
     for (int i = 0; i < (int)deco.size(); ++i) {
         if (isdigit(deco[i])) {
-            int value = 0;
+            int start = i;
             while ((i < (int)deco.size()) && (isdigit(deco[i]))) {
-                value = value * 10 + (deco[i] - '0');
                 i++;
             }
-            output.push_back(value);
+            output.push_back(deco.substr(start, i - start));
         }
     }
     return output;

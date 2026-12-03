@@ -754,7 +754,7 @@ protected:
     void addExplicitStemDirection(FTrem *ftrem, hum::HTp start);
     void addSlur(FTrem *ftrem, hum::HTp start, hum::HTp ending);
     void addFTremSlurs();
-    std::vector<int> getStaffNumbers(std::string &deco);
+    std::vector<std::string> getStaffNumbers(std::string &deco);
     int insertRepetitionElement(
         std::vector<string> &elements, std::vector<void *> &pointers, std::vector<hum::HTp> tokens, int index);
     void setRepeatSlashes(BeatRpt *repeat, std::vector<hum::HTp> &tokens, int index);
