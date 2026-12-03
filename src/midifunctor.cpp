@@ -1010,21 +1010,35 @@ FunctorCode GenerateMIDIFunctor::VisitPedal(const Pedal *pedal)
     // A pedal whose start was not found (a @startid that names nothing) has no time to be played at
     if (!pedal->GetStart() || !pedal->GetStart()->GetAlignment()) return FUNCTOR_CONTINUE;
 
+    // Each pedal on its own controller (upstream 985dbf83b; MuseNote RC368): the damper (64) when its function is
+    // omitted or "sustain", the sostenuto (66) and the soft pedal (67) their own; a function no MIDI controller
+    // plays changes no pedal, so it sends no event
+    const std::string func = pedal->GetFunc();
+    int controller = 64;
+    if (func == "sostenuto") {
+        controller = 66;
+    }
+    else if (func == "soft") {
+        controller = 67;
+    }
+    else if (!func.empty() && (func != "sustain")) {
+        return FUNCTOR_CONTINUE;
+    }
+
     double pedalTime = pedal->GetStart()->GetAlignment()->GetTime().ToDouble() * SCORE_TIME_UNIT;
     double startTime = m_totalTime + pedalTime;
     int tpq = m_midiFile->getTPQ();
 
-    // todo: check pedal @func to switch between sustain/soften/damper pedals?
     switch (pedal->GetDir()) {
         case pedalLog_DIR_down:
-            m_midiFile->addSustainPedalOn(m_midiTrack, MidiTick(startTime * tpq), m_midiChannel);
+            m_midiFile->addController(m_midiTrack, MidiTick(startTime * tpq), m_midiChannel, controller, 127);
             break;
         case pedalLog_DIR_up:
-            m_midiFile->addSustainPedalOff(m_midiTrack, MidiTick(startTime * tpq), m_midiChannel);
+            m_midiFile->addController(m_midiTrack, MidiTick(startTime * tpq), m_midiChannel, controller, 0);
             break;
         case pedalLog_DIR_bounce:
-            m_midiFile->addSustainPedalOff(m_midiTrack, MidiTick(startTime * tpq), m_midiChannel);
-            m_midiFile->addSustainPedalOn(m_midiTrack, MidiTick(startTime * tpq + 0.1), m_midiChannel);
+            m_midiFile->addController(m_midiTrack, MidiTick(startTime * tpq), m_midiChannel, controller, 0);
+            m_midiFile->addController(m_midiTrack, MidiTick(startTime * tpq + 0.1), m_midiChannel, controller, 127);
             break;
         default: return FUNCTOR_CONTINUE;
     }
