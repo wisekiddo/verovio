@@ -680,10 +680,11 @@ public:
     bool IsSupportedChild(ClassId classId) override;
 
     /**
-     * Look for an existing TimestampAttr at a certain time.
-     * Creates it if not found
+     * Look for an existing TimestampAttr at a certain time, filed with a meter unit (MuseNote RC277: a beat is in the
+     * meter of its mark's staff, so one beat of staves of different units is two timestamps).
+     * Creates it if not found, timed with the staff given
      */
-    TimestampAttr *GetTimestampAtTime(double time);
+    TimestampAttr *GetTimestampAtTime(double time, data_DURATION filingUnit, int timingStaffN);
 
     //----------//
     // Functors //

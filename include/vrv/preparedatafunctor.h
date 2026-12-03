@@ -553,13 +553,26 @@ public:
     FunctorCode VisitDocEnd(Doc *doc) override;
     FunctorCode VisitF(F *f) override;
     FunctorCode VisitFloatingObject(FloatingObject *floatingObject) override;
+    FunctorCode VisitLayer(Layer *layer) override;
+    FunctorCode VisitLayerEnd(Layer *layer) override;
+    FunctorCode VisitMeasure(Measure *measure) override;
     FunctorCode VisitMeasureEnd(Measure *measure) override;
+    FunctorCode VisitMeterSig(MeterSig *meterSig) override;
+    FunctorCode VisitScore(Score *score) override;
+    FunctorCode VisitScoreDef(ScoreDef *scoreDef) override;
+    FunctorCode VisitStaffDef(StaffDef *staffDef) override;
     ///@}
 
 protected:
     //
 private:
-    //
+    /**
+     * The meter unit a timestamp is filed with and the staff whose unit times it (TimestampAttr::GetFilingUnit;
+     * MuseNote RC277): after the first beat, those of its mark's staff; for a staff with no layer in the measure, the
+     * measure's unit, which times its mark (AlignHorizontallyFunctor)
+     */
+    std::pair<data_DURATION, int> GetFiling(const Object *object, double beat, const Measure *measure) const;
+
 public:
     //
 private:
@@ -567,6 +580,16 @@ private:
     ListOfSpanningInterClassIdPairs m_timeSpanningInterfaces;
     // The list of tstamp2 elements to attach at the measure end
     ListOfObjectBeatPairs m_tstamps;
+    // MuseNote RC277: the meter units timestamps are filed with, followed as AlignHorizontallyFunctor times them. A
+    // staff is in its staffDef's unit, else in the one the last scoreDef gave every staff (ScoreDef::
+    // ReplaceDrawingValues); each of its layers until a meterSig of the layer changes it; at a measure's end, in the
+    // unit its last layer ended with. A meterSigGrp is in its simplified meterSig's unit (an alternating one's first:
+    // the alignment alternates them, and staves that share the group share each unit). An editor's focus range
+    // (Doc::SetFocus) that starts after its score's scoreDef starts in a quarter: its marks are filed by beat alone.
+    std::map<int, data_DURATION> m_staffDefUnits;
+    data_DURATION m_scoreDefUnit;
+    data_DURATION m_layerUnit;
+    std::map<int, data_DURATION> m_measureUnits;
 };
 
 //----------------------------------------------------------------------------

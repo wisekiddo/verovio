@@ -24,6 +24,8 @@
 #include "hairpin.h"
 #include "harm.h"
 #include "layer.h"
+#include "metersig.h"
+#include "metersiggrp.h"
 #include "mrpt.h"
 #include "pedal.h"
 #include "plistinterface.h"
@@ -32,8 +34,10 @@
 #include "rest.h"
 #include "runningelement.h"
 #include "score.h"
+#include "scoredef.h"
 #include "section.h"
 #include "staff.h"
+#include "staffdef.h"
 #include "stem.h"
 #include "syl.h"
 #include "symboltable.h"
@@ -787,7 +791,44 @@ FunctorCode PrepareTimeSpanningFunctor::CallPseudoFunctor(Object *timeSpanningOb
 // PrepareTimestampsFunctor
 //----------------------------------------------------------------------------
 
-PrepareTimestampsFunctor::PrepareTimestampsFunctor() : Functor() {}
+// MuseNote RC277: the unit of a scoreDef's or a staffDef's own meter, as ScoreDef::ReplaceDrawingValues takes it; none
+// when it has no meter
+static data_DURATION OwnMeterUnit(const ScoreDefElement *element)
+{
+    if (element->HasMeterSigGrpInfo()) {
+        MeterSig *meterSig = element->GetMeterSigGrp()->GetSimplifiedMeterSig();
+        const data_DURATION unit = MeterSig::GetAlignmentUnit(meterSig);
+        delete meterSig;
+        return unit;
+    }
+    if (element->HasMeterSigInfo()) return MeterSig::GetAlignmentUnit(element->GetMeterSig());
+    return DURATION_NONE;
+}
+
+// MuseNote RC277: the staff a mark with a timestamp is drawn on (TimePointInterface::GetTstampStaves), the first of
+// them; the top staff for one with none or with @part="%all"
+static int TimestampStaffN(const Object *object, const Measure *measure)
+{
+    std::vector<int> staves;
+    if (const TimePointInterface *interface = object->GetTimePointInterface()) {
+        if (object->Is(FIGURE) && !interface->HasStaff()) {
+            const Harm *harm = vrv_cast<const Harm *>(object->GetFirstAncestor(HARM));
+            if (harm) staves = harm->GetStaff();
+        }
+        else if (!(interface->HasPart() && (interface->GetPart() == "%all"))) {
+            staves = interface->GetStaff();
+        }
+    }
+    if (!staves.empty()) return staves.front();
+    const Staff *top = measure->GetFirstStaff();
+    return top ? top->GetN() : VRV_UNSET;
+}
+
+PrepareTimestampsFunctor::PrepareTimestampsFunctor() : Functor()
+{
+    m_scoreDefUnit = DURATION_4;
+    m_layerUnit = DURATION_4;
+}
 
 void PrepareTimestampsFunctor::InsertInterfaceIDPair(ClassId classID, TimeSpanningInterface *interface)
 {
@@ -797,6 +838,17 @@ void PrepareTimestampsFunctor::InsertInterfaceIDPair(ClassId classID, TimeSpanni
 void PrepareTimestampsFunctor::InsertObjectBeatPair(Object *object, const data_MEASUREBEAT &beat)
 {
     m_tstamps.push_back({ object, beat });
+}
+
+std::pair<data_DURATION, int> PrepareTimestampsFunctor::GetFiling(
+    const Object *object, double beat, const Measure *measure) const
+{
+    // Up to the first beat a place is the same on every staff
+    if (beat <= 1.0) return { DURATION_NONE, VRV_UNSET };
+    const int staffN = TimestampStaffN(object, measure);
+    const auto measureUnit = m_measureUnits.find(staffN);
+    // A staff with no layer in the measure: the measure's unit, the one its last layer ended with
+    return { (measureUnit != m_measureUnits.end()) ? measureUnit->second : m_layerUnit, staffN };
 }
 
 FunctorCode PrepareTimestampsFunctor::VisitDocEnd(Doc *doc)
@@ -847,6 +899,30 @@ FunctorCode PrepareTimestampsFunctor::VisitFloatingObject(FloatingObject *floati
     return FUNCTOR_CONTINUE;
 }
 
+FunctorCode PrepareTimestampsFunctor::VisitLayer(Layer *layer)
+{
+    // A layer starts in its staff's unit (Layer::GetCurrentMeterSig): its staffDef's, else the last scoreDef's
+    Staff *staff = vrv_cast<Staff *>(layer->GetFirstAncestor(STAFF));
+    assert(staff);
+    const auto staffDefUnit = m_staffDefUnits.find(staff->GetN());
+    m_layerUnit = (staffDefUnit != m_staffDefUnits.end()) ? staffDefUnit->second : m_scoreDefUnit;
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode PrepareTimestampsFunctor::VisitLayerEnd(Layer *layer)
+{
+    Staff *staff = vrv_cast<Staff *>(layer->GetFirstAncestor(STAFF));
+    assert(staff);
+    m_measureUnits[staff->GetN()] = m_layerUnit;
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode PrepareTimestampsFunctor::VisitMeasure(Measure *measure)
+{
+    m_measureUnits.clear();
+    return FUNCTOR_CONTINUE;
+}
+
 FunctorCode PrepareTimestampsFunctor::VisitMeasureEnd(Measure *measure)
 {
     ListOfObjectBeatPairs::iterator iter = m_tstamps.begin();
@@ -856,7 +932,9 @@ FunctorCode PrepareTimestampsFunctor::VisitMeasureEnd(Measure *measure)
         if ((*iter).second.first == -1) {
             TimePointInterface *interface = ((*iter).first)->GetTimePointInterface();
             assert(interface);
-            TimestampAttr *timestampAttr = measure->m_timestampAligner.GetTimestampAtTime((*iter).second.second);
+            const auto [filingUnit, timingStaffN] = this->GetFiling((*iter).first, (*iter).second.second, measure);
+            TimestampAttr *timestampAttr
+                = measure->m_timestampAligner.GetTimestampAtTime((*iter).second.second, filingUnit, timingStaffN);
             interface->SetStart(timestampAttr);
             // purge the list of unmatched elements if this is a TimeSpanningInterface element
             if ((*iter).first->HasInterface(INTERFACE_TIME_SPANNING)) {
@@ -879,7 +957,9 @@ FunctorCode PrepareTimestampsFunctor::VisitMeasureEnd(Measure *measure)
         else if ((*iter).second.first == 0) {
             TimeSpanningInterface *interface = ((*iter).first)->GetTimeSpanningInterface();
             assert(interface);
-            TimestampAttr *timestampAttr = measure->m_timestampAligner.GetTimestampAtTime((*iter).second.second);
+            const auto [filingUnit, timingStaffN] = this->GetFiling((*iter).first, (*iter).second.second, measure);
+            TimestampAttr *timestampAttr
+                = measure->m_timestampAligner.GetTimestampAtTime((*iter).second.second, filingUnit, timingStaffN);
             interface->SetEnd(timestampAttr);
             // We can check if the interface is now fully mapped (start / end) and purge the list of unmatched
             // elements
@@ -927,6 +1007,46 @@ FunctorCode PrepareTimestampsFunctor::VisitMeasureEnd(Measure *measure)
         }
     }
 
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode PrepareTimestampsFunctor::VisitMeterSig(MeterSig *meterSig)
+{
+    // A layer's meterSig changes the layer's unit (AlignHorizontallyFunctor::VisitLayerElement), one in a meterSigGrp
+    // does not; a scoreDef's and a staffDef's are read with them
+    if (!meterSig->GetFirstAncestor(LAYER)) return FUNCTOR_CONTINUE;
+    if (meterSig->GetParent() && meterSig->GetParent()->Is(METERSIGGRP)) return FUNCTOR_CONTINUE;
+    m_layerUnit = MeterSig::GetAlignmentUnit(meterSig);
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode PrepareTimestampsFunctor::VisitScore(Score *score)
+{
+    // Each score starts in its own scoreDef, which is not one of its children: the walk does not reach it
+    // (ScoreDefSetCurrentFunctor::VisitScore)
+    m_scoreDefUnit = DURATION_4;
+    m_staffDefUnits.clear();
+    if (ScoreDef *scoreDef = score->GetScoreDef()) {
+        scoreDef->Process(*this);
+    }
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode PrepareTimestampsFunctor::VisitScoreDef(ScoreDef *scoreDef)
+{
+    // A scoreDef's own meter is every staff's; its staffDefs come next (ScoreDef::ReplaceDrawingValues)
+    if (const data_DURATION unit = OwnMeterUnit(scoreDef); unit != DURATION_NONE) {
+        m_scoreDefUnit = unit;
+        m_staffDefUnits.clear();
+    }
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode PrepareTimestampsFunctor::VisitStaffDef(StaffDef *staffDef)
+{
+    if (const data_DURATION unit = OwnMeterUnit(staffDef); unit != DURATION_NONE) {
+        m_staffDefUnits[staffDef->GetN()] = unit;
+    }
     return FUNCTOR_CONTINUE;
 }
 

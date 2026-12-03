@@ -33,6 +33,8 @@ void TimestampAttr::Reset()
     LayerElement::Reset();
 
     m_actualDurPos = 0.0;
+    m_filingUnit = DURATION_NONE;
+    m_timingStaffN = VRV_UNSET;
 }
 
 Fraction TimestampAttr::GetTimestampAttrAlignmentDuration(data_DURATION meterUnit) const

@@ -63,6 +63,15 @@ public:
      */
     data_DURATION GetUnitAsDur() const;
 
+    /**
+     * The unit the engine aligns a meter's beats in: GetUnitAsDur()'s, a quarter for a meter without a unit or for
+     * none (AlignHorizontallyFunctor). Each staff's timestamps are filed and timed in it (MuseNote RC277).
+     */
+    static data_DURATION GetAlignmentUnit(const MeterSig *meterSig)
+    {
+        return (meterSig && meterSig->HasUnit()) ? meterSig->GetUnitAsDur() : DURATION_4;
+    }
+
     /** Retrieves the symbol glyph */
     char32_t GetSymbolGlyph() const;
 

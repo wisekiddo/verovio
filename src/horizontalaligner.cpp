@@ -924,7 +924,7 @@ bool TimestampAligner::IsSupportedChild(ClassId classId)
     return true;
 }
 
-TimestampAttr *TimestampAligner::GetTimestampAtTime(double time)
+TimestampAttr *TimestampAligner::GetTimestampAtTime(double time, data_DURATION filingUnit, int timingStaffN)
 {
     int idx = -1; // the index if we reach the end.
     // We need to adjust the position since timestamp 0 to 1.0 are before 0 musical time
@@ -940,7 +940,7 @@ TimestampAttr *TimestampAligner::GetTimestampAtTime(double time)
         assert(timestampAttr);
 
         double alignmentTime = timestampAttr->GetActualDurPos();
-        if (ApproximatelyEqual(alignmentTime, time)) {
+        if (ApproximatelyEqual(alignmentTime, time) && (timestampAttr->GetFilingUnit() == filingUnit)) {
             return timestampAttr;
         }
         // nothing found, do not go any further but keep the index
@@ -953,6 +953,7 @@ TimestampAttr *TimestampAligner::GetTimestampAtTime(double time)
     // nothing found
     timestampAttr = new TimestampAttr();
     timestampAttr->SetDrawingPos(time);
+    timestampAttr->SetFiling(filingUnit, timingStaffN);
     if (idx == -1) {
         this->AddChild(timestampAttr);
     }

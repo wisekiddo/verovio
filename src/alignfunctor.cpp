@@ -15,6 +15,7 @@
 #include "fig.h"
 #include "layer.h"
 #include "ligature.h"
+#include "metersig.h"
 #include "nc.h"
 #include "neume.h"
 #include "ossia.h"
@@ -29,6 +30,7 @@
 #include "syllable.h"
 #include "system.h"
 #include "tabgrp.h"
+#include "timestamp.h"
 #include "verse.h"
 
 //----------------------------------------------------------------------------
@@ -129,6 +131,8 @@ FunctorCode AlignHorizontallyFunctor::VisitLayerEnd(Layer *layer)
 
     Staff *staff = vrv_cast<Staff *>(layer->GetFirstAncestor(STAFF));
     assert(staff);
+    // MuseNote RC277: the unit the staff's beats are in at its layers' end, which times its marks' timestamps
+    m_staffMeterUnits[staff->GetN()] = MeterSig::GetAlignmentUnit(m_currentParams.meterSig);
     int graceAlignerId = m_doc->GetOptions()->m_graceRhythmAlign.GetValue() ? 0 : staff->GetN();
 
     for (int i = 0; i < m_measureAligner->GetChildCount(); ++i) {
@@ -352,6 +356,15 @@ FunctorCode AlignHorizontallyFunctor::VisitLayerElement(LayerElement *layerEleme
         // So use it as current time - we can do this because the timestamp loop is redirected from the measure
         // The time will be reset to 0.0 when starting a new layer anyway
         if (layerElement->Is(TIMESTAMP_ATTR)) {
+            // MuseNote RC277: a beat is in the meter of its mark's staff (MEI's @tstamp). After the first beat, a
+            // timestamp is timed in the unit its staff's layers ended with in this measure; up to it (no staff), in
+            // the measure's, as MeasureAligner::SetInitialTstamp places it
+            const TimestampAttr *timestampAttr = vrv_cast<const TimestampAttr *>(layerElement);
+            assert(timestampAttr);
+            const auto staffUnit = m_staffMeterUnits.find(timestampAttr->GetTimingStaffN());
+            if (staffUnit != m_staffMeterUnits.end()) {
+                duration = timestampAttr->GetTimestampAttrAlignmentDuration(staffUnit->second);
+            }
             m_time = duration;
             // When a tstamp is pointing to the end of a measure, then use the right barline alignment. One past the end
             // is placed there too: a mark makes no time (MuseNote RC5: the aligner moved the bar's end out to it, and
@@ -409,6 +422,7 @@ FunctorCode AlignHorizontallyFunctor::VisitMeasure(Measure *measure)
     m_measureAligner = &measureAligner;
     m_hasMultipleLayer = false;
     m_currentParams.metcon = (measure->GetMetcon() != BOOLEAN_false);
+    m_staffMeterUnits.clear();
 
     if (measure->GetLeftBarLine()->SetAlignment(measureAligner.GetLeftBarLineAlignment())) m_hasMultipleLayer = true;
     if (measure->GetRightBarLine()->SetAlignment(measureAligner.GetRightBarLineAlignment())) m_hasMultipleLayer = true;
@@ -420,14 +434,12 @@ FunctorCode AlignHorizontallyFunctor::VisitMeasure(Measure *measure)
 
 FunctorCode AlignHorizontallyFunctor::VisitMeasureEnd(Measure *measure)
 {
-    data_DURATION meterUnit = (m_currentParams.meterSig && m_currentParams.meterSig->HasUnit())
-        ? m_currentParams.meterSig->GetUnitAsDur()
-        : DURATION_4;
+    data_DURATION meterUnit = MeterSig::GetAlignmentUnit(m_currentParams.meterSig);
     measure->m_measureAligner.SetInitialTstamp(meterUnit);
 
     // We also need to align the timestamps - we do it at the end since we need the *meterSig to be initialized by a
-    // Layer. Obviously this will not work with different time signature. However, I am not sure how this would work
-    // in MEI anyway.
+    // Layer. After the first beat each is timed in the unit of its staff (MuseNote RC277; all were timed in this one,
+    // the last layer's: "Obviously this will not work with different time signature").
     measure->m_timestampAligner.Process(*this);
 
     // Next scoreDef will be INTERMEDIATE_SCOREDEF (See VisitLayer)
