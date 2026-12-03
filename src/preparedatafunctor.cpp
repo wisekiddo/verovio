@@ -36,6 +36,7 @@
 #include "score.h"
 #include "scoredef.h"
 #include "section.h"
+#include "slur.h"
 #include "staff.h"
 #include "staffdef.h"
 #include "stem.h"
@@ -45,6 +46,7 @@
 #include "tabdursym.h"
 #include "tabgrp.h"
 #include "text.h"
+#include "tie.h"
 #include "timestamp.h"
 #include "tuplet.h"
 #include "turn.h"
@@ -1162,6 +1164,7 @@ FunctorCode PrepareLyricsFunctor::VisitChord(Chord *chord)
 {
     m_penultimateNoteOrChord = m_lastNoteOrChord;
     m_lastNoteOrChord = chord;
+    m_order.emplace(chord, static_cast<int>(m_order.size()));
 
     return FUNCTOR_CONTINUE;
 }
@@ -1169,6 +1172,25 @@ FunctorCode PrepareLyricsFunctor::VisitChord(Chord *chord)
 FunctorCode PrepareLyricsFunctor::VisitDocEnd(Doc *doc)
 {
     const bool openControlEvents = doc->GetOptions()->m_openControlEvents.GetValue();
+    // A verse's last line ends where the notation ends its melisma, its tie chain or its slur, when that is sooner than
+    // where it ends now: no later syllable of its verse ends it, and its file gave it no end (MusicXML 2.0's bare
+    // <extend/> leaves the end to the music). It was drawn on to the next rest or the layer's last note, however many
+    // bars on. (MuseNote RC293) It never lengthens a line, and a line its file ended (an empty syllable) is left so.
+    for (auto &[n, lastSyl] : m_lastSyls) {
+        if (!lastSyl || !IsLine(lastSyl)) continue;
+        LayerElement *event = EventOf(lastSyl->GetStart());
+        LayerElement *notated = this->NotatedEnd(event);
+        if (!notated) continue;
+        Syl *&currentSyl = m_currentSyls.at(n);
+        const bool pending = (currentSyl == lastSyl);
+        const auto ended = m_lineEnds.find(lastSyl);
+        LayerElement *end = pending ? m_lastNoteOrChord : ((ended != m_lineEnds.end()) ? ended->second : NULL);
+        if (!end || !m_order.contains(end) || (m_order.at(end) <= m_order.at(notated))) continue;
+        m_lineEnds[lastSyl] = notated;
+        if (pending) currentSyl = NULL;
+    }
+    // The lines a rest, a gap or their notation ended: each end set once (SetEnd asserts it)
+    for (const auto &[syl, end] : m_lineEnds) syl->SetEnd(end);
     // Each verse in turn, as its own walk ended
     for (const auto &[n, currentSyl] : m_currentSyls) {
         if (!currentSyl) continue;
@@ -1217,7 +1239,15 @@ FunctorCode PrepareLyricsFunctor::VisitNote(Note *note)
     if (!note->IsChordTone()) {
         m_penultimateNoteOrChord = m_lastNoteOrChord;
         m_lastNoteOrChord = note;
+        m_order.emplace(note, static_cast<int>(m_order.size()));
     }
+
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode PrepareLyricsFunctor::VisitPhrase(Phrase *phrase)
+{
+    // A phrase mark spans a phrase, not the notes one syllable is sung on
 
     return FUNCTOR_CONTINUE;
 }
@@ -1225,6 +1255,13 @@ FunctorCode PrepareLyricsFunctor::VisitNote(Note *note)
 FunctorCode PrepareLyricsFunctor::VisitRest(Rest *rest)
 {
     this->EndLines();
+
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode PrepareLyricsFunctor::VisitSlur(Slur *slur)
+{
+    if (slur->GetStart() && slur->GetEnd()) m_slurEnds.emplace(EventOf(slur->GetStart()), EventOf(slur->GetEnd()));
 
     return FUNCTOR_CONTINUE;
 }
@@ -1262,6 +1299,13 @@ FunctorCode PrepareLyricsFunctor::VisitSyl(Syl *syl)
     return FUNCTOR_CONTINUE;
 }
 
+FunctorCode PrepareLyricsFunctor::VisitTie(Tie *tie)
+{
+    if (tie->GetStart() && tie->GetEnd()) m_tieEnds.emplace(EventOf(tie->GetStart()), EventOf(tie->GetEnd()));
+
+    return FUNCTOR_CONTINUE;
+}
+
 void PrepareLyricsFunctor::FollowSyl(Syl *syl, int n)
 {
     Syl *&m_currentSyl = m_currentSyls.at(n);
@@ -1288,8 +1332,10 @@ void PrepareLyricsFunctor::FollowSyl(Syl *syl, int n)
 
     if (isEmptySyl) {
         m_currentSyl = NULL;
+        m_lastSyls[n] = NULL;
         return;
     }
+    m_lastSyls[n] = syl;
 
     // Now decide what to do with the starting syl and check if it has a forward connector
     if ((syl->GetWordpos() == sylLog_WORDPOS_i) || (syl->GetWordpos() == sylLog_WORDPOS_m)) {
@@ -1312,7 +1358,8 @@ void PrepareLyricsFunctor::EndLines()
     for (auto &[n, currentSyl] : m_currentSyls) {
         if (!currentSyl || !IsLine(currentSyl)) continue;
         if (m_lastNoteOrChord && (currentSyl->GetStart() != m_lastNoteOrChord)) {
-            currentSyl->SetEnd(m_lastNoteOrChord);
+            // set when the walk ends: a verse's last line may end sooner, where its tie or slur ends
+            m_lineEnds.emplace(currentSyl, m_lastNoteOrChord);
         }
         currentSyl = NULL;
     }
@@ -1322,6 +1369,37 @@ bool PrepareLyricsFunctor::IsLine(const Syl *syl)
 {
     const sylLog_WORDPOS wordpos = syl->GetWordpos();
     return (syl->GetCon() == sylLog_CON_u) && (wordpos != sylLog_WORDPOS_i) && (wordpos != sylLog_WORDPOS_m);
+}
+
+LayerElement *PrepareLyricsFunctor::EventOf(LayerElement *element)
+{
+    if (element && element->Is(NOTE)) {
+        Chord *chord = vrv_cast<Note *>(element)->IsChordTone();
+        if (chord) return chord;
+    }
+    return element;
+}
+
+LayerElement *PrepareLyricsFunctor::NotatedEnd(const LayerElement *event) const
+{
+    if (!event || !m_order.contains(event)) return NULL;
+    // The latest end after [from] of the ties or slurs [ends] holds from it, of the notes of the layer
+    const auto latestEnd = [this](const std::multimap<const LayerElement *, LayerElement *> &ends,
+                               const LayerElement *from) -> LayerElement * {
+        LayerElement *latest = NULL;
+        const auto range = ends.equal_range(from);
+        for (auto it = range.first; it != range.second; ++it) {
+            if (!m_order.contains(it->second) || (m_order.at(it->second) <= m_order.at(from))) continue;
+            if (!latest || (m_order.at(it->second) > m_order.at(latest))) latest = it->second;
+        }
+        return latest;
+    };
+    // The tie chain, each tie on to the next as far as they go
+    LayerElement *tieEnd = NULL;
+    for (LayerElement *next = latestEnd(m_tieEnds, event); next; next = latestEnd(m_tieEnds, next)) tieEnd = next;
+    LayerElement *slurEnd = latestEnd(m_slurEnds, event);
+    if (!tieEnd || !slurEnd) return tieEnd ? tieEnd : slurEnd;
+    return (m_order.at(slurEnd) > m_order.at(tieEnd)) ? slurEnd : tieEnd;
 }
 
 //----------------------------------------------------------------------------

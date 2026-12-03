@@ -713,9 +713,12 @@ public:
     FunctorCode VisitMSpace(MSpace *mSpace) override;
     FunctorCode VisitMultiRest(MultiRest *multiRest) override;
     FunctorCode VisitNote(Note *note) override;
+    FunctorCode VisitPhrase(Phrase *phrase) override;
     FunctorCode VisitRest(Rest *rest) override;
+    FunctorCode VisitSlur(Slur *slur) override;
     FunctorCode VisitSpace(Space *space) override;
     FunctorCode VisitSyl(Syl *syl) override;
+    FunctorCode VisitTie(Tie *tie) override;
     ///@}
 
 protected:
@@ -731,6 +734,10 @@ private:
     void EndLines();
     /** A syllable held under the notes after its own (a line, @con="u"), not a word's first or middle one */
     static bool IsLine(const Syl *syl);
+    /** The note or chord [element] is sung as: a chord's note is its chord */
+    static LayerElement *EventOf(LayerElement *element);
+    /** Where the notation ends a melisma on [event]: the later of its tie chain's end and its slur's; NULL for none */
+    LayerElement *NotatedEnd(const LayerElement *event) const;
 
 private:
     // The current Syl of each verse, by its number. (Each verse was followed in a walk of the whole document of its
@@ -740,6 +747,16 @@ private:
     LayerElement *m_lastNoteOrChord;
     // The penultimate Note or Chord
     LayerElement *m_penultimateNoteOrChord;
+    // Each Note and Chord of the layer, by its place in the walk
+    std::map<const LayerElement *, int> m_order;
+    // The ties and the slurs: the note or chord each starts on, with the one it ends on
+    std::multimap<const LayerElement *, LayerElement *> m_tieEnds;
+    std::multimap<const LayerElement *, LayerElement *> m_slurEnds;
+    // The last syllable of each verse; NULL after an empty one, which ended the line before it as its file said
+    std::map<int, Syl *> m_lastSyls;
+    // The held syllables' lines a rest or a gap ended, and the verses' last lines their tie or slur ended, with their
+    // ends: set when the walk ends, each once
+    std::map<Syl *, LayerElement *> m_lineEnds;
 };
 
 //----------------------------------------------------------------------------
