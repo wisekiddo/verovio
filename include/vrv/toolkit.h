@@ -870,6 +870,14 @@ private:
     char *m_cString;
 
     /**
+     * The Humdrum buffer string.
+     * MuseNote patch 198 (RC302): this toolkit's own. Upstream keeps one for every toolkit (a static member that each
+     * constructor sets to NULL), so a buffer leaked when another toolkit was made, and a toolkit gave the Humdrum
+     * another one had loaded or converted last.
+     */
+    char *m_humdrumBuffer;
+
+    /**
      * Temporary capture buffer for redirecting std::cerr to vrv::LogWarning.
      * Used to coordinate between LogRedirectStart()/LogRedirectStop().
      */
@@ -887,12 +895,6 @@ private:
     /** Measuring runtime */
     RuntimeClock *m_runtimeClock;
 #endif
-
-    //----------------//
-    // Static members //
-    //----------------//
-
-    static char *m_humdrumBuffer;
 };
 
 } // namespace vrv
