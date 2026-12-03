@@ -253,6 +253,7 @@ namespace abc {
         std::string m_text;
         bool m_dash = false; // the word goes on
         bool m_held = false; // held for the next note
+        bool m_end = false; // the empty syllable that ends a hold: built after the file's tunes (MuseNote RC295)
     };
 
     enum class EventKind { Note, Chord, Rest, Space, BarRest, BarSpace };
@@ -349,6 +350,11 @@ namespace abc {
         size_t m_lyricAt = 0;
         int m_lyricBar = -1; // the bar the last syllable set stands in
         int m_verse = 0;
+        // Where the verse's words are, for a line of them carried on by "+:": the note of the last syllable set, which
+        // a "_" holds, and the note after a held syllable's last "_", where its hold ends. Places in m_lineEvents, -1
+        // for none (MuseNote RC295)
+        int m_lyricLast = -1;
+        int m_holdEnd = -1;
         bool m_lastWasLyrics = false;
 
         Bar &Current() { return m_bars.back(); }
@@ -917,6 +923,7 @@ namespace abc {
         void StartBody(Tune &tune, int line);
         Voice &UseVoice(Tune &tune, const std::string &field);
         Voice &Current(Tune &tune);
+        void BeginLine(Voice &voice, int line);
         void Music(Tune &tune, const std::string &code, int line);
         void BarLine(Tune &tune, const std::string &code, size_t &i);
         void Ending(Voice &voice, const std::string &code, size_t &i);
@@ -930,6 +937,7 @@ namespace abc {
         void CloseBar(Voice &voice, data_BARRENDITION sign);
         void Symbol(Tune &tune, Voice &voice, const std::string &definition);
         void Lyrics(Tune &tune, const std::string &text, bool isContinued);
+        void EndHold(Voice &voice);
         void SymbolLine(Tune &tune, const std::string &text);
         Event *EventAt(Voice &voice, const EventRef &ref);
         void NotRead(Tune &tune, const std::string &what);
@@ -1077,6 +1085,8 @@ namespace abc {
             for (Voice &voice : tune.m_voices) {
                 voice.m_overlay = -1;
                 if (!voice.m_bars.empty()) this->MarksAtBarEnd(voice);
+                // a hold the voice's last words left open ends (MuseNote RC295)
+                this->EndHold(voice);
             }
         }
         return tunes;
@@ -1866,9 +1876,11 @@ namespace abc {
      * and a line of words counted its bar lines from its first note's bar, not from the bar the line began in:
      * MuseNote RC233)
      */
-    static void BeginLine(Voice &voice, int line)
+    void Reader::BeginLine(Voice &voice, int line)
     {
         if (voice.m_lineOf == line) return;
+        // the words under the line before are done: a hold they left open ends (MuseNote RC295)
+        this->EndHold(voice);
         voice.m_lineOf = line;
         voice.m_lineEvents.clear();
         voice.m_lineBar = static_cast<int>(voice.m_bars.size()) - 1;
@@ -1879,7 +1891,7 @@ namespace abc {
     void Reader::Music(Tune &tune, const std::string &code, int line)
     {
         bool endsLine = true;
-        BeginLine(this->Current(tune), line);
+        this->BeginLine(this->Current(tune), line);
         size_t i = 0;
         while (i < code.size()) {
             Voice &voice = this->Current(tune);
@@ -1920,7 +1932,7 @@ namespace abc {
                 const std::string value = code.substr(i + 3, (end == std::string::npos) ? std::string::npos : end - i - 3);
                 const int before = tune.m_current;
                 this->BodyField(tune, next, value, line);
-                if ((next == 'V') && (tune.m_current != before)) BeginLine(this->Current(tune), line);
+                if ((next == 'V') && (tune.m_current != before)) this->BeginLine(this->Current(tune), line);
                 i = (end == std::string::npos) ? code.size() : end + 1;
             }
             else if (c == '[') {
@@ -2180,24 +2192,43 @@ namespace abc {
     }
 
     /**
+     * The hold of a held syllable's line is over: the note after its last "_" is given an empty syllable, MEI's end of
+     * a line, unless words came to it. The writer builds it after the file's tunes (MuseNote RC295)
+     */
+    void Reader::EndHold(Voice &voice)
+    {
+        const int at = voice.m_holdEnd;
+        voice.m_holdEnd = -1;
+        if ((at < 0) || (static_cast<size_t>(at) >= voice.m_lineEvents.size())) return;
+        Event *event = this->EventAt(voice, voice.m_lineEvents[at]);
+        if (!event) return;
+        auto [syllable, isAdded] = event->m_syllables.try_emplace(voice.m_verse);
+        if (isAdded) syllable->second.m_end = true;
+    }
+
+    /**
      * w: the words under the voice's last line of music, a syllable a note: "-" divides a word, "_" holds the
-     * syllable before for one more note, "*" passes a note over, "~" is a space inside a syllable, "\-" a hyphen in
-     * one, and "|" goes on to the next bar. A second line of words under the same music is a second verse; one
-     * carried on by "+:" goes on where the line before stopped.
+     * syllable before for one more note, "*" passes a note over (a blank syllable: a "_" after it holds nothing),
+     * "~" is a space inside a syllable, "\-" a hyphen in one, and "|" goes on to the next bar. A held syllable that
+     * ends its word draws a line, which ends with its last "_": the note after it is given an empty syllable, MEI's
+     * end of a line, unless words come to it. A second line of words under the same music is a second verse; one
+     * carried on by "+:" goes on where the line before stopped, with its hold.
      */
     void Reader::Lyrics(Tune &tune, const std::string &raw, bool isContinued)
     {
         Voice &voice = this->Current(tune);
         if (!isContinued) {
+            // the verse before is done: a hold it left open ends (MuseNote RC295)
+            this->EndHold(voice);
             ++voice.m_verse;
             voice.m_lyricAt = 0;
             voice.m_lyricBar = -1;
+            voice.m_lyricLast = -1;
         }
         std::string text = raw;
         const size_t comment = text.find('%');
         if (comment != std::string::npos) text.resize(comment);
         std::string syllable;
-        Event *previous = NULL;
         const auto place = [&](bool hasDash) {
             if (voice.m_lyricAt >= voice.m_lineEvents.size()) {
                 syllable.clear();
@@ -2211,7 +2242,7 @@ namespace abc {
                 said.m_text = Decoded(syllable);
                 said.m_dash = hasDash;
                 event->m_syllables[voice.m_verse] = said;
-                previous = event;
+                voice.m_lyricLast = static_cast<int>(voice.m_lyricAt) - 1;
             }
             syllable.clear();
         };
@@ -2230,6 +2261,7 @@ namespace abc {
             else if (c == '-') {
                 // (a hyphen with no syllable before it stands for a note of its own)
                 if (syllable.empty()) {
+                    this->EndHold(voice);
                     if (voice.m_lyricAt < voice.m_lineEvents.size()) ++voice.m_lyricAt;
                 }
                 else {
@@ -2238,17 +2270,32 @@ namespace abc {
             }
             else if (c == '_') {
                 if (!syllable.empty()) place(false);
-                if (previous && previous->m_syllables.contains(voice.m_verse)) {
-                    previous->m_syllables[voice.m_verse].m_held = true;
+                Syllable *held = NULL;
+                if ((voice.m_lyricLast >= 0) && (static_cast<size_t>(voice.m_lyricLast) < voice.m_lineEvents.size())) {
+                    Event *last = this->EventAt(voice, voice.m_lineEvents[voice.m_lyricLast]);
+                    if (last && last->m_syllables.contains(voice.m_verse)) held = &last->m_syllables.at(voice.m_verse);
                 }
+                if (held) held->m_held = true;
                 if (voice.m_lyricAt < voice.m_lineEvents.size()) ++voice.m_lyricAt;
+                // A held syllable that ends its word draws a line: it ends with this "_", at the note after it. (It
+                // ran on over the notes after it to its verse's next words: MuseNote RC295.) A word's hyphen goes on
+                // to its next syllable
+                if (held && !held->m_dash) {
+                    voice.m_holdEnd
+                        = (voice.m_lyricAt < voice.m_lineEvents.size()) ? static_cast<int>(voice.m_lyricAt) : -1;
+                }
             }
             else if (c == '*') {
                 if (!syllable.empty()) place(false);
+                // A blank syllable (ABC 2.1, 4.15): a hold before it is over, and a "_" after it holds nothing
+                // (MuseNote RC295)
+                this->EndHold(voice);
+                voice.m_lyricLast = -1;
                 if (voice.m_lyricAt < voice.m_lineEvents.size()) ++voice.m_lyricAt;
             }
             else if (c == '|') {
                 if (!syllable.empty()) place(false);
+                this->EndHold(voice);
                 // On to the first note of the bar after the one the last syllable stands in, or, before any, after
                 // the bar the line of music began in (a syllable held past its bar's end does not carry the words
                 // into the next bar but one). (Before any syllable, the bar of the line's first note was counted
@@ -2440,6 +2487,7 @@ namespace {
         Writer(Doc *doc, ABCInput *input) : m_doc(doc), m_input(input) {}
         void Header();
         void Write(abc::Tune &tune);
+        void BuildEnds();
 
     private:
         void Normalize(abc::Tune &tune);
@@ -2473,6 +2521,8 @@ namespace {
         // what waits for its end
         std::map<std::string, ControlElement *> m_open; // a trill's line, a hairpin: by what closes it
         std::map<const Measure *, int> m_measureIndex; // each measure's place in the score: a line's end counts them
+        // the empty syllables that end holds, each a note or chord with its verse's number: built after the tunes
+        std::vector<std::pair<LayerElement *, int>> m_ends;
         // where a repeat end with no start goes back to (ABC 2.1, 4.8)
         Measure *m_repeatsFrom = NULL;
         bool m_repeatsFromNext = false;
@@ -3093,6 +3143,10 @@ namespace {
             // its words
             for (const auto &[number, syllable] : event.m_syllables) {
                 if (!at.m_first || !at.m_first->Is({ NOTE, CHORD })) break;
+                if (syllable.m_end) {
+                    m_ends.emplace_back(at.m_first, number);
+                    continue;
+                }
                 Verse *verse = new Verse();
                 verse->SetN(number);
                 Syl *syl = new Syl();
@@ -3883,6 +3937,33 @@ namespace {
         WriteOrderOfPlayFor(score, times, playlist);
     }
 
+    /**
+     * The empty syllables that end holds (MuseNote RC295), built after the file's tunes. Each object takes the next id
+     * the seed gives: built at their notes, they gave every element after them another id than the loads before,
+     * which users' saved results key on. Each verse goes among its note's verses by its number.
+     */
+    void Writer::BuildEnds()
+    {
+        for (const auto &[element, number] : m_ends) {
+            Verse *verse = new Verse();
+            verse->SetN(number);
+            Syl *syl = new Syl();
+            syl->AddChild(new Text());
+            verse->AddChild(syl);
+            const ArrayOfObjects &children = element->GetChildren();
+            const auto after = std::find_if(children.begin(), children.end(), [number](const Object *child) {
+                return child->Is(VERSE) && (vrv_cast<const Verse *>(child)->GetN() > number);
+            });
+            if (after != children.end()) {
+                element->InsertBefore(*after, verse);
+            }
+            else {
+                element->AddChild(verse);
+            }
+        }
+        m_ends.clear();
+    }
+
 } // namespace
 
 //----------------------------------------------------------------------------
@@ -3908,6 +3989,9 @@ bool ABCInput::Import(const std::string &abc)
     // A file with no tune in it (no X, or one with no key after it) is refused
     if (tunes.empty()) return false;
     for (abc::Tune &tune : tunes) writer.Write(tune);
+    // the empty syllables that end holds, after every tune: the other elements keep the ids every load gave them
+    // (MuseNote RC295)
+    writer.BuildEnds();
 
     m_doc->ConvertToPageBasedDoc();
     return true;
