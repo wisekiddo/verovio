@@ -1168,20 +1168,23 @@ FunctorCode PrepareLyricsFunctor::VisitChord(Chord *chord)
 
 FunctorCode PrepareLyricsFunctor::VisitDocEnd(Doc *doc)
 {
+    const bool openControlEvents = doc->GetOptions()->m_openControlEvents.GetValue();
     // Each verse in turn, as its own walk ended
     for (const auto &[n, currentSyl] : m_currentSyls) {
         if (!currentSyl) continue;
+        const sylLog_WORDPOS wordpos = currentSyl->GetWordpos();
+        const bool wordGoesOn = (wordpos == sylLog_WORDPOS_i) || (wordpos == sylLog_WORDPOS_m);
+        // A word its verse never goes on with in the layer ends with this syllable: its hyphen leads to no syllable
+        // and is not drawn (it was drawn to the layer's last note, however many bars on). Only an excerpt
+        // (openControlEvents) runs it on to the end. (MuseNote RC242)
+        if (wordGoesOn && !openControlEvents) continue;
         if (m_lastNoteOrChord && (currentSyl->GetStart() != m_lastNoteOrChord)) {
             currentSyl->SetEnd(m_lastNoteOrChord);
         }
-        else if (doc->GetOptions()->m_openControlEvents.GetValue()) {
-            sylLog_WORDPOS wordpos = currentSyl->GetWordpos();
-            if ((wordpos == sylLog_WORDPOS_i) || (wordpos == sylLog_WORDPOS_m)) {
-                Measure *lastMeasure
-                    = vrv_cast<Measure *>(doc->FindDescendantByType(MEASURE, UNLIMITED_DEPTH, BACKWARD));
-                assert(lastMeasure);
-                currentSyl->SetEnd(lastMeasure->GetRightBarLine());
-            }
+        else if (openControlEvents && wordGoesOn) {
+            Measure *lastMeasure = vrv_cast<Measure *>(doc->FindDescendantByType(MEASURE, UNLIMITED_DEPTH, BACKWARD));
+            assert(lastMeasure);
+            currentSyl->SetEnd(lastMeasure->GetRightBarLine());
         }
     }
 
