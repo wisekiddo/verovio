@@ -6206,6 +6206,12 @@ bool HumdrumInput::processStaffDecoration(const std::string &decoration)
                 else if (trackQ) {
                     value = trackToSpineMapping[value];
                 }
+                else if (value >= (int)staffstarts.size()) {
+                    // MuseNote patch 197 (RC298): a spine number written bare that names no spine of the score is left
+                    // out, as a staff the score does not have is. Taken as an index unchecked, it went past found (the
+                    // file refused) or, beside a *, past m_staffdef (a read past its end)
+                    value = -1;
+                }
                 staffQ = false;
                 trackQ = false;
                 if (value < 0) {
