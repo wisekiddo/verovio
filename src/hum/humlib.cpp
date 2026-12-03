@@ -104760,11 +104760,9 @@ HumNum Tool_mei2hum::parseNote(xml_node note, xml_node chord, string& output,
 	HumNum duration;
 	int dotcount;
 
-	// (a note of a grace chord is a grace by the chord's @grace: MuseNote RC122)
-	string grace = note.attribute("grace").value();
-	if (grace.empty() && chord) {
-		grace = chord.attribute("grace").value();
-	}
+	// (a chord tone's grace is its chord's, by the chord's @grace or the one all its notes say: MuseNote RC122,
+	// RC275; a tone alone that says grace no longer queues its chord, which is plain, as the engine reads it)
+	string grace = chord ? chordGrace(chord) : string(note.attribute("grace").value());
 	bool graceQ = !grace.empty();
 
 	if (gracenumber == 0) {
@@ -106714,6 +106712,31 @@ string Tool_mei2hum::makeHumdrumClef(const string& shape,
 
 //////////////////////////////
 //
+// Tool_mei2hum::chordGrace -- MuseNote patch 191 (RC275): a chord's grace,
+//     its own @grace or the one all its notes say (the engine's rule,
+//     MuseNote RC274); none if some of its notes say none, or they differ.
+//     A chord tone's grace is its chord's.
+//
+
+string Tool_mei2hum::chordGrace(xml_node chord) {
+	string grace = chord.attribute("grace").value();
+	if (!grace.empty()) {
+		return grace;
+	}
+	for (xml_node note : chord.children("note")) {
+		string notegrace = note.attribute("grace").value();
+		if (notegrace.empty() || (!grace.empty() && (notegrace != grace))) {
+			return "";
+		}
+		grace = notegrace;
+	}
+	return grace;
+}
+
+
+
+//////////////////////////////
+//
 // Tool_mei2hum::parseChord --
 //
 
@@ -106721,10 +106744,10 @@ HumNum Tool_mei2hum::parseChord(xml_node chord, HumNum starttime, int gracenumbe
 	NODE_VERIFY(chord, starttime)
 	MAKE_CHILD_LIST(children, chord);
 
-	// A chord that is a grace by its own @grace waits with the grace notes for the note it stands before, as one
-	// whose notes say so does: its notes said nothing, and it was written with its duration, taking time (MuseNote
-	// RC122)
-	if ((gracenumber == 0) && !string(chord.attribute("grace").value()).empty()) {
+	// A chord that is a grace, by its own @grace or the one all its notes say (chordGrace), waits with the grace notes
+	// for the note it stands before, queued once: written with its duration it took time (MuseNote RC122), and each
+	// of its notes queued it again (MuseNote RC275)
+	if ((gracenumber == 0) && !chordGrace(chord).empty()) {
 		if (m_gracenotes.empty()) {
 			m_gracetime = starttime;
 		}

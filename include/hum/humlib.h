@@ -9297,6 +9297,7 @@ class Tool_mei2hum : public HumTool {
 		HumNum parseRest_mensural   (xml_node chord, HumNum starttime);
 		HumNum parseMRest           (xml_node mrest, HumNum starttime, HumNum length = 0);
 		HumNum parseChord           (xml_node chord, HumNum starttime, int gracenumber);
+		string chordGrace           (xml_node chord);
 		HumNum parseNote            (xml_node note, xml_node chord, string& output, HumNum starttime, int gracenumber);
 		HumNum parseNote_mensural   (xml_node note, xml_node chord, string& output, HumNum starttime, int gracenumber);
 		HumNum parseBeam            (xml_node note, HumNum starttime);
