@@ -2989,6 +2989,159 @@ subcase (it fails on tb.18); no output of the parity set changes.
 
 **Upstream status**: not offered.
 
+### 198. Each toolkit keeps its own Humdrum buffer (tb.76)
+
+MuseNote plan V3_2_0_116's amendment 3 (root cause RC302, finding W264). Ours: upstream's develop has the same code
+(static since 78ef177c7, 2017).
+
+- **The cause.** `Toolkit::m_humdrumBuffer` was a static member, one for every toolkit, and each constructor set it to
+  NULL without freeing it. A Humdrum text one toolkit had converted (`ConvertMEIToHumdrum`) or loaded leaked when
+  another toolkit was made while it was held; MuseNote does that on a Humdrum export followed by an import or a library
+  preview, each on a fresh toolkit. And one toolkit's `GetHumdrum` gave what another had loaded or converted last.
+- **The fix.** The buffer is each toolkit's own member, as `m_cString` beside it is: the constructor, `SetHumdrumBuffer`,
+  `ClearHumdrumBuffer` and the destructor act on the toolkit's own. Only `toolkit.h` and `toolkit.cpp` use it (the C
+  wrapper calls `GetHumdrum`).
+- **What it changes.** A toolkit's Humdrum stays its own, and none leaks: tb.76's cases under `leaks` leak nothing
+  (tb.75's code: 4 buffers). No output changes.
+
+### 197. A decoration's bare spine number the score does not have is left out (tb.76)
+
+MuseNote plan V3_2_0_116's amendment 2 (root cause RC298, finding W260). Ours: upstream's develop has the same code.
+
+- **The cause.** `HumdrumInput::processStaffDecoration` took a spine number written bare in a system decoration (no
+  `s`) as a spine index, unchecked. Counted by `found.at`, a number past the score's spines threw `std::out_of_range`,
+  and the import refused the whole file (`{(s1)2(s2)}` over two staves). With a `*` in the decoration that count is
+  skipped, and the number indexed `m_staffdef` past its end (`[*]2`: ASan's heap-buffer-overflow on tb.75).
+- **The fix.** A bare number that names no spine of the score is -1, which the loop already skips ("spine does not
+  exist in score"), as the removal step drops a staff the score does not have. A spine named twice stays invalid.
+- **What it changes.** Files with such a decoration load. MuseNote's export writes `s` numbers only, and none of the
+  parity set's Humdrum inputs has a decoration: no output changes.
+
+### 196. A bar's marks are stamped in the meter it writes (tb.76)
+
+MuseNote plan V3_2_0_116's amendment 1 (root cause RC284, finding W248). Ours: upstream's develop has the same code.
+
+- **The cause.** The reader stamps a staff's `@tstamp`, `@tstamp2`, hanging ties and a barline's fermata or breath in
+  its own meter (`ss.meter_top`, `ss.meter_bottom`), which was not always the meter it writes. Mid-score,
+  `setTimeSig` read a breve meter's unit again after the breve rule in two branches (`*M3/0` under `*met()` or
+  `*met(Z)` written `3/0`, not valid MEI, every mark stamped at 1) and doubled its count again in a third (`12/1` under
+  `*met(O)` or `*met(C|)`). A `%`-meter, which writes no meter but one, was stamped in unit -1 mid-score (a mark at
+  0.333 for 3.667) and in the number before its `%` at the start.
+- **The fix.** The count and unit are read once, with the breve rule (unit 0: twice the count over 1), and every branch
+  writes them (the `*met(3)` and `*met(2)` branches draw their sign's number, as before); the marks are stamped in the
+  meter written. Where a `%`-meter writes none, the stamping meter stays the one the engine keeps; the one it writes
+  (`*met(3)` over `3%2`, written `3/1`; `isTripletWholeMeter`, shared by both writers and the stamping) is stamped in
+  it. A barline's fermata or breath in a `%`-meter's bar stays where the engine's meter ends the bar: the engine has no
+  meter for such a bar.
+- **What it changes.** The meter and the marks' stamps of a mid-score breve meter and of `%`-meters; none is in the
+  parity set (no output changes).
+
+### 195. A `%` with no digit before it gives no rhythm (tb.76)
+
+MuseNote plan V3_2_0_116's amendment 1 (root cause RC286, finding W250). Ours: upstream's develop has the same code.
+
+- **The cause.** humlib's two `**recip` readers (`Convert::recipToDuration`, `recipToDurationIgnoreGrace`) read a `%`
+  token's number from its first digit: with none (`%c`) from the byte before the token (ASan on tb.75:
+  stack-buffer-underflow), and with digits only after the `%` (`%2c`) those twice, as 2/2.
+- **The fix.** The number of a reciprocal rhythm stands before its `%`; a token with none gives no rhythm (0), as one
+  with no digit at all already does. Applies after 189.
+- **What it changes.** Only such tokens, which no parity input has.
+
+### 194. A mark is stamped in the meter of its own staff (tb.76)
+
+MuseNote plan V3_2_0_116 (root cause RC278, finding W237). Ours, and a departure from upstream, which stamps in one
+staff's meter (its issue #3515, open): see `UPSTREAM_TRACKING.md`.
+
+- **The cause.** `HumdrumInput::getMeasureTstamp` stamped every mark in the lowest staff's meter (`ss.back()`,
+  upstream's "temporary fix" for #3515, to match the engine's one unit), while a hairpin's end
+  (`getMeasureTstampPlusDur`) and the other stamps used the spine's staff: on staves of different units a chord
+  symbol came at another beat, and a hairpin's two ends were in two units. A dynamic, hairpin or text a `**dynam` spine
+  places on another staff, a trill's end on a cross-staff note and a rehearsal mark's offset took another staff's
+  meter too.
+- **The fix.** Every stamp is made in the meter of the staff the mark is written on (`getStampStaff`,
+  `getWrittenStaffIndex`: its first `@staff`, the top staff for none, where the engine draws and times it), set before
+  the stamp (`handlePedalMark` sets its pedal's staff first). A mark on no staff (`@staff="0"`, a figured bass left of
+  every `**kern`) keeps the lowest staff's: the engine times it in the measure's unit.
+- **What it changes.** The stamps of marks on staves whose meter unit differs from the lowest staff's. Lands with 193:
+  either alone mistimes such a mark. No parity input has staves of different units (step 0): no output changes.
+
+### 193. A mark's beat is a beat of its own staff's meter (tb.76)
+
+MuseNote plan V3_2_0_116 (root cause RC277, finding W237). Ours, and a departure from upstream's one unit a measure
+(its own comment: "Obviously this will not work with different time signature").
+
+- **The cause.** MEI's `@tstamp` is a beat of the written meter of the mark's staff. `PrepareTimestampsFunctor::
+  VisitMeasureEnd` filed every `@tstamp` and `@tstamp2` of a measure by its beat alone
+  (`TimestampAligner::GetTimestampAtTime`), and `AlignHorizontallyFunctor::VisitMeasureEnd` timed every one in one unit,
+  the last layer's. On staves of different units (6/8 over 3/4) a mark of the other staff was drawn, played and mapped
+  at the wrong time, whatever format the score came from.
+- **The fix.** Filing: one timestamp per beat and meter unit, the unit of the mark's staff (its first `@staff`; the top
+  staff for one with none or with `@part="%all"`, where `GetTstampStaves` draws it). The functor follows each staff's
+  unit as `ScoreDefSetCurrentFunctor` does: the score's scoreDef, a scoreDef's meter for every staff, a staffDef's for
+  its own, a layer's `meterSig` to that layer's end. Timing: each timestamp after the first beat in the unit its
+  staff's layers ended with in the measure (recorded at each layer's end); up to the first beat, a place the same on
+  every staff, in the measure's unit, as `MeasureAligner::SetInitialTstamp` places it. A staff with no layer in the
+  measure has no unit there: its mark is filed and timed in the measure's.
+- **What it changes.** Marks of staves whose unit differs from another's: drawn and played at their own staff's beat.
+  Where staves share a unit (3/4 over 4/4 included) one timestamp per beat is made in the same order, so every
+  generated id is the one tb.75 gave. Parity against tb.75: 26,951 outputs, none differ.
+
+### 192. A decoration's numbers are read whole (tb.76)
+
+MuseNote plan V3_2_0_116's amendment 1 (root cause RC285, finding W249). Ours: upstream's develop has the same code.
+
+- **The cause.** The reader added up a system decoration's digits in an int, in the step that removes a staff the
+  score does not have (`getStaffNumbers`) and in the reading of each number (`processStaffDecoration`): undefined past
+  `INT_MAX` (UBSan), and on tb.75 `s4294967298` wrapped to `s2`, so `{(s1,s4294967298)}` braced staves 1 and 2.
+- **The fix.** One reader (`decorationNumber`) gives a number, or -1 when it has more digits than an int holds;
+  `getStaffNumbers` gives the numbers as written, so the removal step takes out an over-long staff number as one the
+  score does not have (the decoration is invalid: the default bracket). Every number that fits reads as before.
+- **What it changes.** Only decorations with such numbers, which no parity input has.
+
+### 191. A chord tone's grace is its chord's (tb.76)
+
+MuseNote plan V3_2_0_116 (root cause RC275, finding W110). Ours: upstream's develop has the same code.
+
+- **The cause.** `Tool_mei2hum::parseNote` judged a chord tone's grace by the note: for each grace tone it queued the
+  whole chord, and `parseChord`, seeing no `@grace` on the chord, still wrote the chord as a timed token. A plain chord
+  whose notes say grace came out twice as grace tokens (`8qcc 8qee`) and once as a timed blank, and the read-back was
+  late; one whose grace tone came before a plain one was queued again from each tone (`processGraceNotes` →
+  `parseChord` → `parseNote`) until the stack ran out.
+- **The fix.** A chord is a grace when its `@grace` says so, or when all its notes say the same one (`chordGrace`: 190's
+  rule); such a chord is queued once, and patch 102's path (RC122) writes it. A chord only some of whose notes
+  say grace, or whose notes disagree, is written plain, as the engine reads it.
+- **What it changes.** The Humdrum export of chords whose notes carry the grace; no parity input has one.
+
+### 190. A chord whose notes all say grace is a grace chord (tb.76)
+
+MuseNote plan V3_2_0_116 (root cause RC274, finding W110). Ours: upstream's develop has the same code.
+
+- **The cause.** The engine takes a chord's grace from the chord's own `@grace` only (`LayerElement::IsGraceNote`, a
+  chord tone through its chord; the MIDI's grace kind; the slash through the stem). MEI lets the notes carry it: a
+  chord written plain whose every note says grace was timed and played as a full chord (the note after it came an
+  eighth late).
+- **The fix.** The MEI reader, where such a chord enters (the other readers set the chord's grace themselves), gives a
+  chord with no `@grace` the grace all its notes say. Notes that disagree, or a chord only some of whose notes say
+  grace, leave it plain. The notes keep their own `@grace`, and `getMEI` writes the chord's.
+- **What it changes.** Such chords; no parity input has one.
+
+### 189. A HumNum's value is made in 64 bits, the nearest that fits past an int (tb.76)
+
+MuseNote plan V3_2_0_116 (root cause RC273, finding W109's humlib part). Ours: upstream's develop has the same code.
+
+- **The cause.** humlib's `HumNum` did its arithmetic in int before it reduced: its `+`, `-`, `*` and `/` formed
+  `a1*b2`, `b1*b2` and the like, `/(int)` negated its divisor, `setValue(string)` added up digits in an int, and
+  `gcdIterative` negated its result; the `**recip` readers added up a duration's digits in an int and made 2 to the
+  dots an int from a double. Past `INT_MAX` undefined: a Humdrum export of a tuplet of 999,999,999 wrote a negative
+  rest (`8%-203537579ryy`), and its read-back never finished laying out.
+- **The fix.** One maker, `HumNum::fit`, makes every value from 64-bit terms: the reduced fraction, or, if a term does
+  not fit an int, the fraction nearest to it toward zero whose terms fit (`vrv::Fraction::Fit`'s algorithm, patch 44,
+  copied: humlib does not depend on vrv). The sign is on the numerator (a division by a negative left it on the
+  denominator, where `isNegative()` did not see it); a zero denominator is kept as `reduce()` kept it.
+  (`getDurationNoDots(HumNum scale)`, called nowhere, is left as upstream's.)
+- **What it changes.** Values past an int's terms; every value whose terms fit is the one tb.75 made. Parity: no
+  output changes.
+
 ### 188. A hidden rest's space is made where it is placed (tb.75)
 
 MuseNote plan V3_2_0_114's amendment 1 (root cause RC264, finding W238). Upstream's code (its 6.2.0 reader, kept
