@@ -6933,7 +6933,22 @@ bool MEIInput::ReadChord(Object *parent, pugi::xml_node chord)
 
     parent->AddChild(vrvChord);
     this->ReadUnsupportedAttr(chord, vrvChord);
-    return this->ReadLayerChildren(vrvChord, chord, vrvChord);
+    const bool success = this->ReadLayerChildren(vrvChord, chord, vrvChord);
+
+    // MuseNote patch 190 (RC274): a chord written with no @grace whose notes all say the same grace is a chord of that
+    // grace. The engine takes a chord's grace from the chord alone (IsGraceNote, the MIDI's grace kind, the slash), so
+    // it was timed and played as a full chord. Notes that disagree, or some without a grace, leave it plain; the notes
+    // keep their own @grace
+    if (!vrvChord->HasGrace()) {
+        const ListOfObjects notes = vrvChord->GetList();
+        const data_GRACE grace = notes.empty() ? GRACE_NONE : vrv_cast<Note *>(notes.front())->GetGrace();
+        bool allSayIt = (grace != GRACE_NONE);
+        for (Object *note : notes) {
+            allSayIt = allSayIt && (vrv_cast<Note *>(note)->GetGrace() == grace);
+        }
+        if (allSayIt) vrvChord->SetGrace(grace);
+    }
+    return success;
 }
 
 bool MEIInput::ReadClef(Object *parent, pugi::xml_node clef)
