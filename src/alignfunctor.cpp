@@ -27,6 +27,7 @@
 #include "section.h"
 #include "staff.h"
 #include "svg.h"
+#include "syl.h"
 #include "syllable.h"
 #include "system.h"
 #include "tabgrp.h"
@@ -710,23 +711,14 @@ FunctorCode AlignVerticallyFunctor::VisitStaff(Staff *staff)
         alignment->AddVerseN(verse->GetN(), verse->GetPlace());
     }
 
-    // add verse number to alignment in case there are spanning SYL elements but there is no verse number already - this
-    // generally happens with verses spanning over several systems which results in invalid placement of connector lines
-    std::vector<Object *>::const_iterator sylIterator = std::find_if(
-        staff->m_timeSpanningElements.begin(), staff->m_timeSpanningElements.end(), ObjectComparison(SYL));
-    if (sylIterator != staff->m_timeSpanningElements.end()) {
-        Verse *verse = vrv_cast<Verse *>((*sylIterator)->GetFirstAncestor(VERSE));
-        if (verse) {
-            const int verseNumber = verse->GetN();
-            const data_STAFFREL versePlace = verse->GetPlace();
-            const bool verseCollapse = m_doc->GetOptions()->m_lyricVerseCollapse.GetValue();
-            if ((versePlace == STAFFREL_above) && !alignment->GetVersePositionAbove(verseNumber, verseCollapse)) {
-                alignment->AddVerseN(verseNumber, verse->GetPlace());
-            }
-            if ((versePlace != STAFFREL_above) && !alignment->GetVersePositionBelow(verseNumber, verseCollapse)) {
-                alignment->AddVerseN(verseNumber, verse->GetPlace());
-            }
-        }
+    // The line or the hyphen of a syllable of a system before, drawn in this one, takes its verse's row, as the verse's
+    // syllables would. The row was added only where the verse's place among the rows was the first, which it is once
+    // it has its row: a verse with no syllable in the system had none, and its line was drawn below the rows the system
+    // kept, in the space under them. (Upstream a09acec adds the row for the first such syllable. MuseNote RC300)
+    for (Object *object : staff->m_timeSpanningElements) {
+        if (!object->Is(SYL)) continue;
+        const Verse *verse = vrv_cast<const Verse *>(object->GetFirstAncestor(VERSE));
+        if (verse) alignment->AddVerseN(verse->GetN(), verse->GetPlace());
     }
 
     // for next staff
@@ -787,6 +779,15 @@ FunctorCode AlignVerticallyFunctor::VisitVerse(Verse *verse)
     StaffAlignment *alignment = m_systemAligner->GetStaffAlignmentForStaffN(m_staffN);
 
     if (!alignment) return FUNCTOR_CONTINUE;
+
+    // A verse with no word and no label takes no row: the empty syllable that ends a held one (MusicXML's
+    // <extend type="stop"/>, the note after an ABC hold's last "_") draws nothing, and its row was left blank under a
+    // system with no other syllable of its verse (MuseNote RC294). (A verse with no word is given no abbreviated label
+    // to draw: AdjustSylSpacingFunctor.)
+    const ListOfObjects syls = verse->FindAllDescendantsByType(SYL);
+    const bool sung = std::any_of(
+        syls.begin(), syls.end(), [](const Object *syl) { return !vrv_cast<const Syl *>(syl)->IsEmpty(); });
+    if (!sung && !verse->FindDescendantByType(LABEL, 1)) return FUNCTOR_CONTINUE;
 
     // Add the number count
     alignment->AddVerseN(verse->GetN(), verse->GetPlace());
