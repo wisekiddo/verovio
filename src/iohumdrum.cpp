@@ -19293,17 +19293,19 @@ void HumdrumInput::processDynamics(hum::HTp token, int staffindex)
                 if (!color.empty()) {
                     hairpin->SetColor(color);
                 }
-                hum::HumNum tstamp = getMeasureTstamp(dyntok, si);
+                // MuseNote RC278: in the meter of the staff the hairpin is written on, as its start
+                // (setAttachmentType)
+                const int hairpinindex = getWrittenStaffIndex(hairpin);
+                hum::HumNum tstamp = getMeasureTstamp(dyntok, hairpinindex);
                 hum::HumNum tstamp2;
                 if (duration > 0) {
-                    tstamp2 = getMeasureTstamp(dyntok, duration, si);
+                    tstamp2 = getMeasureTstamp(dyntok, duration, hairpinindex);
                 }
                 else {
-                    tstamp2 = getMeasureTstamp(endtok, si);
+                    tstamp2 = getMeasureTstamp(endtok, hairpinindex);
                 }
                 if ((duration == 0) && (endline || (endtok->find("[[") != std::string::npos))) {
-                    std::vector<humaux::StaffStateVariables> &ss = m_staffstates;
-                    hum::HumNum mfactor = ss[si].meter_bottom / 4;
+                    hum::HumNum mfactor = getMeasureFactor(hairpinindex);
                     tstamp2 += endtok->getLine()->getDuration() * mfactor;
                 }
                 int measures = getMeasureDifference(dyntok, endtok);
@@ -19442,17 +19444,19 @@ void HumdrumInput::processDynamics(hum::HTp token, int staffindex)
                     hairpin->SetColor(color);
                 }
                 setLocationId(hairpin, dyntok, -1);
-                hum::HumNum tstamp = getMeasureTstamp(dyntok, si);
+                // MuseNote RC278: in the meter of the staff the hairpin is written on, as its start
+                // (setAttachmentType)
+                const int hairpinindex = getWrittenStaffIndex(hairpin);
+                hum::HumNum tstamp = getMeasureTstamp(dyntok, hairpinindex);
                 hum::HumNum tstamp2;
                 if (duration > 0) {
-                    tstamp2 = getMeasureTstamp(dyntok, duration, si);
+                    tstamp2 = getMeasureTstamp(dyntok, duration, hairpinindex);
                 }
                 else {
-                    tstamp2 = getMeasureTstamp(endtok, si);
+                    tstamp2 = getMeasureTstamp(endtok, hairpinindex);
                 }
                 if ((duration == 0) && (endline || (endtok->find("]]") != std::string::npos))) {
-                    std::vector<humaux::StaffStateVariables> &ss = m_staffstates;
-                    hum::HumNum mfactor = ss[si].meter_bottom / 4;
+                    hum::HumNum mfactor = getMeasureFactor(hairpinindex);
                     tstamp2 += endtok->getLine()->getDuration() * mfactor;
                 }
                 int measures = getMeasureDifference(dyntok, endtok);
@@ -19814,7 +19818,9 @@ void HumdrumInput::addDynamicsMark(hum::HTp dyntok, hum::HTp token, hum::HLp lin
             }
         }
         else {
-            hum::HumNum barstamp = getMeasureTstamp(token, si);
+            // MuseNote RC278: in the meter of the staff the dynamic is written on, which can be another than its
+            // spine's (*above:2, *below:2)
+            hum::HumNum barstamp = getMeasureTstamp(token, getWrittenStaffIndex(dynam));
             dynam->SetTstamp(barstamp.getFloat());
         }
 
@@ -20083,7 +20089,9 @@ void HumdrumInput::addSforzandoToNote(hum::HTp token, int staffindex)
 template <class ELEMENT> void HumdrumInput::setAttachmentType(ELEMENT *element, hum::HTp token)
 {
     hum::HumNum linedur = token->getLine()->getDuration();
-    int staffindex = m_rkern[token->getTrack()];
+    // MuseNote RC278: a beat of the staff the element is written on (set before this), which can be another than the
+    // token's, as a hairpin's that a **dynam spine places with the staff below
+    int staffindex = getWrittenStaffIndex(element);
     if (token->isNull()) {
         // Element cannot be attached to anything, so use timestamp;
         hum::HumNum barstamp = getMeasureTstamp(token, staffindex);
@@ -20098,10 +20106,22 @@ template <class ELEMENT> void HumdrumInput::setAttachmentType(ELEMENT *element, 
         attachToToken(element, token);
     }
     else {
-        int staffindex = m_rkern[token->getTrack()];
         hum::HumNum barstamp = getMeasureTstamp(token, staffindex);
         element->SetTstamp(barstamp.getFloat());
     }
+}
+
+//////////////////////////////
+//
+// HumdrumInput::getWrittenStaffIndex -- MuseNote RC278: the index of the staff a mark is written on, whose meter its
+//     @tstamp and @tstamp2 are beats of (getStampStaff): its first @staff, as the engine draws and times it (MuseNote
+//     RC277); the top staff's for a mark written on none.
+//
+
+template <class ELEMENT> int HumdrumInput::getWrittenStaffIndex(ELEMENT *element)
+{
+    const xsdPositiveInteger_List staves = element->GetStaff();
+    return staves.empty() ? 0 : staves.front() - 1;
 }
 
 //////////////////////////////
@@ -20642,21 +20662,35 @@ hum::HTp HumdrumInput::getHairpinEnd(hum::HTp token, const std::string &endchar)
 
 //////////////////////////////
 //
+// HumdrumInput::getStampStaff -- MuseNote RC278: the state of the staff whose meter a mark's @tstamp and @tstamp2
+//     are beats of, by the index of the staff the mark is written on (getWrittenStaffIndex). An index of no staff (a
+//     mark written on none of the staves, as the figured bass left of every **kern spine: @staff="0") gets the lowest
+//     staff's: the engine times such a mark in the measure's unit, the one its last layer ended with (MuseNote RC277).
+//
+
+const humaux::StaffStateVariables &HumdrumInput::getStampStaff(int staffindex) const
+{
+    const std::vector<humaux::StaffStateVariables> &ss = m_staffstates;
+    return ((staffindex >= 0) && (staffindex < (int)ss.size())) ? ss[staffindex] : ss.back();
+}
+
+//////////////////////////////
+//
 // HumdrumInput::getMeasureTstamp --
 //     default value: fract = 0.0;
 //
 
 hum::HumNum HumdrumInput::getMeasureTstamp(hum::HTp token, int staffindex, hum::HumNum fract)
 {
-    std::vector<humaux::StaffStateVariables> &ss = m_staffstates;
     hum::HumNum qbeat = token->getDurationFromBarline();
     if (fract > 0) {
         // what is this for? Causes problems with pedal markings.
         // qbeat += fract * token->getDuration().getAbs();
     }
-    // Below is temporary fix for issue https://github.com/rism-digital/verovio/issues/3515
-    hum::HumNum mfactor = ss.back().meter_bottom / 4;
-    // hum::HumNum mfactor = ss[staffindex].meter_bottom / 4;
+    // MuseNote RC278: a beat of the meter of the staff the mark is written on, as MEI defines @tstamp and the engine
+    // times it (MuseNote RC277). Upstream's temporary fix for issue https://github.com/rism-digital/verovio/issues/3515
+    // stamped every mark in the lowest staff's meter, to match the engine's one unit.
+    hum::HumNum mfactor = getStampStaff(staffindex).meter_bottom / 4;
 
     // if (ss[staffindex].meter_bottom == 0) {
     //  mfactor = 1;
@@ -20668,14 +20702,13 @@ hum::HumNum HumdrumInput::getMeasureTstamp(hum::HTp token, int staffindex, hum::
 
 hum::HumNum HumdrumInput::getMeasureTstamp(hum::HTp token, hum::HumNum extraduration, int staffindex, hum::HumNum fract)
 {
-    std::vector<humaux::StaffStateVariables> &ss = m_staffstates;
     hum::HumNum qbeat = token->getDurationFromBarline();
     qbeat += extraduration;
     if (fract > 0) {
         // what is this for? Causes problems with pedal markings.
         // qbeat += fract * token->getDuration().getAbs();
     }
-    hum::HumNum mfactor = ss[staffindex].meter_bottom / 4;
+    hum::HumNum mfactor = getStampStaff(staffindex).meter_bottom / 4;
     // if (ss[staffindex].meter_bottom == 0) {
     //  mfactor = 1;
     //  mfactor /= 8;
@@ -20691,8 +20724,7 @@ hum::HumNum HumdrumInput::getMeasureTstamp(hum::HTp token, hum::HumNum extradura
 
 hum::HumNum HumdrumInput::getMeasureFactor(int staffindex)
 {
-    std::vector<humaux::StaffStateVariables> &ss = m_staffstates;
-    hum::HumNum mfactor = ss[staffindex].meter_bottom / 4;
+    hum::HumNum mfactor = getStampStaff(staffindex).meter_bottom / 4;
     return mfactor;
 }
 
@@ -20705,13 +20737,12 @@ hum::HumNum HumdrumInput::getMeasureFactor(int staffindex)
 
 hum::HumNum HumdrumInput::getMeasureTstampPlusDur(hum::HTp token, int staffindex, hum::HumNum fract)
 {
-    std::vector<humaux::StaffStateVariables> &ss = m_staffstates;
     hum::HumNum qbeat = token->getDurationFromBarline() + token->getDuration();
     if (fract > 0) {
         // what is this for? Causes problems with pedal markings.
         // qbeat += fract * token->getDuration().getAbs();
     }
-    hum::HumNum mfactor = ss[staffindex].meter_bottom / 4;
+    hum::HumNum mfactor = getStampStaff(staffindex).meter_bottom / 4;
     // if (ss[staffindex].meter_bottom == 0) {
     //  mfactor = 1;
     //  mfactor /= 8;
@@ -20729,8 +20760,7 @@ hum::HumNum HumdrumInput::getMeasureTstampPlusDur(hum::HTp token, int staffindex
 
 hum::HumNum HumdrumInput::getMeasureEndTstamp(int staffindex)
 {
-    std::vector<humaux::StaffStateVariables> &ss = m_staffstates;
-    return ss[staffindex].meter_top + 1;
+    return getStampStaff(staffindex).meter_top + 1;
 }
 
 /////////////////////////////
@@ -25302,11 +25332,12 @@ void HumdrumInput::handlePedalMark(hum::HTp token)
             tstamp -= barbuffer;
             appendTypeTag(pedal, "endbar-25");
         }
+        // MuseNote RC278: the staff first, whose meter the pedal's @tstamp is a beat of
+        setStaff(pedal, m_currentstaff);
         hum::HTp attachment = getNextNonNullDataOrMeasureToken(token);
         setAttachmentType(pedal, attachment);
         pedal->SetDir(pedalLog_DIR_down);
         assignVerticalGroup(pedal, token);
-        setStaff(pedal, m_currentstaff);
         if (ss[staffindex].pedal) {
             // already on, so turn off first
             pedal->SetDir(pedalLog_DIR_bounce);
@@ -25328,11 +25359,12 @@ void HumdrumInput::handlePedalMark(hum::HTp token)
                 tstamp -= barbuffer;
                 appendTypeTag(pedal, "endbar-25");
             }
+            // MuseNote RC278: the staff first, whose meter the pedal's @tstamp is a beat of
+            setStaff(pedal, m_currentstaff);
             hum::HTp attachment = getNextNonNullDataOrMeasureToken(token);
             setAttachmentType(pedal, attachment);
             pedal->SetDir(pedalLog_DIR_up);
             assignVerticalGroup(pedal, token);
-            setStaff(pedal, m_currentstaff);
         }
         ss[staffindex].pedal = false;
     }
@@ -29559,7 +29591,8 @@ void HumdrumInput::addTrill(Object *linked, hum::HTp token)
     appendElement(m_measure, trill);
     setStaff(trill, staff);
 
-    int staffindex = m_currentstaff - 1;
+    // MuseNote RC278: the ends in the meter of the staff the trill is written on, a cross-staff note's
+    int staffindex = getWrittenStaffIndex(trill);
 
     int layer = m_currentlayer;
     if (layer == 2) {
@@ -29735,8 +29768,7 @@ void HumdrumInput::addTrill(Object *linked, hum::HTp token)
         // of the trill extension line from the position of the last
         // barline.
         hum::HumNum tstamp2 = getMeasureTstampPlusDur(bartok, staffindex);
-        std::vector<humaux::StaffStateVariables> &ss = m_staffstates;
-        hum::HumNum mfactor = ss[staffindex].meter_bottom / 4;
+        hum::HumNum mfactor = getMeasureFactor(staffindex);
         tstamp2 += mfactor;
         int measures = getMeasureDifference(token, bartok);
         measures--;
@@ -30669,9 +30701,9 @@ template <class ELEMENT> void HumdrumInput::setTstamp(ELEMENT *element, const st
         return;
     }
 
-    std::vector<humaux::StaffStateVariables> &ss = m_staffstates;
-    int staffindex = m_currentstaff - 1;
-    double qfactor = ss[staffindex].meter_bottom.getFloat() / 4.0;
+    // MuseNote RC278: a beat of the staff the element is written on (a rehearsal mark's: the top or the lowest), not
+    // of the staff read last
+    double qfactor = getStampStaff(getWrittenStaffIndex(element)).meter_bottom.getFloat() / 4.0;
 
     hum::HumRegex hre;
     if (hre.search(value, "^\\s*([\\d.]+)")) {

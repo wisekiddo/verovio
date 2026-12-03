@@ -608,6 +608,7 @@ protected:
     hum::HumNum getMeasureTstampPlusDur(hum::HTp token, int staffindex, hum::HumNum fract = 0);
     hum::HumNum getMeasureEndTstamp(int staffindex);
     hum::HumNum getMeasureFactor(int staffindex);
+    const humaux::StaffStateVariables &getStampStaff(int staffindex) const;
     hum::HTp getPreviousDataToken(hum::HTp token);
     hum::HTp getHairpinEnd(hum::HTp token, const std::string &endchar);
     hum::HTp getDecrescendoEnd(hum::HTp token);
@@ -1007,6 +1008,7 @@ protected:
     template <class ELEMENT> void setWrittenAccidentalLower(ELEMENT element, const std::string &value);
     template <class ELEMENT> void attachToToken(ELEMENT *element, hum::HTp token);
     template <class ELEMENT> void setAttachmentType(ELEMENT *element, hum::HTp token);
+    template <class ELEMENT> int getWrittenStaffIndex(ELEMENT *element);
     template <class ELEMENT>
     void setFontsize(ELEMENT *element, const std::string &percentage, const std::string &original);
     template <class ELEMENT> void setTstamp(ELEMENT *element, const string &value);
