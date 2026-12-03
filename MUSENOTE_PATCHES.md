@@ -2989,6 +2989,144 @@ subcase (it fails on tb.18); no output of the parity set changes.
 
 **Upstream status**: not offered.
 
+### 214. The ABC reader ends a held syllable's line where its "_"s end (tb.77)
+
+MuseNote plan V3_2_0_119 (root cause RC295). Ours.
+
+- **The cause.** In the words (`w:`) of `abc::Reader`, a `_` held the syllable before it for one more note and a `*`
+  passed a note over, but nothing marked where a hold ended. The walk (`PrepareLyricsFunctor`) held the syllable on
+  over every note after it, the notes a `*` passed among them, to its verse's next syllable or the layer's last note:
+  `la _ * *` drew its line under 3 notes, not 1. A line of words carried on by `+:` dropped the hold (`w: la` and
+  `+: _ so`: the `_` held nothing).
+- **The fix.** The note after a held syllable's last `_` is given an empty syllable, MEI's end of a line, unless words
+  come to it (`EndHold`), when the hold is over: at a `*` or another blank syllable, a `|`, a new verse, the next line
+  of music, or the tune's end. A held syllable inside a word gets none: its hyphen goes on to the word's next
+  syllable. A `*` still passes its note over
+  with no syllable of its own; it ends a hold pending before it, and a `_` after it holds nothing. The voice keeps the
+  note of its last syllable (`m_lyricLast`), so a line of words carried on by `+:` carries the hold on. The writer
+  builds these empty syllables after the file's tunes (`BuildEnds`), each verse among its note's verses by its number:
+  an object takes the next id the seed gives, and built at their notes they gave every element after them another id
+  than the loads before (users' saved results key on them).
+- **What it changes.** The MEI, and so the lines drawn, of ABC words with `_` (none of the 194 ABC files of
+  MuseNote's corpus has one): an empty syllable on the note after a hold. No other element's id moves (the ids of the
+  pages and systems made after the load do, which every layout makes again). Limit: a hold that reaches the last note
+  of its line of music gets no end (the note after it is on the next line), and runs on as before.
+
+### 213. A system's lyric rows are its verses' that draw there (tb.77)
+
+MuseNote plan V3_2_0_119 (root causes RC294 and RC300, findings W257 and W262). Ours. Its second part does for every
+syllable what upstream's a09acec (develop, 2026-07) does for the first.
+
+- **The cause.**
+  - (a) `AlignVerticallyFunctor::VisitVerse` gave every verse a row in its system, a verse of empty syllables only
+    too. An empty syllable draws nothing: the one that ends a held one (a MusicXML 3.0 `<extend type="stop"/>`,
+    upstream 7d781df87), or an empty MusicXML lyric (`<text></text>`). Under a system with no other syllable of its
+    verse, its row was left blank (W257: 35 of MuseNote's songs at some width).
+  - (b) A syllable's line or hyphen drawn on into a later system took no row there when its verse sang nothing in that
+    system. `VisitStaff` added the row only where the verse's place among the rows was the first, which it is only once
+    it has its row: it never added one. With verses not collapsed (the apps' setting), a system keeps rows for its
+    verses up to the highest it sings. A higher verse's piece was drawn in space the system never kept: over the next
+    system's chord symbols, below the page's end, or on another verse's piece (W262).
+  - (a)'s blank rows were what made room for other verses' lines in 8 of MuseNote's songs (Dominique's verses 3 to 6
+    lose their last lines below the page without them), so (a) needs (b).
+- **The fix.**
+  - (a) A verse with no word (every syllable empty) and no label takes no row. A verse with no word is given no
+    abbreviated label to draw (`AdjustSylSpacingFunctor`).
+  - (b) Every syllable among the staff's spanning elements (`m_timeSpanningElements`: a line or hyphen drawn into the
+    system from a syllable of one before) adds its verse's row. A verse added twice is one row.
+- **What it changes.** The lyric rows, and so the heights of the systems below them. At the reader's four widths, (b)
+  adds a row in 714 song-widths (439 of MuseNote's songs), (a) drops a blank row in 73 (27 songs), and both move rows
+  in 19 more (9 songs). Page counts move in 13 song-widths.
+
+### 212. A verse's last line ends where its tie or slur ends the melisma (tb.77)
+
+MuseNote plan V3_2_0_119 (root cause RC293, finding W255). Ours.
+
+- **The cause.** A held syllable (`@con="u"`) whose verse sings no later syllable in its layer had no end but the
+  layer's: `PrepareLyricsFunctor::VisitDocEnd` ended its line at the layer's last note. That is upstream's rule, meant
+  for an excerpt. MusicXML 2.0's bare `<extend/>` (every one of MuseNote's 18,168) leaves a melisma's end to the music,
+  and the reader's `@con="u"` reads it as MEI's (the verse's next syllable). A verse's last word's line ran to the
+  song's end: 698 lines in 562 songs, 61 under more than 100 notes (Under The Bridge, verse 2's "cry": 293 notes, 12
+  systems).
+- **The fix.** At the walk's end, a verse's last syllable, when it is a line, ends where the notation ends its
+  melisma, if that is sooner than where it ends now. The notation's end is the later of two: where its tie chain ends
+  (each tie on to the next) and where its slur ends, from its note or chord (a chord's note is its chord). The walk
+  records each tie and slur by the note or chord it starts on (`VisitTie`, `VisitSlur`), and each note and chord's
+  place (`m_order`). A phrase mark is no slur here (`VisitPhrase`): it spans a phrase, not one syllable's notes. A line
+  is never lengthened, and a line its file ended (with an empty syllable) is left as it is. The ends patch 211 gives
+  are kept until the walk ends (`m_lineEnds`), and each line's end is set then, once: `SetEnd` asserts that an end is
+  set once, and a line a rest ended may end sooner, where its tie or slur ends.
+- **What it changes.** After patch 211, 85 more verse-end lines (71 songs) end at their tie or slur. Of the 698, 70
+  still run over more than 3 notes (63 songs), the longest 56 (Brabant): their files' (MuseNote's group 8). MuseScore
+  4.6 ends none of these lines at a tie or slur; it keeps patch 211's end.
+
+### 211. A rest ends a held syllable's line (tb.77)
+
+MuseNote plan V3_2_0_119 (root cause RC293, findings W256 and W255). Ours.
+
+- **The cause.** A held syllable (`@con="u"`) was held over every note up to its verse's next syllable, rests and all:
+  nothing in `PrepareLyricsFunctor`'s walk ended a line at a rest. MusicXML 2.0's bare `<extend/>` leaves the end to
+  the music, and the reader's `@con="u"` reads it as MEI's. A line past a rest was drawn on to the note before its
+  verse's next syllable, bars on (Torn, verse 2's "touch,": bar 29 to bar 80), or, with none to come, to the layer's
+  last note.
+- **The fix.** A rest, a bar's rest, bars of rest or a gap of the layer (`VisitRest`, `VisitMRest`,
+  `VisitMultiRest`, `VisitSpace`, `VisitMSpace`) ends the line of each held syllable still open in the walk, on the
+  note before it (`EndLines`). A syllable on that note itself gets no end, and draws no line: an end on its own note
+  drew a stub under a syllable narrower than its note (upstream's `VisitDocEnd` gives no end equal to its start
+  either). A word's hyphen (a first or middle syllable) goes on to its next syllable.
+- **What it changes.** 231 lines in 130 of MuseNote's songs end before their rest (a rest 224, a bar's rest 2, a gap
+  5); 26 of them draw no line, the rest coming right after the syllable's own note. Of the 698 verse-end lines, 194
+  (155 songs) end at their next rest. MuseScore 4.6, reading 342 of these songs itself, ends 401 of the 402 lines this
+  moves where it does (the other crosses a gap, which MuseScore does not keep).
+
+### 210. A hyphen with no syllable to go to draws nothing (tb.77)
+
+MuseNote plan V3_2_0_119 (root cause RC242's engine part, finding W215). Ours: upstream's develop draws it to the
+layer's last note.
+
+- **The cause.** A word's first or middle syllable whose verse sings no later syllable in its layer had its hyphen
+  ended at the layer's last note (`PrepareLyricsFunctor::VisitDocEnd`, upstream's rule, meant for an excerpt): 203
+  hyphens in 175 of MuseNote's songs were drawn on past their verse's end, 13 under more than 100 notes (When You're
+  Gone, verse 2: 263 notes). 123 of the 203 end a sentence or clause: the word had ended, and its mark is the file's
+  error (MuseNote's song files, group 8).
+- **The fix.** Such a hyphen has no end, and draws nothing. Only an excerpt (`openControlEvents`) runs it on to the
+  end as upstream's does: to the last note, or from the last note to the last measure's right barline.
+- **What it changes.** The 203 hyphens. The syllables keep their marks in the MEI (`@wordpos`, `@con`).
+
+**Gate of tb.77** (patches 210 to 214, MuseNote plan V3_2_0_119 and the choices of its steps 2 and 3, on tb.76; built
+and gated on tb.75 first, then with tb.76 in one run, 2026-12-03). First, on tb.75. Native: the suite, 709 cases
+(261,554 assertions), and under ASan, integer-divide-by-zero, signed-integer-overflow and float-cast-overflow 708
+(261,537), no report; `leaks --atExit` on the tb.77 cases: none. `test_tb77_lyric_connectors_engine.cpp`'s 23 cases on
+tb.75: 17 fail for their own causes, 6 keep what it does (an excerpt's hyphen, a word's hyphen over a rest, a line to
+its verse's next syllable, a line inside its verse, a line its file ends, a phrase mark). The ASan build, its asserts
+on, stopped a first run: 212 set again the end of a line 211 had ended at a rest (`TimeSpanningInterface::SetEnd`
+asserts an end is set once; a release build overwrote it). The ends are now kept until the walk ends and set then, once;
+nothing drawn changed. Each of 42 breaks (each part of each patch undone in turn) fails its case: 210, 2 (the hyphen
+drawn again; an excerpt's dropped too); 211, 7 (each kind of rest and gap ending no line, a rest ending a hyphen, a line
+held on its own note ended there); 212, 15 (no tie, no slur, a tie chain's first tie, the slur over a longer chain, a
+slur lengthening, a line its file ended or one inside its verse ended again after a rest, a word's last syllable, a line
+a rest ended left past its tie, the line drawn on again, a chord's tie, a chord with no place in the walk, a phrase mark
+as a slur, a rest's end set at once, the ends never set); 213a, 2; 213b, 2 (no row; only the first syllable's, upstream
+a09acec80's); 214, 14 (among them three for the ids: an end built at its note, after its note's later verses, after each
+tune). A logging copy of the five ends each of the 350,757 syllables of MuseNote's 2,294 current songs with words where
+the plan's measure did, none otherwise. Parity against tb.75: 26,951 outputs, 690 SVGs differ, each only in a
+connector's pieces (504), in connector pieces and lyric rows (157), in lyric rows (26, heights only) or in the layout's
+own ids (3); no MEI, MIDI, timemap or pitch map. No element of the document takes another id; the objects a layout makes
+(systems, a line's starting clef, key and meter, a connector piece's box in a later system) take others where fewer
+connectors are drawn, each connector drawn taking one (`View::DrawSylConnector`'s temporary `Syl`). Seeded ids 3,788 of
+3,788 the same on a fresh thread; every input reads back from its MEI (4,182). Render history (3,198 songs at the
+reader's four widths): 21,186 pages (tb.75: 21,175, the rows given), no box moved. MuseSync's 24 starters: the same as
+on tb.75. The reader's switch: 526 of 12,792 song-widths place their staves otherwise paged (297 songs), 539 continuous
+(300 songs), where rows are given or taken; none drawn otherwise after a switch. The lyric gate: 2,676 songs, none
+judged otherwise. The taps: 2,556 song-layouts, none worse, none mended. (Each against V3_2_0_114's gate runs, made on
+tb.75's own source.) Then with tb.76, in one run (MuseNote's V3_2_0_116 gates, on tb.76 with the five): the suite, 741
+cases (262,792 assertions), and under ASan with UBSan 740 (262,775), no report; `leaks --atExit` on tb.76's and tb.77's
+55 cases and on every song (3,659): none. Every output of the parity set (26,951), the render history, the reader's
+switch, the lyric gate, the taps and the starters is the five's on tb.75 (tb.76 alone changes none); the locator: no
+failure; the corpus under ASan and UBSan: 13 reports, tb.75's own (W265); the frozen readers: the same; MuseNote's
+export gate on its corpus and its live catalog: no song-aspect worse. A logging copy of tb.76 with the five ends each
+syllable of the 2,656 current songs as the five did on tb.75.
+
 ### 198. Each toolkit keeps its own Humdrum buffer (tb.76)
 
 MuseNote plan V3_2_0_116's amendment 3 (root cause RC302, finding W264). Ours: upstream's develop has the same code
