@@ -5058,7 +5058,13 @@ HumNum Convert::recipToDuration(const string& recip, HumNum scale,
 	int64_t numerator = 1;
 	int64_t denominator = 1;
 	HumNum output;
-	if (loc != string::npos) {
+	if ((loc != string::npos) && ((numi < 0) || (numi > (int)loc))) {
+		// MuseNote patch 195 (RC286): a % with no digit before it gives no
+		// rhythm, as a token with no digit: its number was read from the byte
+		// before the token (subtok[-1]), or from the digits after the %
+		HumNum zero(0);
+		return zero;
+	} else if (loc != string::npos) {
 		// reciprocal rhythm
 		numerator = 1;
 		denominator = subtok[numi++] - '0';
@@ -5149,7 +5155,13 @@ HumNum Convert::recipToDurationIgnoreGrace(const string& recip, HumNum scale,
 	int64_t numerator = 1;
 	int64_t denominator = 1;
 	HumNum output;
-	if (loc != string::npos) {
+	if ((loc != string::npos) && ((numi < 0) || (numi > (int)loc))) {
+		// MuseNote patch 195 (RC286): a % with no digit before it gives no
+		// rhythm, as a token with no digit: its number was read from the byte
+		// before the token (subtok[-1]), or from the digits after the %
+		HumNum zero(0);
+		return zero;
+	} else if (loc != string::npos) {
 		// reciprocal rhythm
 		numerator = 1;
 		denominator = subtok[numi++] - '0';
