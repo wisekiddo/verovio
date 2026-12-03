@@ -709,7 +709,12 @@ public:
     ///@{
     FunctorCode VisitChord(Chord *chord) override;
     FunctorCode VisitDocEnd(Doc *doc) override;
+    FunctorCode VisitMRest(MRest *mRest) override;
+    FunctorCode VisitMSpace(MSpace *mSpace) override;
+    FunctorCode VisitMultiRest(MultiRest *multiRest) override;
     FunctorCode VisitNote(Note *note) override;
+    FunctorCode VisitRest(Rest *rest) override;
+    FunctorCode VisitSpace(Space *space) override;
     FunctorCode VisitSyl(Syl *syl) override;
     ///@}
 
@@ -722,6 +727,10 @@ public:
 private:
     /** What the syl of verse [n] sets: its own start, and the end of the one before it in [n] */
     void FollowSyl(Syl *syl, int n);
+    /** A rest or a gap of the layer: the line of each held syllable ends on the note before it (MuseNote RC293) */
+    void EndLines();
+    /** A syllable held under the notes after its own (a line, @con="u"), not a word's first or middle one */
+    static bool IsLine(const Syl *syl);
 
 private:
     // The current Syl of each verse, by its number. (Each verse was followed in a walk of the whole document of its

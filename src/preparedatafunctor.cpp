@@ -1191,12 +1191,47 @@ FunctorCode PrepareLyricsFunctor::VisitDocEnd(Doc *doc)
     return FUNCTOR_STOP;
 }
 
+FunctorCode PrepareLyricsFunctor::VisitMRest(MRest *mRest)
+{
+    this->EndLines();
+
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode PrepareLyricsFunctor::VisitMSpace(MSpace *mSpace)
+{
+    this->EndLines();
+
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode PrepareLyricsFunctor::VisitMultiRest(MultiRest *multiRest)
+{
+    this->EndLines();
+
+    return FUNCTOR_CONTINUE;
+}
+
 FunctorCode PrepareLyricsFunctor::VisitNote(Note *note)
 {
     if (!note->IsChordTone()) {
         m_penultimateNoteOrChord = m_lastNoteOrChord;
         m_lastNoteOrChord = note;
     }
+
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode PrepareLyricsFunctor::VisitRest(Rest *rest)
+{
+    this->EndLines();
+
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode PrepareLyricsFunctor::VisitSpace(Space *space)
+{
+    this->EndLines();
 
     return FUNCTOR_CONTINUE;
 }
@@ -1266,6 +1301,27 @@ void PrepareLyricsFunctor::FollowSyl(Syl *syl, int n)
     else {
         m_currentSyl = NULL;
     }
+}
+
+void PrepareLyricsFunctor::EndLines()
+{
+    // A held syllable is sung no further than the rest or gap that follows it in its layer: its line ends on the note
+    // before. (Its file gave it no end: MusicXML 2.0's bare <extend/> leaves the end to the music. The line was drawn
+    // over the rest to its verse's next syllable, bars on, or with none to come, to the layer's last note. MuseNote
+    // RC293.) A word's hyphen goes on to its next syllable.
+    for (auto &[n, currentSyl] : m_currentSyls) {
+        if (!currentSyl || !IsLine(currentSyl)) continue;
+        if (m_lastNoteOrChord && (currentSyl->GetStart() != m_lastNoteOrChord)) {
+            currentSyl->SetEnd(m_lastNoteOrChord);
+        }
+        currentSyl = NULL;
+    }
+}
+
+bool PrepareLyricsFunctor::IsLine(const Syl *syl)
+{
+    const sylLog_WORDPOS wordpos = syl->GetWordpos();
+    return (syl->GetCon() == sylLog_CON_u) && (wordpos != sylLog_WORDPOS_i) && (wordpos != sylLog_WORDPOS_m);
 }
 
 //----------------------------------------------------------------------------
