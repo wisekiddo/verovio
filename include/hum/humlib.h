@@ -9329,6 +9329,7 @@ class Tool_mei2hum : public HumTool {
 		string getHumdrumPitch      (xml_node note, vector<xml_node>& children);
 		string getHumdrumRecip      (HumNum duration, int dotcount);
 		void   buildIdLinkMap       (xml_document& doc);
+		void   prepareBeamSpans     (xml_document& doc);
 		void   processNodeStartLinks(string& output, xml_node node,
 		                             vector<xml_node>& nodelist);
 		void   processNodeStopLinks(string& output, xml_node node,
@@ -9441,6 +9442,8 @@ class Tool_mei2hum : public HumTool {
 		// the note (MuseNote RC136)
 		map<xml_node, pair<HumNum, xml_node>> m_tieStarts;
 		map<xml_node, pair<HumNum, xml_node>> m_tieEnds;
+		// The beam spans written as beam marks on their first and last notes (MuseNote RC313)
+		set<xml_node> m_writtenBeamSpans;
 		// In the measure being written, each layer (staff index, layer index) whose whole-measure rest took no time
 		// and was not written, with what its filler is written as: a rest seen, or not (MuseNote RC138)
 		map<pair<int, int>, string> m_untimedRests;

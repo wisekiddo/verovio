@@ -101547,6 +101547,7 @@ bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
 	bool status = true; // for keeping track of problems in conversion process.
 
 	buildIdLinkMap(doc);
+	prepareBeamSpans(doc);
 
 	auto score = doc.select_node("/mei/music/body/mdiv/score").node();
 
@@ -103936,6 +103937,10 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 			// handled in process processNode(Start|Stop)Links()
 		} else if (nodename == "trill") {
 			// handled in process processNode(Start|Stop)Links()
+		} else if (nodename == "beamSpan") {
+			// handled in process processNode(Start|Stop)Links(), which say
+			// one that is not written; one with no end draws nothing, and
+			// is passed over (MuseNote RC313)
 		} else if (nodename == "dynam") {
 			marks.push_back(children[i]);
 		} else if (nodename == "hairpin") {
@@ -106104,6 +106109,112 @@ int Tool_mei2hum::getDotCount(xml_node node) {
 
 //////////////////////////////
 //
+// Tool_mei2hum::prepareBeamSpans -- The beams across a barline that are
+//    written: a <beamSpan> from a note or chord to a later one of the same
+//    layer, whose notes and chords (those between its ends in that layer of
+//    each measure, as the engine draws one) all take a beam (an eighth or
+//    shorter, no grace), stand in no <beam> and share no note with another
+//    such span.  Each is written as a <beam> is, its marks on its first and
+//    last note (L, J).  (None was written: the notes of a beam across a
+//    barline came back unbeamed.  A span over notes that take no beam is a
+//    beam the song file began and never ended, which the MusicXML reader
+//    ended at a later beam's end, bars on: it is not written, and is said.
+//    MuseNote RC313.)
+//
+
+void Tool_mei2hum::prepareBeamSpans(xml_document& doc) {
+	if (!doc.select_node("//beamSpan[@endid]")) {
+		return;
+	}
+	static const set<string> beamed = { "8", "16", "32", "64", "128", "256", "512", "1024", "2048" };
+	// The notes and chords of each layer of each staff (by their numbers), in order across measures; the place of
+	// each, and each by its id
+	map<pair<string, string>, vector<xml_node>> layers;
+	map<xml_node, pair<pair<string, string>, int>> places;
+	map<string, xml_node> byId;
+	for (pugi::xpath_node found : doc.select_nodes("//staff/layer//note[not(ancestor::chord)] | //staff/layer//chord")) {
+		xml_node held = found.node();
+		xml_node layer = held.parent();
+		while (layer && (strcmp(layer.name(), "layer") != 0)) {
+			layer = layer.parent();
+		}
+		if (!layer) {
+			continue;
+		}
+		pair<string, string> key(layer.parent().attribute("n").value(), layer.attribute("n").value());
+		places[held] = make_pair(key, (int)layers[key].size());
+		layers[key].push_back(held);
+		string id = held.attribute("xml:id").value();
+		if (!id.empty()) {
+			byId[id] = held;
+		}
+	}
+	// The spans whose notes all take a beam, each with its layer and the places of its first and last note there
+	struct Span { xml_node node; pair<string, string> layer; int first; int last; };
+	vector<Span> spans;
+	for (pugi::xpath_node found : doc.select_nodes("//beamSpan[@startid and @endid]")) {
+		xml_node span = found.node();
+		string start = span.attribute("startid").value();
+		string end = span.attribute("endid").value();
+		auto first = byId.find((!start.empty() && (start[0] == '#')) ? start.substr(1) : start);
+		auto last = byId.find((!end.empty() && (end[0] == '#')) ? end.substr(1) : end);
+		if ((first == byId.end()) || (last == byId.end())) {
+			continue;
+		}
+		const pair<pair<string, string>, int>& from = places[first->second];
+		const pair<pair<string, string>, int>& to = places[last->second];
+		if ((from.first != to.first) || (to.second <= from.second)) {
+			continue;
+		}
+		bool takesBeam = true;
+		for (int i=from.second; takesBeam && (i<=to.second); i++) {
+			xml_node held = layers[from.first][i];
+			bool chord = (strcmp(held.name(), "chord") == 0);
+			string dur = held.attribute("dur").value();
+			if (dur.empty() && chord) {
+				dur = held.child("note").attribute("dur").value();
+			}
+			takesBeam = (beamed.count(dur) > 0) && (chord ? chordGrace(held).empty() : !held.attribute("grace"));
+			for (xml_node up = held.parent(); takesBeam && up && (strcmp(up.name(), "layer") != 0); up = up.parent()) {
+				takesBeam = (strcmp(up.name(), "beam") != 0);
+			}
+		}
+		if (takesBeam) {
+			spans.push_back(Span{ span, from.first, from.second, to.second });
+		}
+	}
+	for (const Span& span : spans) {
+		bool alone = true;
+		for (const Span& other : spans) {
+			if ((other.node != span.node) && (other.layer == span.layer) && (other.last >= span.first)
+					&& (other.first <= span.last)) {
+				alone = false;
+				break;
+			}
+		}
+		if (alone) {
+			m_writtenBeamSpans.insert(span.node);
+		}
+	}
+}
+
+
+
+//////////////////////////////
+//
+// addBeamMark -- A beam's mark (L, J) in a note's token, or in a chord's
+//    first note's, where a <beam>'s marks are written.
+//
+
+static void addBeamMark(string& token, char mark) {
+	size_t end = token.find(' ');
+	token.insert((end == string::npos) ? token.size() : end, 1, mark);
+}
+
+
+
+//////////////////////////////
+//
 // Tool_mei2hum::processNodeStartLinks --
 //
 
@@ -106126,6 +106237,15 @@ void Tool_mei2hum::processNodeStartLinks(string& output, xml_node node,
 			// handled in processNodeStartLinks2
 		} else if ((nodename == "dir") || (nodename == "repeatMark")) {
 			// written with its measure, on the line of this note: parseDir()
+		} else if (nodename == "beamSpan") {
+			// A beam across a barline: written, or said not to be; one with no end draws nothing, and is passed
+			// over (MuseNote RC313: prepareBeamSpans())
+			if (m_writtenBeamSpans.count(nodelist[i])) {
+				addBeamMark(output, 'L');
+			} else if (nodelist[i].attribute("endid").value()[0] != '\0') {
+				cerr << "Warning: a beam span over notes that take no beam, or over another beam, is not converted"
+				     << CURRLOC << endl;
+			}
 		} else {
 			cerr << DKHTP << nodename
 			     << " element in processNodeStartLinks()" << endl;
@@ -106297,6 +106417,11 @@ void Tool_mei2hum::processNodeStopLinks(string& output, xml_node node,
 			parseTieStop(output, node, nodelist[i]);
 		} else if (nodename == "tupletSpan") {
 			parseTupletSpanStop(output, node, nodelist[i]);
+		} else if (nodename == "beamSpan") {
+			// (MuseNote RC313: prepareBeamSpans())
+			if (m_writtenBeamSpans.count(nodelist[i])) {
+				addBeamMark(output, 'J');
+			}
 		} else {
 			cerr << DKHTP << nodename
 			     << " element in processNodeStopLinks()" << endl;
