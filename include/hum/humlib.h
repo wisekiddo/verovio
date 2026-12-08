@@ -4741,12 +4741,18 @@ class GridSide {
 		void  detachFiguredBass   (void);
 		HTp   getFiguredBass      (void);
 
+		void  setFingering        (HTp token);
+		void  setFingering        (const std::string& token);
+		void  detachFingering     (void);
+		HTp   getFingering        (void);
+
 	private:
 		HumdrumToken* m_xmlid        = NULL;
 		std::vector<HumdrumToken*> m_verses;
 		HumdrumToken* m_dynamics     = NULL;
 		HumdrumToken* m_figured_bass = NULL;
 		HumdrumToken* m_harmony      = NULL;
+		HumdrumToken* m_fingering    = NULL;
 };
 
 std::ostream& operator<<(std::ostream& output, GridSide* side);
@@ -4953,7 +4959,8 @@ class GridSlice : public std::vector<GridPart*> {
 
 		void transferSides        (HumdrumLine& line, GridStaff& sides,
 		                           const std::string& empty, int maxxcount,
-		                           int maxvcount, int maxhcount, int maxfcount);
+		                           int maxvcount, int maxhcount, int maxfcount,
+		                           bool fingering);
 		void transferSides        (HumdrumLine& line, GridPart& sides,
 		                           int partindex, const std::string& empty,
 		                           int maxxcount, int maxvcount, int maxhcount,
@@ -5039,9 +5046,11 @@ class HumGrid : public std::vector<GridMeasure*> {
 		bool hasDynamics                (int partindex);
 		bool hasXmlids                  (int partindex);
 		bool hasFiguredBass             (int partindex);
+		bool hasFingering               (int partindex, int staffindex);
 		void setDynamicsPresent         (int partindex);
 		void setXmlidsPresent           (int partindex);
 		void setFiguredBassPresent      (int partindex);
+		void setFingeringPresent        (int partindex, int staffindex);
 		void setHarmonyPresent          (int partindex);
 		void setVerseCount              (int partindex, int staffindex, int count);
 		void reportVerseCount           (int partindex, int staffindex, int count);
@@ -5137,6 +5146,7 @@ class HumGrid : public std::vector<GridMeasure*> {
 		std::vector<bool>             m_xmlids;
 		std::vector<bool>             m_figured_bass;
 		std::vector<bool>             m_harmony;
+		std::vector<std::vector<bool>> m_fingering; // a **fing spine beside a staff (MuseNote RC317)
 
 		std::vector<std::string>      m_partnames;
 
@@ -9391,6 +9401,7 @@ class Tool_mei2hum : public HumTool {
 		void   writeHarmsAtEnds      (void);
 		void   writeOctaves          (xml_node score);
 		void   writePedals           (void);
+		void   writeFingerings       (xml_node score);
 		void   writeHarm             (GridSlice* target, int staffnum, const string& text);
 		void   processGraceNotes     (HumNum timestamp);
 		string prepareSystemDecoration(xml_node scoreDef, vector<GroupName>& names);

@@ -10198,6 +10198,11 @@ GridSide::~GridSide(void) {
 		delete m_harmony;
 		m_harmony = NULL;
 	}
+
+	if (m_fingering) {
+		delete m_fingering;
+		m_fingering = NULL;
+	}
 }
 
 
@@ -10502,6 +10507,50 @@ int GridSide::getFiguredBassCount(void) {
 
 //////////////////////////////
 //
+// GridSide::setFingering -- The fingerings of a staff on a line, its token
+//    in the staff's **fing spine (MuseNote RC317).
+//
+
+void GridSide::setFingering(HTp token) {
+	if (m_fingering) {
+		delete m_fingering;
+		m_fingering = NULL;
+	}
+	m_fingering = token;
+}
+
+
+void GridSide::setFingering(const string& token) {
+	HTp newtoken = new HumdrumToken(token);
+	setFingering(newtoken);
+}
+
+
+
+///////////////////////////
+//
+// GridSide::detachFingering --
+//
+
+void GridSide::detachFingering(void) {
+	m_fingering = NULL;
+}
+
+
+
+//////////////////////////////
+//
+// GridSide::getFingering --
+//
+
+HTp GridSide::getFingering(void) {
+	return m_fingering;
+}
+
+
+
+//////////////////////////////
+//
 // operator<< --
 //
 
@@ -10529,6 +10578,10 @@ ostream& operator<<(ostream& output, GridSide* side) {
 
 	if (side->getHarmonyCount() > 0) {
 		output << "harm:" << side->getHarmony();
+	}
+
+	if (side->getFingering()) {
+		output << "fing:" << side->getFingering();
 	}
 
 	if (side->getXmlidCount() > 0) {
@@ -10885,8 +10938,9 @@ void GridSlice::transferTokens(HumdrumFile& outfile, bool recip) {
 			int maxvcount = getVerseCount(p, s);
 			int maxhcount = getHarmonyCount(p, s);
 			int maxfcount = getFiguredBassCount(p, s);
+			bool fingering = getOwner() && getOwner()->hasFingering(p, s);
 			if (hasSpines()) {
-				transferSides(*line, staff, empty, maxxcount, maxvcount, maxhcount, maxfcount);
+				transferSides(*line, staff, empty, maxxcount, maxvcount, maxhcount, maxfcount, fingering);
 			}
 		}
 
@@ -11120,7 +11174,8 @@ void GridSlice::transferSides(HumdrumLine& line, GridPart& sides,
 
 // this version is used to transfer Sides from the Staff
 void GridSlice::transferSides(HumdrumLine& line, GridStaff& sides,
-		const string& empty, int maxxcount, int maxvcount, int maxhcount, int maxfcount) {
+		const string& empty, int maxxcount, int maxvcount, int maxhcount, int maxfcount,
+		bool fingering) {
 
 	// existing verses:
 	int vcount = sides.getVerseCount();
@@ -11157,6 +11212,18 @@ void GridSlice::transferSides(HumdrumLine& line, GridStaff& sides,
 
 	if (vcount < maxvcount) {
 		for (int i=vcount; i<maxvcount; i++) {
+			newtoken = new HumdrumToken(empty);
+			line.appendToken(newtoken);
+		}
+	}
+
+	// the staff's fingerings, in its **fing spine (MuseNote RC317)
+	if (fingering) {
+		HTp fing = sides.getFingering();
+		if (fing) {
+			line.appendToken(fing);
+			sides.detachFingering();
+		} else {
 			newtoken = new HumdrumToken(empty);
 			line.appendToken(newtoken);
 		}
@@ -12599,6 +12666,45 @@ void HumGrid::setFiguredBassPresent(int partindex) {
 		return;
 	}
 	m_figured_bass[partindex] = true;
+}
+
+
+
+//////////////////////////////
+//
+// HumGrid::hasFingering -- Return true if the staff of the part has a **fing
+//    spine beside it (MuseNote RC317).
+//
+
+bool HumGrid::hasFingering(int partindex, int staffindex) {
+	if ((partindex < 0) || (partindex >= (int)m_fingering.size())) {
+		return false;
+	}
+	if ((staffindex < 0) || (staffindex >= (int)m_fingering[partindex].size())) {
+		return false;
+	}
+	return m_fingering[partindex][staffindex];
+}
+
+
+
+//////////////////////////////
+//
+// HumGrid::setFingeringPresent -- Indicate that the staff of the part needs
+//    a **fing spine beside it (MuseNote RC317).
+//
+
+void HumGrid::setFingeringPresent(int partindex, int staffindex) {
+	if ((partindex < 0) || (staffindex < 0)) {
+		return;
+	}
+	if (partindex >= (int)m_fingering.size()) {
+		m_fingering.resize(partindex + 1);
+	}
+	if (staffindex >= (int)m_fingering[partindex].size()) {
+		m_fingering[partindex].resize(staffindex + 1, false);
+	}
+	m_fingering[partindex][staffindex] = true;
 }
 
 
@@ -14901,6 +15007,12 @@ void HumGrid::insertExInterpSides(HLp line, int part, int staff) {
 		}
 	}
 
+	if ((staff >= 0) && hasFingering(part, staff)) {
+		// the staff's fingerings (MuseNote RC317)
+		HTp token = new HumdrumToken("**fing");
+		line->appendToken(token);
+	}
+
 	if ((staff < 0) && hasDynamics(part)) {
 		HTp token = new HumdrumToken("**dynam");
 		line->appendToken(token);
@@ -15051,6 +15163,11 @@ void HumGrid::insertSideNullInterpretations(HLp line,
 			line->appendToken(token);
 		}
 
+		if (hasFingering(part, staff)) {
+			token = new HumdrumToken("*");
+			line->appendToken(token);
+		}
+
 	}
 }
 
@@ -15097,6 +15214,12 @@ void HumGrid::insertSidePartInfo(HLp line, int part, int staff) {
 
 		int versecount = getVerseCount(part, staff);
 		for (int i=0; i<versecount; i++) {
+			text = "*part" + to_string(part+1);
+			token = new HumdrumToken(text);
+			line->appendToken(token);
+		}
+
+		if (hasFingering(part, staff)) {
 			text = "*part" + to_string(part+1);
 			token = new HumdrumToken(text);
 			line->appendToken(token);
@@ -15212,7 +15335,15 @@ void HumGrid::insertSideStaffInfo(HLp line, int part, int staff,
 		line->appendToken(token);
 	}
 
-
+	if (hasFingering(part, staff)) {
+		if (staffnum > 0) {
+			text = "*staff" + to_string(staffnum);
+			token = new HumdrumToken(text);
+		} else {
+			token = new HumdrumToken("*");
+		}
+		line->appendToken(token);
+	}
 }
 
 
@@ -15301,6 +15432,10 @@ void HumGrid::insertSideTerminals(HLp line, int part, int staff) {
 
 		int versecount = getVerseCount(part, staff);
 		for (int i=0; i<versecount; i++) {
+			token = new HumdrumToken("*-");
+			line->appendToken(token);
+		}
+		if (hasFingering(part, staff)) {
 			token = new HumdrumToken("*-");
 			line->appendToken(token);
 		}
@@ -101606,10 +101741,12 @@ bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
 	// symbols at a measure's end, on its last line.
 	writeHairpins();
 	writeHarmsAtEnds();
-	// And the octave lines, around the lines of their notes, and the pedal
-	// marks, before the lines of their times.
+	// And the octave lines, around the lines of their notes, the pedal
+	// marks, before the lines of their times, and the fingerings, beside
+	// their notes.
 	writeOctaves(score);
 	writePedals();
+	writeFingerings(score);
 
 	// A measure that nothing was found in (no staff, or none that the
 	// score has) holds no line, and the grid cannot write such a measure:
@@ -103975,6 +104112,9 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 		} else if (nodename == "octave") {
 			// written once every measure is made: writeOctaves() (MuseNote
 			// RC316)
+		} else if (nodename == "fing") {
+			// written once every measure is made: writeFingerings()
+			// (MuseNote RC317)
 		} else if (nodename == "pedal") {
 			// placed with the marks (parsePedal(), MuseNote RC316)
 			marks.push_back(children[i]);
@@ -106342,6 +106482,9 @@ void Tool_mei2hum::processNodeStartLinks(string& output, xml_node node,
 		} else if (nodename == "pedal") {
 			// placed with the marks, at the time of the note it names:
 			// parsePedal() (MuseNote RC316)
+		} else if (nodename == "fing") {
+			// written once every measure is made: writeFingerings()
+			// (MuseNote RC317)
 		} else if (nodename == "breath") {
 			// , on the note or chord it follows, as the Humdrum reader
 			// reads one (it has none on a rest: said).  (No breath mark
@@ -108505,14 +108648,15 @@ static GridMeasure::iterator beforeLineOf(GridMeasure* gm, GridSlice* slice) {
 //////////////////////////////
 //
 // placeOfId -- Where the token made of the element [id] names stands (a
-//    note of a chord: its chord's token): its measure, its line and its
-//    staff.  No line where none was made of it.
+//    note of a chord: its chord's token): its measure, its line, its staff
+//    and its voice.  No line where none was made of it.
 //
 
 struct TokenPlace {
 	GridMeasure* measure = NULL;
 	GridSlice* slice = NULL;
 	int staff = -1;
+	int voice = -1;
 };
 
 static TokenPlace placeOfId(HumGrid& grid, string id) {
@@ -108529,9 +108673,10 @@ static TokenPlace placeOfId(HumGrid& grid, string id) {
 				continue;
 			}
 			for (int p=0; p<(int)slice->size(); p++) {
-				for (GridVoice* voice : *slice->at(p)->at(0)) {
+				GridStaff* staff = slice->at(p)->at(0);
+				for (int v=0; v<(int)staff->size(); v++) {
 					// (a voice that has nothing on this line has no token)
-					HTp token = voice ? voice->getToken() : NULL;
+					HTp token = staff->at(v) ? staff->at(v)->getToken() : NULL;
 					if (!token) {
 						continue;
 					}
@@ -108543,6 +108688,7 @@ static TokenPlace placeOfId(HumGrid& grid, string id) {
 						place.measure = gm;
 						place.slice = slice;
 						place.staff = p;
+						place.voice = v;
 						return place;
 					}
 				}
@@ -108773,6 +108919,85 @@ void Tool_mei2hum::writePedals(void) {
 		}
 	}
 	m_pedals.clear();
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::writeFingerings -- Each fingering of a measure (<fing>),
+//    once every line is made, in the **fing spine beside the staff of the
+//    note it names (@startid), on that note's line, as the Humdrum reader
+//    reads one: given to the first voice of the staff with a note or rest
+//    on that line, above the staff, the numbers of one line apart by a
+//    space (addFingeringsForMeasure()).  *fs:large, before the score's first
+//    line of notes, gives them the engine's own size (the reader draws them
+//    smaller by default: insertFingerNumberInMeasure()).  One with no note,
+//    on a rest, one the reader would give another voice's note, one not
+//    above its staff, or one Humdrum cannot write as one word, is said.
+//    (No fingering was written.  MuseNote RC317.)
+//
+
+void Tool_mei2hum::writeFingerings(xml_node score) {
+	set<int> staves;
+	pugi::xpath_query textOf("string(.)");
+	for (pugi::xpath_node found : score.select_nodes(".//measure/fing")) {
+		xml_node fing = found.node();
+		string where = " in measure " + string(fing.parent().attribute("n").value());
+		string text = textOf.evaluate_string(fing);
+		size_t from = text.find_first_not_of(" \t\r\n");
+		text = (from == string::npos) ? "" : text.substr(from, text.find_last_not_of(" \t\r\n") - from + 1);
+		// (a space parts two fingerings; ".", or a first *, ! or =, is no fingering's word)
+		if (text.empty() || (text.find_first_of(" \t\r\n") != string::npos) || (text == ".")
+				|| (string("*!=").find(text[0]) != string::npos)) {
+			cerr << "Warning: a fingering that Humdrum cannot write as one word is not converted" << where << endl;
+			continue;
+		}
+		if (fing.attribute("place") && (string(fing.attribute("place").value()) != "above")) {
+			cerr << "Warning: a fingering not above its staff is not converted" << where << endl;
+			continue;
+		}
+		TokenPlace at = placeOfId(m_outdata, fing.attribute("startid").value());
+		if (at.slice == NULL) {
+			cerr << "Warning: a fingering with no note is not converted" << where << endl;
+			continue;
+		}
+		GridStaff* staff = at.slice->at(at.staff)->at(0);
+		if (Convert::isKernRest(*staff->at(at.voice)->getToken())) {
+			cerr << "Warning: a fingering on a rest is not converted" << where << endl;
+			continue;
+		}
+		bool first = true;
+		for (int v=0; v<at.voice; v++) {
+			HTp before = staff->at(v) ? staff->at(v)->getToken() : NULL;
+			first = first && !(before && !before->isNull());
+		}
+		if (!first) {
+			cerr << "Warning: a fingering the Humdrum reader would give another voice's note is not converted" << where << endl;
+			continue;
+		}
+		HTp written = staff->getFingering();
+		staff->setFingering(written ? (string)*written + " " + text : text);
+		m_outdata.setFingeringPresent(at.staff, 0);
+		staves.insert(at.staff);
+	}
+	if (staves.empty()) {
+		return;
+	}
+	// *fs:large in each **fing spine, before the score's first line of notes
+	for (GridMeasure* gm : m_outdata) {
+		auto first = std::find_if(gm->begin(), gm->end(), [](GridSlice* slice) { return slice->isDataSlice(); });
+		if (first == gm->end()) {
+			continue;
+		}
+		GridSlice* line = new GridSlice(gm, (*first)->getTimestamp(), SliceType::_Interpretation);
+		line->initializeBySlice(*first);
+		gm->insert(beforeLineOf(gm, *first), line);
+		for (int staffindex : staves) {
+			line->at(staffindex)->at(0)->setFingering("*fs:large");
+		}
+		break;
+	}
 }
 
 
