@@ -50306,7 +50306,10 @@ bool MxmlEvent::isInvisible(void) {
 int MxmlEvent::getStaffIndex(void) const {
 	if (m_staff > 0) {
 		vector<pair<int, int>> mapping = getOwner()->getOwner()->getVoiceMapping();
-		if (getVoiceNumber() < (int)mapping.size()) {
+		// A voice number is 1 or more (MxmlPart::getStaffIndex()): an event with no voice (every <attributes>, a note
+		// with no <voice>) has none in the mapping and keeps its own staff, where it was looked up before the
+		// mapping's start (MuseNote patch 250, RC339).
+		if ((getVoiceNumber() >= 1) && (getVoiceNumber() < (int)mapping.size())) {
 			const auto& [mappingStaffIndex, mappingVoiceIndex] = mapping[getVoiceNumber()];
 			if (m_staff - 1 != mappingStaffIndex) {
 				return mappingStaffIndex;
@@ -50339,7 +50342,8 @@ int MxmlEvent::getStaffIndex(void) const {
 int MxmlEvent::getCrossStaffOffset(void) const {
 	if (m_staff > 0) {
 		vector<pair<int, int>> mapping = getOwner()->getOwner()->getVoiceMapping();
-		if (getVoiceNumber() < (int)mapping.size()) {
+		// An event with no voice has none in the mapping (MuseNote patch 250, RC339; see getStaffIndex())
+		if ((getVoiceNumber() >= 1) && (getVoiceNumber() < (int)mapping.size())) {
 			const auto& [mappingStaffIndex, mappingVoiceIndex] = mapping[getVoiceNumber()];
 			return m_staff - 1 - mappingStaffIndex;
 		}
@@ -50514,10 +50518,16 @@ bool MxmlEvent::parseEvent(xml_node el, xml_node nextel, HumNum starttime) {
 	if (tempstaff > 0) {
 		m_staff = (short)tempstaff;
 	}
-	if (!emptyvoice) {
+	// A note or rest reports its staff with a voice or not, as an event with
+	// a voice does: its part counts its staves from them, and keeps a voice
+	// in a staff's voices only when there is one (trackStaffVoices()).  (A
+	// note with no voice was not reported: a staff that held only such notes
+	// was not counted, and its clef went to a staff the grid did not have,
+	// which ended the process.  MuseNote patch 250, RC339.)
+	if ((!emptyvoice) || (m_eventtype == mevent_note)) {
    	reportStaffNumberToOwner(m_staff, m_voice);
 	} else {
-		// no voice child element, or not a note or rest.
+		// no voice child element, and not a note or rest.
 	}
 	HumNum timesigdur;
 	HumNum difference;
