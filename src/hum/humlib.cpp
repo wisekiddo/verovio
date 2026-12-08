@@ -104501,23 +104501,23 @@ HumNum Tool_mei2hum::parseStaff_mensural(xml_node staff, HumNum starttime) {
 
 	vector<bool> layerPresent;
 	vector<HumNum> durations;
+	vector<int> layerNumbers; // each layer's number, as parseLayer_mensural() takes it; 0 for one it passes over
 
 	for (int i=0; i<(int)children.size(); i++) {
 		string nodename = children[i].name();
 		if (nodename == "layer") {
+			vector<bool> before = layerPresent;
 			durations.push_back(parseLayer_mensural(children[i], starttime, layerPresent) - starttime);
+			int number = 0;
+			for (int j=0; j<(int)layerPresent.size(); j++) {
+				if (layerPresent[j] && ((j >= (int)before.size()) || !before[j])) {
+					number = j + 1;
+				}
+			}
+			layerNumbers.push_back(number);
 		} else {
 			cerr << DKHTP << staff.name() << "/" << nodename << CURRLOC << endl;
 		}
-	}
-
-	bool complete = true;
-	for (int i=0; i<(int)layerPresent.size(); i++) {
-		complete &= layerPresent[i];
-	}
-	if (!complete) {
-		// need to add invisible rests in un-specified layers.
-		cerr << "INCOMPLETE LAYERS IN STAFF" << endl;
 	}
 
 	// Check that the duration of each layer is the same here.
@@ -104542,9 +104542,53 @@ HumNum Tool_mei2hum::parseStaff_mensural(xml_node staff, HumNum starttime) {
 			staffdur = durations[i];
 		}
 	}
+	// A layer shorter than its staff is filled to the staff's end, and a layer number the staff has no layer of
+	// for the staff's length, with rests not seen, as parseStaff() fills common notation (MuseNote RC115, RC120):
+	// left short or empty, a spine ran out of step with the others, and a reader of the Humdrum could not time it
+	// (MuseNote RC276)
+	for (int i=0; i<(int)durations.size(); i++) {
+		if ((layerNumbers[i] >= 1) && (durations[i] < staffdur)) {
+			fillMensural(starttime + durations[i], staffdur - durations[i], layerNumbers[i] - 1);
+		}
+	}
+	if (staffdur > 0) {
+		for (int j=0; j<(int)layerPresent.size(); j++) {
+			if (!layerPresent[j]) {
+				fillMensural(starttime, staffdur, j);
+			}
+		}
+	}
 	m_currentStaff = 0;
 
 	return starttime + staffdur;
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::fillMensural -- Fill [length] of the current staff's layer [layerindex], from [from], with rests
+//    not seen: minims, then semiminims, fusae and semifusae, whose values no mensuration changes (a longer rest's
+//    value is its mensuration's, which a layer can change inside the staff).  Times are this converter's mensural
+//    ones, a minim's 2 (Convert::mensToDuration()).  A length they do not add up to is warned of.  (MuseNote RC276)
+//
+
+void Tool_mei2hum::fillMensural(HumNum from, HumNum length, int layerindex) {
+	static const vector<pair<HumNum, string>> rests = {
+		{ HumNum(2), "Mryy" }, { HumNum(1), "mryy" }, { HumNum(1, 2), "Uryy" }, { HumNum(1, 4), "uryy" }
+	};
+	for (const auto& rest : rests) {
+		while (length >= rest.first) {
+			m_outdata.back()->addDataToken(rest.second, from QUARTER_CONVERT, m_currentStaff-1, 0, layerindex,
+					m_staffcount);
+			from += rest.first;
+			length -= rest.first;
+		}
+	}
+	if (length > 0) {
+		cerr << "Warning: the last " << length << " of layer " << (layerindex + 1) << " (a minim is 2) is not filled,"
+		     << " in staff " << m_currentStaff << endl;
+	}
 }
 
 

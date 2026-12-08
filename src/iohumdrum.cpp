@@ -16285,7 +16285,15 @@ void HumdrumInput::convertMensuralToken(
         }
     }
 
-    if (token->isRest()) {
+    if (token->isRest() && (token->find("yy") != std::string::npos) && m_signifiers.irest_color.empty()
+        && m_signifiers.space_color.empty()) {
+        // a rest not seen is a <space>, as a **kern one is (it was drawn: MuseNote RC276)
+        Space *space = new Space();
+        setLocationId(space, token);
+        appendElement(elements, pointers, space);
+        convertRhythm(space, token);
+    }
+    else if (token->isRest()) {
         Rest *rest = new Rest();
         setLocationId(rest, token);
         appendElement(elements, pointers, rest);
