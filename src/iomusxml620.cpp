@@ -6,11 +6,11 @@
 /////////////////////////////////////////////////////////////////////////////
 // MuseNote (fork patch 129): upstream Verovio 6.2.0's iomusxml.cpp (43f806031), frozen. It differs from upstream's file
 // by its include guard or its include of the frozen header, the namespace vrv::v620 around its own definitions, and the
-// guards marked "MuseNote patch 129" (and since, "MuseNote patch 142"): each takes from a later fork patch only what
-// keeps an input from ending the process, reading out of bounds or never coming back. For a file 6.2.0 read, none
-// changes the objects the reader builds (the ledger, patch 129, says what each changes). Nothing else in it is ever
-// edited. MuseNote 2.1 to 3.0.1 shipped this reader: the marks they stored name notes by the ids its objects got, and
-// the option legacyReaders "6.2.0" reads a score with it to find them again.
+// guards marked "MuseNote patch 129" (and since, "MuseNote patch 142" and "MuseNote patch 249"): each takes from a
+// later fork patch only what keeps an input from ending the process, reading out of bounds or never coming back. For a
+// file 6.2.0 read, none changes the objects the reader builds (the ledger, patch 129, says what each changes). Nothing
+// else in it is ever edited. MuseNote 2.1 to 3.0.1 shipped this reader: the marks they stored name notes by the ids its
+// objects got, and the option legacyReaders "6.2.0" reads a score with it to find them again.
 
 #include "iomusxml620.h"
 
@@ -114,6 +114,20 @@ static std::optional<int> ToInt620(const std::string &text)
     const long long number = std::strtoll(text.c_str(), &end, 10);
     if ((end == text.c_str()) || (number < INT_MIN) || (number > INT_MAX)) return std::nullopt;
     return static_cast<int>(number);
+}
+
+// MuseNote patch 249 (RC356): the node the path [query] selects from [context], [value] given to the path as its
+// variable $value. 6.2.0 pasted the text between the path's quotes: a part's id or a volta's number that held an
+// apostrophe made a path that does not parse, and the exception ended the process; for every text it read, this
+// selects the same node.
+static pugi::xpath_node SelectWithValue620(const pugi::xml_node &context, const char *query, const std::string &value)
+{
+    pugi::xpath_variable_set variables;
+    if (!variables.set("value", value.c_str())) {
+        LogError("MusicXML import: '%s' could not be given to the path %s", value.c_str(), query);
+        return pugi::xpath_node();
+    }
+    return context.select_node(query, &variables);
 }
 
 // Using flags mordent can be easily visualized with the value. E.g.
@@ -1091,8 +1105,9 @@ bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
         else if (IsElement(xpathNode.node(), "score-part")) {
             // get the attributes element of the first measure of the part
             const std::string partId = xpathNode.node().attribute("id").as_string();
-            std::string xpath = StringFormat("/score-partwise/part[@id='%s']/measure[1]", partId.c_str());
-            pugi::xpath_node partFirstMeasure = root.select_node(xpath.c_str());
+            // MuseNote patch 249: the id given to the path as its value (SelectWithValue620)
+            pugi::xpath_node partFirstMeasure
+                = SelectWithValue620(root, "/score-partwise/part[@id = $value]/measure[1]", partId);
             if (!partFirstMeasure.node().child("attributes")) {
                 LogWarning("MusicXML import: Could not find the 'attributes' element in the first "
                            "measure of part '%s'",
@@ -1184,8 +1199,8 @@ bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
             }
 
             // find the part and read it
-            xpath = StringFormat("/score-partwise/part[@id='%s']", partId.c_str());
-            pugi::xpath_node part = root.select_node(xpath.c_str());
+            // MuseNote patch 249: the id given to the path as its value (SelectWithValue620)
+            pugi::xpath_node part = SelectWithValue620(root, "/score-partwise/part[@id = $value]", partId);
             if (!part) {
                 LogWarning("MusicXML import: Could not find the part '%s'", partId.c_str());
                 continue;
@@ -2255,8 +2270,9 @@ void MusicXmlInput::ReadMusicXmlBarLine(pugi::xml_node node, Measure *measure, c
         std::string endingText = ending.text().as_string();
         if (endingType == "start") {
             // check for corresponding stop points
-            std::string xpath = StringFormat("following::ending[@number='%s'][@type != 'start']", endingNumber.c_str());
-            pugi::xpath_node endingEnd = node.select_node(xpath.c_str());
+            // MuseNote patch 249: the number given to the path as its value (SelectWithValue620)
+            pugi::xpath_node endingEnd
+                = SelectWithValue620(node, "following::ending[@number = $value][@type != 'start']", endingNumber);
             if (endingEnd) {
                 if (!m_sectionStart) m_sectionStart = musicxml::SectionInfo();
                 m_sectionStart->merge(musicxml::EndingInfo(endingNumber, endingType, endingText));

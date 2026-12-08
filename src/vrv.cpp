@@ -216,9 +216,9 @@ std::string StringFormatVariable(const char *format, va_list arg)
 {
     // MuseNote patch 248 (RC355): the string is formatted whole, at any length. It was written into
     // STRING_FORMAT_MAX_LEN bytes, and all past 2047 was cut: of a log message (the toolkit logs all that humlib says
-    // in a conversion as one), and of a string built from a file's text (a MusicXML part's id in the path the reader
-    // looks the part up by, cut inside its quotes, threw). A format vsnprintf() cannot write (an encoding error) is
-    // written into those bytes, as before.
+    // in a conversion as one), and of a string built from a file's text (a MusicXML part's id, in the path the reader
+    // looked the part up by: cut inside its quotes, the path threw; since patch 249 the path takes the id as its
+    // variable). A format vsnprintf() cannot write (an encoding error) is written into those bytes, as before.
     va_list measured;
     va_copy(measured, arg);
     const int length = vsnprintf(NULL, 0, format, measured);

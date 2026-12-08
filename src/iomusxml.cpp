@@ -115,6 +115,20 @@ static std::optional<int> ToInt(const std::string &text)
     return static_cast<int>(number);
 }
 
+// The node the path [query] selects from [context], [value] given to the path as its variable $value (a part's id, a
+// volta's number). The file's text was pasted between the path's quotes: one that held an apostrophe, or was cut at
+// 2047 bytes (RC355), made a path that does not parse, and pugixml's exception ended the process. MuseNote patch 249,
+// RC356.
+static pugi::xpath_node SelectWithValue(const pugi::xml_node &context, const char *query, const std::string &value)
+{
+    pugi::xpath_variable_set variables;
+    if (!variables.set("value", value.c_str())) {
+        LogError("MusicXML import: '%s' could not be given to the path %s", value.c_str(), query);
+        return pugi::xpath_node();
+    }
+    return context.select_node(query, &variables);
+}
+
 // Using flags mordent can be easily visualized with the value. E.g.
 // 0x212 - approach and depart are both below and form is normal
 // APPR_Below | FORM_Normal | DEP_Below
@@ -1487,8 +1501,8 @@ bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
         else if (IsElement(xpathNode.node(), "score-part")) {
             // get the attributes element of the first measure of the part
             const std::string partId = xpathNode.node().attribute("id").as_string();
-            std::string xpath = StringFormat("/score-partwise/part[@id='%s']/measure[1]", partId.c_str());
-            pugi::xpath_node partFirstMeasure = root.select_node(xpath.c_str());
+            pugi::xpath_node partFirstMeasure
+                = SelectWithValue(root, "/score-partwise/part[@id = $value]/measure[1]", partId);
             if (!partFirstMeasure.node().child("attributes")) {
                 LogWarning("MusicXML import: Could not find the 'attributes' element in the first "
                            "measure of part '%s'",
@@ -1589,8 +1603,7 @@ bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
             }
 
             // find the part and read it
-            xpath = StringFormat("/score-partwise/part[@id='%s']", partId.c_str());
-            pugi::xpath_node part = root.select_node(xpath.c_str());
+            pugi::xpath_node part = SelectWithValue(root, "/score-partwise/part[@id = $value]", partId);
             if (!part) {
                 LogWarning("MusicXML import: Could not find the part '%s'", partId.c_str());
                 continue;
@@ -2712,8 +2725,8 @@ void MusicXmlInput::ReadMusicXmlBarLine(pugi::xml_node node, Measure *measure, c
         std::string endingText = ending.text().as_string();
         if (endingType == "start") {
             // check for corresponding stop points
-            std::string xpath = StringFormat("following::ending[@number='%s'][@type != 'start']", endingNumber.c_str());
-            pugi::xpath_node endingEnd = node.select_node(xpath.c_str());
+            pugi::xpath_node endingEnd
+                = SelectWithValue(node, "following::ending[@number = $value][@type != 'start']", endingNumber);
             if (endingEnd) {
                 if (!m_sectionStart) m_sectionStart = musicxml::SectionInfo();
                 m_sectionStart->merge(musicxml::EndingInfo(endingNumber, endingType, endingText));

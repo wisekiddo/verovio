@@ -418,9 +418,17 @@ void SvgDeviceContext::StartTextGraphic(Object *object, const std::string &gClas
 
 void SvgDeviceContext::ResumeGraphic(Object *object, std::string gId)
 {
-    std::string xpathPrefix = m_html5 ? "//g[@data-id=\"" : "//g[@id=\"";
-    std::string xpath = xpathPrefix + gId + "\"]";
-    pugi::xpath_node selection = m_currentNode.select_node(xpath.c_str());
+    // The id is given to the path as its variable $id. (It was pasted between the path's quotes: an id that held a
+    // double quote made a path that does not parse, and pugixml's exception ended the process. MuseNote patch 249,
+    // RC356)
+    pugi::xpath_variable_set variables;
+    pugi::xpath_node selection;
+    if (variables.set("id", gId.c_str())) {
+        selection = m_currentNode.select_node(m_html5 ? "//g[@data-id = $id]" : "//g[@id = $id]", &variables);
+    }
+    else {
+        LogError("SVG output: the id '%s' could not be given to the path that finds its group", gId.c_str());
+    }
     if (selection) {
         m_currentNode = selection.node();
     }
