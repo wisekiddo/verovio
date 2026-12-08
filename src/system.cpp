@@ -82,7 +82,8 @@ void System::Reset()
     m_drawingJustifiableWidth = 0;
     m_castOffTotalWidth = 0;
     m_castOffJustifiableWidth = 0;
-    m_castOffStartWidth = 0;
+    m_castOffScoreDefWidth = 0;
+    m_castOffRoomWidth = 0;
     m_castOffOverfull = false;
     m_drawingSpacingFactor = 1.0;
     m_drawingLyricScale = 1.0;
@@ -436,9 +437,9 @@ double System::EstimateJustificationRatio(const Doc *doc) const
         return 1.0;
     }
 
-    // With what the line breaker counted beyond the measures: the labels, the clefs and keys (MuseNote RC215)
-    const double nonJustifiableWidth
-        = m_systemLeftMar + m_systemRightMar + m_castOffTotalWidth - m_castOffJustifiableWidth + m_castOffStartWidth;
+    // With what the line breaker counted beyond the start too (MuseNote RC215)
+    const double nonJustifiableWidth = m_systemLeftMar + m_systemRightMar + m_castOffTotalWidth
+        - m_castOffJustifiableWidth + m_castOffScoreDefWidth + m_castOffRoomWidth;
     double estimatedRatio
         = (double)(doc->m_drawingPageContentWidth - nonJustifiableWidth) / ((double)m_castOffJustifiableWidth);
 

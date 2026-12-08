@@ -207,11 +207,12 @@ private:
     int m_shift;
     // The system width
     int m_systemWidth;
-    // The width counted for the start of the current line before its first measure (MuseNote RC216: it was the last
-    // scoreDef's own drawing width, and 0 until the line breaker met one)
+    // The scoreDef width reserved in the current system
     int m_currentScoreDefWidth;
-    // The scoreDef in effect at this point of the content; its draw flags, the change right before the next measure
-    // (MuseNote RC216)
+    // The scoreDef width to reserve at the start of the next system
+    int m_nextScoreDefWidth;
+    // The scoreDef in effect at this point of the content; its draw flags, the change right before the next measure.
+    // Both widths are the start a line draws, counted from it (CalcLineStartWidth, MuseNote RC216)
     ScoreDef m_upcomingScoreDef;
     // For a line starting with the first measure held: its start, and the change the line before it ends with
     // (MuseNote RC216)
@@ -358,6 +359,8 @@ private:
     System *m_contentSystem;
     // The current system
     System *m_currentSystem;
+    // The scoreDef width at the start of the systems following the current one
+    int m_scoreDefWidth;
     // Indicates if we want to use the pageBreaks from the document
     bool m_usePages;
 };

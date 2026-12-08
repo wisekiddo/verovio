@@ -90,6 +90,7 @@ CastOffSystemsFunctor::CastOffSystemsFunctor(Page *page, Doc *doc, bool smart) :
     m_shift = 0;
     m_systemWidth = 0;
     m_currentScoreDefWidth = 0;
+    m_nextScoreDefWidth = 0;
     m_heldLineStartWidth = 0;
     m_heldCautionaryWidth = 0;
     m_smart = smart;
@@ -144,8 +145,7 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
     const bool isLeftoverMeasure = ((NULL == nextMeasure) && m_doc->GetOptions()->m_breaksNoWidow.GetValue()
         && (m_doc->GetOptions()->m_breaks.GetValue() != BREAKS_encoded));
     if (m_currentSystem->GetChildCount() > 0) {
-        // A line starting with this measure, and the change a line ending before it ends with (MuseNote RC216)
-        const int lineStartWidth = this->CalcLineStartWidth();
+        // The change a line ending before this measure ends with (MuseNote RC216)
         const int cautionaryWidth = this->CalcChangeWidth(
             m_upcomingScoreDef, vrv_cast<const Measure *>(m_currentSystem->GetLast(MEASURE)));
         // The measures held so far, the first and the last of them
@@ -176,12 +176,13 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
             // A line may start with the first measure held
             if (std::none_of(m_pendingElements.begin(), m_pendingElements.end(),
                     [](const Object *element) { return element->Is(MEASURE); })) {
-                m_heldLineStartWidth = lineStartWidth;
+                m_heldLineStartWidth = m_nextScoreDefWidth;
                 m_heldCautionaryWidth = cautionaryWidth;
             }
             // move as pending since we want it not to be broken with the next measure
             m_pendingElements.push_back(measure);
             this->ApplyMeasure(m_upcomingScoreDef, measure);
+            m_nextScoreDefWidth = this->CalcLineStartWidth();
             // continue
             return FUNCTOR_SIBLINGS;
         }
@@ -199,18 +200,18 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
             // The line closing here ends with the change before the next line's first measure, cautionary (MuseNote
             // RC216), and with the room past its last barline that its harms take (MuseNote RC231), and holds the room
             // its first syllables take (MuseNote RC239)
-            m_currentSystem->m_castOffStartWidth += ((firstHeld >= 0) ? m_heldCautionaryWidth : cautionaryWidth)
+            m_currentSystem->m_castOffRoomWidth += ((firstHeld >= 0) ? m_heldCautionaryWidth : cautionaryWidth)
                 + this->CalcHarmEndWidth(this->CalcHarmRight(m_currentSystem, false, NULL),
                     vrv_cast<const Measure *>(m_currentSystem->GetLast(MEASURE)))
                 + this->CalcSylRoom(m_currentSystem, false, NULL);
             // ...and with the room its last measure's control events take, as far as it has room (MuseNote RC240)
             this->CountOverflowRoom(m_currentSystem);
             m_currentSystem = new System();
+            // A line beginning with the first measure held draws that measure's start (MuseNote RC214, RC216)
+            m_currentScoreDefWidth = (firstHeld >= 0) ? m_heldLineStartWidth : m_nextScoreDefWidth;
+            m_currentSystem->m_castOffScoreDefWidth = m_currentScoreDefWidth;
             m_page->AddChild(m_currentSystem);
             m_shift = drawingXRel;
-            // The start the new line draws (MuseNote RC216), recorded for the spacing estimate (MuseNote RC215)
-            m_currentScoreDefWidth = (firstHeld >= 0) ? m_heldLineStartWidth : lineStartWidth;
-            m_currentSystem->m_castOffStartWidth = m_currentScoreDefWidth;
             // If last measure requires separate system - mark that system as leftover for the future CastOffPages call
             if (isLeftoverMeasure) {
                 m_leftoverSystem = m_currentSystem;
@@ -234,16 +235,16 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
                 // counted with the line's widths for the spacing estimate
                 Measure *lastHeldMeasure = vrv_cast<Measure *>(m_currentSystem->GetLast(MEASURE));
                 assert(lastHeldMeasure);
-                m_currentSystem->m_castOffStartWidth += this->CalcChangeWidth(m_upcomingScoreDef, lastHeldMeasure)
+                m_currentSystem->m_castOffRoomWidth += this->CalcChangeWidth(m_upcomingScoreDef, lastHeldMeasure)
                     + this->CalcHarmEndWidth(this->CalcHarmRight(m_currentSystem, false, NULL), lastHeldMeasure)
                     + this->CalcSylRoom(m_currentSystem, false, NULL);
                 this->CountOverflowRoom(m_currentSystem);
                 m_pendingElements.erase(m_pendingElements.begin(), m_pendingElements.begin() + lastHeld + 1);
                 m_currentSystem = new System();
+                m_currentScoreDefWidth = m_nextScoreDefWidth;
+                m_currentSystem->m_castOffScoreDefWidth = m_currentScoreDefWidth;
                 m_page->AddChild(m_currentSystem);
                 m_shift = drawingXRel;
-                m_currentScoreDefWidth = lineStartWidth;
-                m_currentSystem->m_castOffStartWidth = m_currentScoreDefWidth;
                 if (isLeftoverMeasure) {
                     m_leftoverSystem = m_currentSystem;
                 }
@@ -262,6 +263,7 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
     assert(measure);
     m_currentSystem->AddChild(measure);
     this->ApplyMeasure(m_upcomingScoreDef, measure);
+    m_nextScoreDefWidth = this->CalcLineStartWidth();
 
     return FUNCTOR_SIBLINGS;
 }
@@ -293,6 +295,8 @@ FunctorCode CastOffSystemsFunctor::VisitSb(Sb *sb)
             if (measureRightX > m_systemWidth * smartSbThresh) {
                 // Use this system break.
                 m_currentSystem = new System();
+                m_currentScoreDefWidth = m_nextScoreDefWidth;
+                m_currentSystem->m_castOffScoreDefWidth = m_currentScoreDefWidth;
                 m_page->AddChild(m_currentSystem);
                 m_shift += measureRightX;
             }
@@ -327,6 +331,7 @@ FunctorCode CastOffSystemsFunctor::VisitScoreDef(ScoreDef *scoreDef)
     for (Object *object : staffDefs) {
         m_upcomingScoreDef.ReplaceDrawingValues(vrv_cast<StaffDef *>(object));
     }
+    m_nextScoreDefWidth = this->CalcLineStartWidth();
 
     return FUNCTOR_SIBLINGS;
 }
@@ -349,10 +354,12 @@ FunctorCode CastOffSystemsFunctor::VisitSystem(System *system)
     if (contentPage) m_upcomingScoreDef = contentPage->m_drawingScoreDef;
     // No change is pending before the first measure
     m_upcomingScoreDef.SetRedrawFlags(StaffDefRedrawFlags::FORCE_REDRAW);
+    // The following systems need room for it at their start
+    m_nextScoreDefWidth = this->CalcLineStartWidth();
     m_heldLineStartWidth = 0;
     m_heldCautionaryWidth = 0;
     // What the first line is counted with beyond its measures: its labels (MuseNote RC215)
-    targetSystem->m_castOffStartWidth = system->GetDrawingLabelsWidth();
+    targetSystem->m_castOffScoreDefWidth = system->GetDrawingLabelsWidth();
 
     return FUNCTOR_CONTINUE;
 }
@@ -544,10 +551,11 @@ void CastOffSystemsFunctor::CountOverflowRoom(System *system)
     if (!last) return;
     // The line as counted: what it holds beyond its measures, and its measures on the one-line layout
     const int width = last->HasCachedHorizontalLayout() ? last->GetCachedWidth() : last->GetWidth();
-    const int lineWidth = system->m_castOffStartWidth + last->GetDrawingXRel() + width - m_shift;
+    const int lineWidth
+        = system->m_castOffScoreDefWidth + system->m_castOffRoomWidth + last->GetDrawingXRel() + width - m_shift;
     // A line counted wider than the page, which no break can shorten (MuseNote W212)
     system->m_castOffOverfull = (lineWidth > m_systemWidth);
-    system->m_castOffStartWidth += this->CalcOverflowRoom(this->CalcHarmRight(system, false, NULL), last, lineWidth);
+    system->m_castOffRoomWidth += this->CalcOverflowRoom(this->CalcHarmRight(system, false, NULL), last, lineWidth);
 }
 
 CastOffSystemsFunctor::StaffScoreDefExtents CastOffSystemsFunctor::CalcStaffScoreDefExtents(
@@ -774,7 +782,7 @@ FunctorCode CastOffSystemsFunctor::VisitSystemEnd(System *system)
 {
     // The last line ends here: the room its first syllables take, with the measures still held, which go to it, is
     // counted with its widths for the spacing estimate (MuseNote RC239)
-    m_currentSystem->m_castOffStartWidth += this->CalcSylRoom(m_currentSystem, true, NULL);
+    m_currentSystem->m_castOffRoomWidth += this->CalcSylRoom(m_currentSystem, true, NULL);
 
     // Add all pending objects
     for (Object *pendingElement : m_pendingElements) {
@@ -958,6 +966,7 @@ CastOffEncodingFunctor::CastOffEncodingFunctor(Doc *doc, Page *currentPage, bool
     m_currentPage = currentPage;
     m_currentSystem = NULL;
     m_contentSystem = NULL;
+    m_scoreDefWidth = 0;
     m_usePages = usePages;
 }
 
@@ -1030,6 +1039,7 @@ FunctorCode CastOffEncodingFunctor::VisitPb(Pb *pb)
         || (m_currentPage->GetChildCount(SYSTEM) > 0)) {
         m_currentPage->AddChild(m_currentSystem);
         m_currentSystem = new System();
+        m_currentSystem->m_castOffScoreDefWidth = m_scoreDefWidth;
         if (m_usePages) {
             m_currentPage = new Page();
             assert(m_doc->GetPages());
@@ -1051,6 +1061,7 @@ FunctorCode CastOffEncodingFunctor::VisitSb(Sb *sb)
     if (m_currentSystem->GetChildCount(MEASURE) > 0 || m_currentSystem->GetChildCount(DIV) > 0) {
         m_currentPage->AddChild(m_currentSystem);
         m_currentSystem = new System();
+        m_currentSystem->m_castOffScoreDefWidth = m_scoreDefWidth;
     }
 
     assert(m_currentSystem);
@@ -1062,6 +1073,7 @@ FunctorCode CastOffEncodingFunctor::VisitSb(Sb *sb)
 FunctorCode CastOffEncodingFunctor::VisitScoreDef(ScoreDef *scoreDef)
 {
     assert(m_currentSystem);
+    m_scoreDefWidth = scoreDef->CalcDrawingWidth(m_doc) + m_contentSystem->GetDrawingAbbrLabelsWidth();
     scoreDef->MoveItselfTo(m_currentSystem);
 
     return FUNCTOR_SIBLINGS;
@@ -1082,6 +1094,10 @@ FunctorCode CastOffEncodingFunctor::VisitSystem(System *system)
     // It will be added when reaching a pb / sb or at the end of the score in PageMilestoneEnd::CastOffEncoding
     assert(!m_currentSystem);
     m_currentSystem = new System();
+    // The first system has the initial scoreDef in its first measure, the following ones need room for it
+    const Page *contentPage = vrv_cast<const Page *>(system->GetFirstAncestor(PAGE));
+    const int scoreDefWidth = (contentPage) ? contentPage->m_drawingScoreDef.CalcDrawingWidth(m_doc) : 0;
+    m_scoreDefWidth = scoreDefWidth + system->GetDrawingAbbrLabelsWidth();
 
     return FUNCTOR_CONTINUE;
 }

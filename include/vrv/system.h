@@ -229,10 +229,18 @@ public:
     int m_castOffJustifiableWidth;
     ///@}
     /**
-     * The width the line breaker counted for this system beyond its measures: its labels, and for a system that
-     * is not the first its clefs, keys and abbreviated labels. The spacing estimate counts it (MuseNote RC215).
+     * The width the cast off reserved at the start of the system for its initial scoreDef (clef and key signature)
+     * and abbreviated labels, which the cast off system widths do not include.
      */
-    int m_castOffStartWidth;
+    int m_castOffScoreDefWidth;
+    /**
+     * The line breaker counts the start as the line draws it (CastOffSystemsFunctor::CalcLineStartWidth, MuseNote
+     * RC216), and the first system's labels in it (MuseNote RC215). Beyond its measures and its start, it counts the
+     * change the line ends with, cautionary (MuseNote RC216), what its harms and control events take past its last
+     * barline (MuseNote RC231, RC240), and the room its first syllables take (MuseNote RC239). The spacing estimate
+     * counts it with the start (MuseNote RC215).
+     */
+    int m_castOffRoomWidth;
     /**
      * Whether the line breaker counted the system wider than the page: one measure, or measures held together, that no
      * break can shorten. Page::FitHorizontally keeps its harms inside it too (MuseNote W212).
