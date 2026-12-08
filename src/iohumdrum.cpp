@@ -14154,6 +14154,23 @@ bool HumdrumInput::fillContentsOfLayer(int track, int startline, int endline, in
     // whole-measure rests later.  Also have to deal with
     // pedal mark in mrest meaures.
     if (hasFullMeasureRest(layerdata, timesigdurs[startline], duration)) {
+        // What the bar holds besides its rest: each token's directions, but those of the barline that opens it (the
+        // bar before reads them: read again, they would be drawn twice), and what each interpretation sets. MuseNote
+        // patch 135 (RC171): a bar of a whole-bar rest read the pedal marks of its interpretations only, and a *MM, a
+        // *tscale or an ottava's end there was lost. No note of the layer is passed: the bar has none. The first bar
+        // of a rest of several bars reads it alike: it read only its data's directions, and lost a tempo, an
+        // ottava's end and the rest's dynamics there (MuseNote RC351).
+        const auto readRestBar = [&]() {
+            for (int z = 0; z < (int)layerdata.size(); ++z) {
+                if ((z == 0) && layerdata[z]->isBarline()) {
+                    continue;
+                }
+                processDirections(layerdata[z], staffindex);
+                if (layerdata[z]->isInterpretation()) {
+                    handleInterpretationState(layerdata[z], staffindex, NULL);
+                }
+            }
+        };
         hum::HumNum meterDur;
         meterDur = 4;
         meterDur = meterDur / ss[staffindex].meter_bottom;
@@ -14163,11 +14180,12 @@ bool HumdrumInput::fillContentsOfLayer(int track, int startline, int endline, in
             MultiRest *multirest = new MultiRest();
             multirest->SetNum(m_multirest[startline]);
             appendElement(layer, multirest);
+            readRestBar();
+            // its rest's dynamics, as convertMRest() reads a whole-bar rest's (MuseNote RC351)
             for (int j = 0; j < (int)layerdata.size(); j++) {
-                if (!layerdata[j]->isData()) {
-                    continue;
+                if (layerdata[j]->isData() && layerdata[j]->isRest()) {
+                    processDynamics(layerdata[j], staffindex);
                 }
-                processDirections(layerdata[j], staffindex);
             }
             setSystemMeasureStyle(startline, tempendline);
         }
@@ -14246,24 +14264,7 @@ bool HumdrumInput::fillContentsOfLayer(int track, int startline, int endline, in
                 }
             }
 
-            for (int z = 0; z < (int)layerdata.size(); ++z) {
-                // Don't look at first item in full-measure rest if it is a barline.
-                // This is to prevent text directions for previous measure being duplicated
-                // at the end of the mesure.  Disallowing initial measure token should
-                // be ok.
-                if ((z == 0) && layerdata[z]->isBarline()) {
-                    continue;
-                }
-
-                processDirections(layerdata[z], staffindex);
-
-                if (layerdata[z]->isInterpretation()) {
-                    // MuseNote patch 135 (RC171): a bar of a whole-bar rest reads what its interpretations set as a
-                    // bar of notes does (it read their pedal marks only: a *MM, a *tscale or an ottava's end there
-                    // was lost).  No note of the layer is passed: the bar has none.
-                    handleInterpretationState(layerdata[z], staffindex, NULL);
-                }
-            }
+            readRestBar();
         }
 
         // Basic compensation for clef change (can be improved later):
