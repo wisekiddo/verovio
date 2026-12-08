@@ -103883,7 +103883,13 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 			bool first = true;
 			int number = 0;
 			do {
+				// Its marks, with the first of the measures it is written
+				// out as.  (Each of them took them again: a tempo, words or
+				// a rehearsal mark came back once a measure.  MuseNote
+				// RC344.)
+				m_laterBarOfRest = !first;
 				starttime = parseMeasure(children[i], starttime);
+				m_laterBarOfRest = false;
 				// The measures it is written out as are numbered on from the
 				// first, which takes the rest's own number (as the measure
 				// after the rest is numbered).  (Each took that number: a
@@ -104376,6 +104382,13 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 
 	for (int i=0; i<(int)children.size(); i++) {
 		string nodename = children[i].name();
+		if (m_laterBarOfRest && ((nodename == "pedal") || (nodename == "breath") || (nodename == "dynam")
+				|| (nodename == "hairpin") || (nodename == "tempo") || (nodename == "dir")
+				|| (nodename == "repeatMark") || (nodename == "reh"))) {
+			// written with the first of the measures a multi-measure rest
+			// is written out as (MuseNote RC344)
+			continue;
+		}
 		if (nodename == "staff") {
 			// A staff the score does not have is left out: its number is
 			// the file's own, and what stands on a staff is looked up by
@@ -106307,11 +106320,15 @@ HumNum Tool_mei2hum::parseMRest(xml_node mrest, HumNum starttime, HumNum length)
 	}
 	// Its fermata, and what else starts or ends on it, as on a rest.  (None
 	// was written: a fermata on a whole-bar rest was lost, and nothing said
-	// so.  MuseNote RC316.)
-	m_fermata = false;
-	processLinkedNodes(tok, mrest);
-	if (!m_fermata) {
-		processFermataAttribute(tok, mrest);
+	// so.  MuseNote RC316.)  A multi-measure rest's go with the first of the
+	// measures it is written out as, as its marks do: each took its own
+	// @fermata again, and it came back once a measure.  (MuseNote RC344.)
+	if (!m_laterBarOfRest) {
+		m_fermata = false;
+		processLinkedNodes(tok, mrest);
+		if (!m_fermata) {
+			processFermataAttribute(tok, mrest);
+		}
 	}
 
 	keepId(m_outdata.back()->addDataToken(tok, starttime QUARTER_CONVERT,
