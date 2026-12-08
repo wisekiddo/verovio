@@ -8575,17 +8575,20 @@ GridSlice* GridMeasure::addGraceToken(const string& tok, HumNum timestamp,
 //
 // GridMeasure::addDataToken -- Add a data token in the data slice at the given
 //    timestamp (or create a new data slice at that timestamp), placing the
-//    token at the specified part, staff, and voice index.
+//    token at the specified part, staff, and voice index.  A token with no
+//    **recip of its own, as a **mens one, is given its [duration], in the
+//    grid's time, which its voice is held for (HumGrid::extendDurationToken()).
+//    (MuseNote RC326)
 //
 
 GridSlice* GridMeasure::addDataToken(const string& tok, HumNum timestamp,
-		int part, int staff, int voice, int maxstaff) {
+		int part, int staff, int voice, int maxstaff, HumNum duration) {
 	GridSlice* gs = NULL;
 	if (this->empty() || (this->back()->getTimestamp() < timestamp)) {
 		// add a new GridSlice to an empty list or at end of list if timestamp
 		// is after last entry in list.
 		gs = new GridSlice(this, timestamp, SliceType::Notes, maxstaff);
-		gs->addToken(tok, part, staff, voice);
+		gs->addToken(tok, part, staff, voice, duration);
 		this->push_back(gs);
 	} else {
 		// search for existing line with same timestamp and the same slice type
@@ -8605,12 +8608,12 @@ GridSlice* GridMeasure::addDataToken(const string& tok, HumNum timestamp,
 				continue;
 			} else if ((*iterator)->getTimestamp() == timestamp) {
 				target = *iterator;
-				target->addToken(tok, part, staff, voice);
+				target->addToken(tok, part, staff, voice, duration);
 				gs = target;
 				break;
 			} else if (timestamp < (*iterator)->getTimestamp()) {
 				gs = new GridSlice(this, timestamp, SliceType::Notes, maxstaff);
-				gs->addToken(tok, part, staff, voice);
+				gs->addToken(tok, part, staff, voice, duration);
 				this->insert(iterator, gs);
 				break;
 			}
@@ -8620,7 +8623,7 @@ GridSlice* GridMeasure::addDataToken(const string& tok, HumNum timestamp,
 		if (iterator == this->end()) {
 			// Couldn't find a place for the lef, so place at end of measure.
 			gs = new GridSlice(this, timestamp, SliceType::Notes, maxstaff);
-			gs->addToken(tok, part, staff, voice);
+			gs->addToken(tok, part, staff, voice, duration);
 			this->insert(iterator, gs);
 		}
 	}
@@ -10808,7 +10811,7 @@ GridSlice::~GridSlice(void) {
 //     grow staff or voice array if needed.
 //
 
-void GridSlice::addToken(const string& tok, int parti, int staffi, int voicei) {
+void GridSlice::addToken(const string& tok, int parti, int staffi, int voicei, HumNum duration) {
 	if ((parti < 0) || (parti >= (int)this->size())) {
 		cerr << "Error: part index " << parti << " is out of range: size is ";
 		cerr << this->size() << endl;
@@ -10836,6 +10839,9 @@ void GridSlice::addToken(const string& tok, int parti, int staffi, int voicei) {
 		}
 	}
 	this->at(parti)->at(staffi)->at(voicei)->setToken(tok);
+	if (duration > 0) {
+		this->at(parti)->at(staffi)->at(voicei)->setDuration(duration);
+	}
 }
 
 
@@ -14836,6 +14842,13 @@ void HumGrid::extendDurationToken(int slicei, int parti, int staffi,
 	}
 
 	HumNum tokendur = Convert::recipToDuration((string)*token);
+	if (tokendur == 0) {
+		// A token with no **recip, as a **mens one: the duration it was given
+		// (GridMeasure::addDataToken()).  (It was not held: its voice ended at
+		// the next line, a staff's layers were merged and split again at every
+		// line, and the file was refused.  MuseNote RC326.)
+		tokendur = gv->getDuration();
+	}
 	HumNum currts   = m_allslices.at(slicei)->getTimestamp();
 	HumNum nextts   = m_allslices.at(slicei+1)->getTimestamp();
 	HumNum slicedur = nextts - currts;
@@ -104697,7 +104710,7 @@ void Tool_mei2hum::fillMensural(HumNum from, HumNum length, int layerindex) {
 	for (const auto& rest : rests) {
 		while (length >= rest.first) {
 			m_outdata.back()->addDataToken(rest.second, from QUARTER_CONVERT, m_currentStaff-1, 0, layerindex,
-					m_staffcount);
+					m_staffcount, rest.first QUARTER_CONVERT);
 			from += rest.first;
 			length -= rest.first;
 		}
@@ -105814,7 +105827,7 @@ HumNum Tool_mei2hum::parseNote_mensural(xml_node note, xml_node chord, string& o
 	if (!chord) {
 		if (gracenumber == 0) {
 			dataslice = m_outdata.back()->addDataToken(tok, starttime QUARTER_CONVERT,
-					m_currentStaff-1, 0, m_currentLayer-1, m_staffcount);
+					m_currentStaff-1, 0, m_currentLayer-1, m_staffcount, duration QUARTER_CONVERT);
 		} else {
 			dataslice = m_outdata.back()->addGraceToken(tok, starttime QUARTER_CONVERT,
 					m_currentStaff-1, 0, m_currentLayer-1, m_staffcount, gracenumber);
@@ -106200,7 +106213,7 @@ HumNum Tool_mei2hum::parseRest_mensural(xml_node rest, HumNum starttime) {
 	processFermataAttribute(output, rest);
 
 	m_outdata.back()->addDataToken(output, starttime QUARTER_CONVERT,
-			m_currentStaff-1, 0, m_currentLayer-1, m_staffcount);
+			m_currentStaff-1, 0, m_currentLayer-1, m_staffcount, duration QUARTER_CONVERT);
 
 	return starttime + duration;
 }

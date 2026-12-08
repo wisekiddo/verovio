@@ -4828,7 +4828,8 @@ class GridMeasure : public std::list<GridSlice*> {
 		                             int part, int staff, int voice, int maxpart,
 		                             int maxstaff);
 		GridSlice*   addDataToken   (const std::string& tok, HumNum timestamp,
-		                             int part, int staff, int voice, int maxstaff);
+		                             int part, int staff, int voice, int maxstaff,
+		                             HumNum duration = 0);
 		GridSlice*   addDataSubtoken(const std::string& tok, HumNum timestamp,
 		                             int part, int staff, int voice);
 		GridSlice*   addGraceToken  (const std::string& tok, HumNum timestamp,
@@ -4977,7 +4978,8 @@ class GridSlice : public std::vector<GridPart*> {
 		int getXmlidCount         (int partindex, int staffindex = -1);
 		int getDynamicsCount      (int partindex, int staffindex = -1);
 		int getFiguredBassCount   (int partindex, int staffindex = -1);
-		void addToken             (const std::string& tok, int parti, int staffi, int voicei);
+		void addToken             (const std::string& tok, int parti, int staffi, int voicei,
+		                           HumNum duration = 0);
 
 	protected:
 		HTp  createRecipTokenFromDuration  (HumNum duration);
