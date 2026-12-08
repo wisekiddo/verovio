@@ -117,8 +117,8 @@ std::u32string RightTrimLaidOut(std::u32string str);
 std::string UTF16to8(const std::u16string &in);
 
 /**
- * Format a string using vsnprintf.
- * The maximum length is giving by STRING_FORMAT_MAX_LEN
+ * Format a string using vsnprintf, whole, at any length (MuseNote patch 248, RC355: it was cut past
+ * STRING_FORMAT_MAX_LEN - 1 bytes).
  */
 std::string StringFormat(const char *fmt, ...);
 // This is the implementation callable with variable arguments

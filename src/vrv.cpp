@@ -205,19 +205,26 @@ void EnableLogToBuffer(bool value)
 
 std::string StringFormat(const char *fmt, ...)
 {
-    std::string str(STRING_FORMAT_MAX_LEN, 0);
     va_list args;
     va_start(args, fmt);
-    vsnprintf(&str[0], STRING_FORMAT_MAX_LEN, fmt, args);
+    std::string str = StringFormatVariable(fmt, args);
     va_end(args);
-    str.resize(strlen(str.data()));
     return str;
 }
 
 std::string StringFormatVariable(const char *format, va_list arg)
 {
-    std::string str(STRING_FORMAT_MAX_LEN, 0);
-    vsnprintf(&str[0], STRING_FORMAT_MAX_LEN, format, arg);
+    // MuseNote patch 248 (RC355): the string is formatted whole, at any length. It was written into
+    // STRING_FORMAT_MAX_LEN bytes, and all past 2047 was cut: of a log message (the toolkit logs all that humlib says
+    // in a conversion as one), and of a string built from a file's text (a MusicXML part's id in the path the reader
+    // looks the part up by, cut inside its quotes, threw). A format vsnprintf() cannot write (an encoding error) is
+    // written into those bytes, as before.
+    va_list measured;
+    va_copy(measured, arg);
+    const int length = vsnprintf(NULL, 0, format, measured);
+    va_end(measured);
+    std::string str((length < 0) ? STRING_FORMAT_MAX_LEN : (size_t)length + 1, 0);
+    vsnprintf(&str[0], str.size(), format, arg);
     str.resize(strlen(str.data()));
     return str;
 }
