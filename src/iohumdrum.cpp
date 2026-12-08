@@ -16303,6 +16303,7 @@ void HumdrumInput::convertMensuralToken(
         setLocationId(rest, token);
         appendElement(elements, pointers, rest);
         convertRest(rest, token, -1, staffindex);
+        addMensuralQuality(rest, token); // (its quality, as a note's: it was not read.  MuseNote RC289)
         if (token->find("~") != std::string::npos) {
             // rest->SetColored(BOOLEAN_true);
             if (ss.at(staffindex).mensuration_type == 1) {
@@ -27541,10 +27542,10 @@ bool HumdrumInput::checkForJoin(Note *note, hum::HTp token)
 // To do: add rhythmic scaling
 //
 
-void HumdrumInput::addMensuralQuality(Note *note, hum::HTp token)
+template <class ELEMENT> void HumdrumInput::addMensuralQuality(ELEMENT *element, hum::HTp token)
 {
     if (token->find("+") != std::string::npos) {
-        note->SetDurQuality(DURQUALITY_mensural_altera);
+        element->SetDurQuality(DURQUALITY_mensural_altera);
         return;
     }
 
@@ -27607,10 +27608,10 @@ void HumdrumInput::addMensuralQuality(Note *note, hum::HTp token)
 
     // Mark note/rest as perfect/imperfect:
     if (token->find("i") != std::string::npos) {
-        note->SetDurQuality(DURQUALITY_mensural_imperfecta);
+        element->SetDurQuality(DURQUALITY_mensural_imperfecta);
     }
     if (token->find("p") != std::string::npos) {
-        note->SetDurQuality(DURQUALITY_mensural_perfecta);
+        element->SetDurQuality(DURQUALITY_mensural_perfecta);
     }
 }
 

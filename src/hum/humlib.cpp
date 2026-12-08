@@ -106100,7 +106100,9 @@ HumNum Tool_mei2hum::parseRest_mensural(xml_node rest, HumNum starttime) {
 
 	humpitch = mensrhy + quality + humpitch;
 
-	string output = mensrhy + "r" + invisible + m_beamPrefix + m_beamPostfix;
+	// (with its quality: it was not written, and a reader of the Humdrum timed the rest by its mensuration alone.
+	// MuseNote RC289)
+	string output = mensrhy + quality + "r" + invisible + m_beamPrefix + m_beamPostfix;
 	m_beamPrefix.clear();
 	m_beamPostfix.clear();
 
