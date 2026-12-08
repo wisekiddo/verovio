@@ -32381,6 +32381,12 @@ std::vector<int> HumdrumInput::analyzeMultiRest(hum::HumdrumFile &infile)
     }
 
     // check to see if measures with single data item is a rest.
+    // Each a rest that says nothing but its length ("1r", "2.r"): a multi-measure rest says no more, and one that says
+    // more is drawn in its own measure. (A rest with a fermata lost it, and one not seen was drawn: MuseNote RC348.)
+    const auto bareRest = [](const std::string &text) {
+        size_t length = text.find_first_not_of("0123456789%.");
+        return (length > 0) && (length != std::string::npos) && (text.compare(length, std::string::npos, "r") == 0);
+    };
     std::vector<int> wholerest(barindex.size(), 0);
     std::vector<int> textrest(barindex.size(), 0);
     bool restQ;
@@ -32393,7 +32399,7 @@ std::vector<int> HumdrumInput::analyzeMultiRest(hum::HumdrumFile &infile)
                 if (!infile.token(line, j)->isKernLike()) {
                     continue;
                 }
-                if (!infile.token(line, j)->isRest()) {
+                if (!infile.token(line, j)->isRest() || !bareRest(*infile.token(line, j))) {
                     restQ = false;
                     break;
                 }
@@ -32494,11 +32500,53 @@ std::vector<int> HumdrumInput::analyzeMultiRest(hum::HumdrumFile &infile)
     // chord symbols were lost.)  Such a rest still takes the plain rests
     // after it into a rest of its own, as the first loop below always
     // made one of them: not across a repeat sign or a double barline.
+    // And one whose measure holds anything else that is read with a measure, from the rest before it to its own
+    // measure's end: a barline that is not a plain one ("==", a repeat sign), an interpretation (a clef, a meter, a
+    // key, a tempo; of the "*>" ones, a label in the first spine only: the reader takes a section's label from the
+    // first spine, and an expansion list from before the first data line, so one elsewhere is read with no measure),
+    // a local comment (words), a reference record, or a global layout but a bare break, which nothing reads (a
+    // rehearsal mark). Folded, its measure was not read: what it held was lost. (MuseNote RC348.)
+    const std::regex plainBarline("=[0-9]*");
     const auto keepsItsMeasure = [&](int i) {
-        for (int j = dataline[i - 1] + 1; j < dataline[i]; ++j) {
-            if ((infile.token(j, 0)->compare(0, 2, "*>") == 0)
-                && (infile.token(j, 0)->find("[") == std::string::npos)) {
+        int end = (i + 1 < (int)barindex.size()) ? barindex[i + 1] : infile.getLineCount();
+        for (int j = dataline[i - 1] + 1; j < end; ++j) {
+            const hum::HumdrumLine &held = infile[j];
+            if (j == dataline[i]) {
+                continue;
+            }
+            if (held.isBarline()) {
+                if (!std::regex_match(*infile.token(j, 0), plainBarline)) {
+                    return true;
+                }
+            }
+            else if (held.isInterpretation()) {
+                for (int k = 0; k < held.getFieldCount(); ++k) {
+                    const std::string &token = *held.token(k);
+                    if (token == "*") {
+                        continue;
+                    }
+                    if (token.compare(0, 2, "*>") == 0) {
+                        if ((k == 0) && (token.find('[') == std::string::npos)) {
+                            return true;
+                        }
+                        continue;
+                    }
+                    return true;
+                }
+            }
+            else if (held.isCommentLocal()) {
+                if (!held.isAllNull()) {
+                    return true;
+                }
+            }
+            else if (held.isReference()) {
                 return true;
+            }
+            else if (held.isCommentGlobal()) {
+                const std::string &text = held;
+                if ((text.compare(0, 5, "!!LO:") == 0) && (text != "!!LO:LB") && (text != "!!LO:PB")) {
+                    return true;
+                }
             }
         }
         for (int j = 0; j < infile[dataline[i]].getFieldCount(); ++j) {
@@ -32513,9 +32561,6 @@ std::vector<int> HumdrumInput::analyzeMultiRest(hum::HumdrumFile &infile)
     // group sequences of whole-meaure rests
     for (int i = (int)wholerest.size() - 2; i >= 0; i--) {
         if (bardur[i] != bardur[i + 1]) {
-            continue;
-        }
-        if (regex_search(*infile.token(barindex[i + 1], 0), regex("[^=0-9]"))) {
             continue;
         }
         if (wholerest[i] && wholerest[i + 1] && !keepsItsMeasure(i + 1)) {
