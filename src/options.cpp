@@ -13,6 +13,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <sstream>
 
 //----------------------------------------------------------------------------
@@ -336,6 +337,14 @@ void OptionInt::Init(int defaultValue, int minValue, int maxValue, bool definiti
 
 bool OptionInt::SetValueDbl(double value)
 {
+    // A double past an int has no int (its cast is undefined): out of bounds, as one past the option's own bounds.
+    // (A file's !!!verovio: line gives one, read as a double. MuseNote patch 235, RC337.)
+    if (!((value > (double)std::numeric_limits<int>::min() - 1.0)
+            && (value < (double)std::numeric_limits<int>::max() + 1.0))) {
+        LogError("Parameter value %f for '%s' out of bounds; default is %d, minimum %d, and maximum %d", value,
+            this->GetKey().c_str(), m_defaultValue, m_minValue, m_maxValue);
+        return false;
+    }
     return this->SetValue((int)value);
 }
 
