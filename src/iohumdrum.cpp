@@ -18287,6 +18287,7 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
         if (midibpm > 0) {
             tempo->SetMidiBpm(midibpm * m_globalTempoScaling * m_localTempoScaling.getFloat());
         }
+        setMetronome(tempo, text);
         if (placement == "between") {
             setStaffBetween(tempo, m_currentstaff);
         }
@@ -18717,11 +18718,46 @@ void HumdrumInput::insertTextWithNewlines(Label *label, const std::string &text)
 
 //////////////////////////////
 //
+// HumdrumInput::setMetronome -- The metronome a tempo's [text] shows, as MEI says one (@mm, @mm.unit, @mm.dots), as
+//     the MusicXML reader sets it from a <metronome>: the value and dots of the note before the equals sign, and the
+//     first number after it ("c. 108" too; a note after it, "[quarter] = [half]", is no metronome). Every tempo that
+//     takes a text reads it here. (It was shown only, as a symbol and text: an export of the score wrote no
+//     metronome, and a file that sets no *MM played on at the tempo before it. MuseNote RC352.)
+//
+
+void HumdrumInput::setMetronome(Tempo *tempo, const std::string &text)
+{
+    static const std::map<std::string, data_DURATION> units = { { "metNoteSquareBreve", DURATION_breve },
+        { "metNoteWhole", DURATION_1 }, { "metNoteHalfUp", DURATION_2 }, { "metNoteQuarterUp", DURATION_4 },
+        { "metNote8thUp", DURATION_8 }, { "metNote16thUp", DURATION_16 }, { "metNote32ndUp", DURATION_32 },
+        { "metNote64thUp", DURATION_64 }, { "metNote128thUp", DURATION_128 }, { "metNote256thUp", DURATION_256 },
+        { "metNote512thUp", DURATION_512 }, { "metNote1024thUp", DURATION_1024 } };
+    hum::HumRegex hre;
+    if (!hre.search(text, "\\[([^=\\]]*)\\]\\s*=\\s*[^\\d\\[\\]]*?(\\d+(?:\\.\\d+)?)")) {
+        return;
+    }
+    const std::vector<std::string> names = convertMusicSymbolNameToSmuflName(hre.getMatch(1));
+    const auto unit = names.empty() ? units.end() : units.find(names.front());
+    const double metronome = std::strtod(hre.getMatch(2).c_str(), NULL);
+    if ((unit == units.end()) || !std::isfinite(metronome) || (metronome <= 0)) {
+        return;
+    }
+    tempo->SetMm(metronome);
+    tempo->SetMmUnit(unit->second);
+    const int dots = (int)std::count(names.begin(), names.end(), "metAugmentationDot");
+    if (dots > 0) {
+        tempo->SetMmDots(dots);
+    }
+}
+
+//////////////////////////////
+//
 // HumdrumInput::setTempoContent --
 //
 
 bool HumdrumInput::setTempoContent(Tempo *tempo, const std::string &text, bool bold, bool italic)
 {
+    setMetronome(tempo, text);
 
     Rend *rend = NULL;
     hum::HumRegex hre;

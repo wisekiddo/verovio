@@ -673,6 +673,7 @@ protected:
     bool addTempoDirection(const std::string &text, const std::string &placement, bool bold, bool italic,
         hum::HTp token, int staffindex, int justification, const std::string &color);
     bool setTempoContent(Tempo *tempo, const std::string &text, bool bold, bool italic);
+    void setMetronome(Tempo *tempo, const std::string &text);
     bool setLabelContent(Label *label, const std::string &text);
     std::vector<std::string> convertMusicSymbolNameToSmuflName(const std::string &text);
     void processTerminalLong(hum::HTp token);
