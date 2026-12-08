@@ -104328,7 +104328,10 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 	if (!allequal) {
 		measuredur = maxdur;
 		for (int i=0; i<(int)durations.size(); i++) {
-			if (durations[i] > targetDur) {
+			// A staff overfills its measure only where a meter gives the measure a length: a score with none (as
+			// mensural music has) was taken for one of length 0, and every staff of a measure whose staves differ was
+			// said to overfill it, in the file too (MuseNote patch 236, RC338)
+			if ((targetDur > 0) && (durations[i] > targetDur)) {
 				std::ostringstream message;
 				message << "Error: measure " << m_currentMeasure;
 				message << " staff " << i+1 << " is overfilled: ";
