@@ -104681,6 +104681,16 @@ HumNum Tool_mei2hum::parseStaff_mensural(xml_node staff, HumNum starttime) {
 			}
 		}
 	}
+	// Each layer after the first starts with the staff's mensuration in its own spine, beside the one the staff
+	// starts with: a reader of the Humdrum takes a mensuration into the layer it stands in, and the staff's is
+	// written before its layers part.  (The layers after the first had none: the engine timed them with every
+	// level perfect, and read their qualities by the first layer's last mensuration.  MuseNote RC327.)
+	if (starttime == 0) {
+		for (int j=1; j<(int)layerPresent.size(); j++) {
+			m_outdata.back()->addMeterSigToken(makeHumdrumMensuration(atStart), starttime QUARTER_CONVERT,
+					m_currentStaff-1, 0, j, m_staffcount);
+		}
+	}
 	setMensuration(mensuration, atEnd);
 	// Humdrum times every layer of a staff by one mensuration, the staff's last *met
 	// (HumdrumFileStructure::prepareMensurationInformation()), where the engine times each layer by its own
