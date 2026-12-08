@@ -30686,11 +30686,14 @@ void HumdrumInput::checkForGlobalRehearsal(int line)
             continue;
         }
         hum::HumParamSet *hps = token->getLinkedParameterSet(i);
+        // Each set given to the barline is looked at: a set that is no LO one (as "!!LO:LB", a line break, which has
+        // too few pieces to be read as one) is passed over. (The first such set ended the search: a rehearsal mark
+        // after a line break was lost. MuseNote RC345.)
         if (hps == NULL) {
-            return;
+            continue;
         }
         if (hps->getNamespace1() != "LO") {
-            return;
+            continue;
         }
         std::string namespace2 = hps->getNamespace2();
         bool rehQ = namespace2 == "REH";
