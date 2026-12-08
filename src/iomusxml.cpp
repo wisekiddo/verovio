@@ -2265,6 +2265,8 @@ bool MusicXmlInput::ReadMusicXmlPart(pugi::xml_node node, Section *section, shor
         LogWarning("MusicXML import: There are %d hairpins left open", m_hairpinStack.size());
         m_hairpinStack.clear();
     }
+    // A pedal still held at the end of its part is the part's own: the next part's stop does not lift it
+    m_heldPedalFuncs.clear();
     // A tie still open at the end of its part ties nothing (left on the stack, the next part's notes of its pitch
     // ended it)
     while (!m_tieStack.empty()) this->DropOpenTie(m_tieStack.begin(), "the last");
@@ -3382,6 +3384,16 @@ void MusicXmlInput::ReadMusicXmlDirection(
                     pedal->SetGlyphAuth("smufl");
                     AttModule::SetExternalsymbols(pedal, "glyph.num", "U+E65A");
                 }
+            }
+            // A stop or a change lifts the pedal held under its number, so it is that pedal's: a sostenuto pedal's
+            // stop lifts the sostenuto pedal, not the damper (MuseNote RC369)
+            const int pedalN = std::max(1, xmlPedal.attribute("number").as_int());
+            if ((pedalType == "start") || (pedalType == "sostenuto")) {
+                m_heldPedalFuncs[pedalN] = pedal->GetFunc();
+            }
+            else if (const auto held = m_heldPedalFuncs.find(pedalN); held != m_heldPedalFuncs.end()) {
+                if (!held->second.empty()) pedal->SetFunc(held->second);
+                if (pedalType == "stop") m_heldPedalFuncs.erase(held);
             }
             if (staffNode) {
                 pedal->SetStaff(pedal->AttStaffIdent::StrToXsdPositiveIntegerList(

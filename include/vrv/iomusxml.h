@@ -830,6 +830,9 @@ private:
     std::vector<Harm *> m_harmStack;
     std::vector<Octave *> m_octaveStack;
     std::vector<Pedal *> m_pedalStack;
+    // The function of each pedal held down in the part ("" for the damper), by its MusicXML number: its stop and
+    // its change lift that pedal (MuseNote RC369)
+    std::map<int, std::string> m_heldPedalFuncs;
     std::vector<Tempo *> m_tempoStack;
     /**
      * The tempos the import has made, by their bar's count (m_measureCounts) and @tstamp: the score's start tempo before
