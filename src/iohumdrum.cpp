@@ -21123,6 +21123,12 @@ void HumdrumInput::addTextElement(
             setFontStyle(rend, myfontstyle);
             // addTextElement(element, pretext, myfontstyle, addSpacer, label);
         }
+        else {
+            // MuseNote patch 247 (RC354): no words before the music symbol (a coda, "[coda]", or a tempo's
+            // "[quarter] = [half]"): the text element made for them is freed. It was neither placed nor freed, at each
+            // load. (It is still made first, so every id made after it is the one it was.)
+            delete text;
+        }
         if (!musictext.empty()) {
             addMusicSymbol(element, rawmusictext);
         }
@@ -21140,6 +21146,12 @@ void HumdrumInput::addTextElement(
 
     std::vector<std::string> pieces;
     hre.split(pieces, data, "\\\\n");
+    if (pieces.empty()) {
+        // MuseNote patch 247 (RC354): no words at all (split() gives no piece of an empty text): the text element made
+        // for them is freed, as above
+        delete text;
+        return;
+    }
 
     for (int i = 0; i < (int)pieces.size(); ++i) {
         data = pieces[i];
