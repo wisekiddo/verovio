@@ -50363,7 +50363,7 @@ int MxmlEvent::getCrossStaffOffset(void) const {
 //
 
 void MxmlEvent::setVoiceNumber(int value) {
-	m_voice = (short)value;
+	m_voice = value;
 }
 
 
@@ -50374,7 +50374,7 @@ void MxmlEvent::setVoiceNumber(int value) {
 //
 
 void MxmlEvent::setStaffNumber(int value) {
-	m_staff = (short)value;
+	m_staff = value;
 }
 
 
@@ -50480,6 +50480,19 @@ bool MxmlEvent::parseEvent(xml_node el, xml_node nextel, HumNum starttime) {
 		}
 	}
 
+	// A staff or voice number past SHRT_MAX is none, as one past an int is
+	// (RC291): the part keeps a place for each staff, and each staff for its
+	// voices, up to the largest number named, and the engine's MusicXML
+	// reader takes as many staves.  (Each was kept in a short: 65538 was
+	// taken for staff 2, 100000 for -31072, which ended the process, and
+	// 1000000 for staff 16960.  MuseNote patch 254, RC367.)
+	if (tempstaff > SHRT_MAX) {
+		tempstaff = 0;
+	}
+	if (tempvoice > SHRT_MAX) {
+		tempvoice = 0;
+	}
+
 	bool emptyvoice = false;
 	if (!floatingharmony) {
 		if (tempvoice < 0) {
@@ -50517,10 +50530,10 @@ bool MxmlEvent::parseEvent(xml_node el, xml_node nextel, HumNum starttime) {
 	}
 
 	if (tempvoice >= 0) {
-		m_voice = (short)tempvoice;
+		m_voice = tempvoice;
 	}
 	if (tempstaff > 0) {
-		m_staff = (short)tempstaff;
+		m_staff = tempstaff;
 	}
 	// A note or rest reports its staff with a voice or not, as an event with
 	// a voice does: its part counts its staves from them, and keeps a voice

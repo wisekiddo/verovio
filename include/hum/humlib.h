@@ -5324,8 +5324,8 @@ class MxmlEvent {
 		bool               m_linked;       // true if a secondary chord note
 		int                m_sequence;     // ordering of event in XML file
 		static int         m_counter;      // counter for sequence variable
-		short              m_staff;        // staff number in part for event
-		short              m_voice;        // voice number in part for event
+		int                m_staff;        // staff number in part for event
+		int                m_voice;        // voice number in part for event
 		int                m_voiceindex;   // voice index of item (remapping)
       int                m_maxstaff;     // maximum staff number for measure
 		xml_node           m_hnode;        // harmony label starting at note event
