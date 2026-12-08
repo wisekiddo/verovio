@@ -49500,7 +49500,11 @@ void MxmlEvent::makeDummyRest(MxmlMeasure* owner, HumNum starttime,
 	m_linked = false;
 	m_sequence = -m_counter;
 	m_counter++;
-	m_voice = 1;  // don't know what the original voice number is
+	// No voice number (the original is not known): the rest fills the staff
+	// [staffindex] it is made for, where voice 1's number made the voice
+	// mapping move it to voice 1's staff, over that staff's notes (a note
+	// lost, or the bar's rhythm broken).  MuseNote patch 253, RC364.
+	m_voice = -1;
 	m_voiceindex = voiceindex;
 	m_staff = staffindex + 1;
 	m_maxstaff = m_staff;  // how is this used/set?
