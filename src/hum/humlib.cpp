@@ -8470,7 +8470,10 @@ GridSlice* GridMeasure::addGraceToken(const string& tok, HumNum timestamp,
 		gs = new GridSlice(this, timestamp, SliceType::GraceNotes, maxstaff);
 		gs->addToken(tok, part, staff, voice);
 		this->insert(this->begin(), gs);
-
+		// (The line made is given back, as every other line is: a grace
+		// note at the start of a measure was given none, and its syllables
+		// and its id were lost.  MuseNote RC314.)
+		return gs;
 	}
 
 	return NULL;
@@ -101758,7 +101761,7 @@ static bool readNumber(const string& text, double& number) {
 //
 
 static void keepId(GridSlice* slice, int staffindex, int voiceindex, xml_node node) {
-	// (No line is given back for a grace note at the start of a measure.)
+	// (No line is given back for a grace note that finds no place at the end of its measure.)
 	if (slice) {
 		HTp token = slice->at(staffindex)->at(0)->at(voiceindex)->getToken();
 		token->setValue("auto", "xmlid", node.attribute("xml:id").value());
@@ -105234,7 +105237,11 @@ HumNum Tool_mei2hum::parseNote(xml_node note, xml_node chord, string& output,
 
 	for (int i=0; i<(int)children.size(); i++) {
 		string nodename = children[i].name();
-		if ((nodename == "verse") && (dataslice != NULL)) {
+		if (chord && ((nodename == "verse") || (nodename == "syl"))) {
+			// A note of a chord has no line of its own: its chord writes its
+			// syllables on the chord's line (parseChordSyllables).  They were
+			// not written.  MuseNote RC314.
+		} else if ((nodename == "verse") && (dataslice != NULL)) {
 			hasverse = true;
 			parseVerse(children[i], dataslice->at(m_currentStaff-1)->at(0));
 		} else if ((nodename == "syl") && (dataslice != NULL)) {
@@ -105249,10 +105256,11 @@ HumNum Tool_mei2hum::parseNote(xml_node note, xml_node chord, string& output,
 		}
 	}
 
-	// (A note of a chord has no line of its own, and a grace note at the
-	// start of a measure is given none back.  A syllable written as an
-	// attribute of such a note was put into the line that is not there:
-	// the process ended.  It is left out, as a <verse> of such a note is.)
+	// (A note of a chord has no line of its own: its chord writes a
+	// syllable written as an attribute of it, as it writes its <verse>.  A
+	// grace note that finds no place at the end of its measure is given no
+	// line back.  A syllable of such a note was put into the line that is
+	// not there: the process ended.)
 	if (!hasverse && (dataslice != NULL)) {
 		string attsyl = note.attribute("syl").value();
 		if (!attsyl.empty()) {
@@ -105476,8 +105484,7 @@ void Tool_mei2hum::parseSylAttribute(const string& attsyl, GridStaff* staff) {
 		if (pieces[i].empty()) {
 			continue;
 		}
-		staff->setVerse(i, pieces[i]);
-		reportVerseNumber(i+1, m_currentStaff-1);
+		setVerse(staff, i, pieces[i]);
 	}
 }
 
@@ -107011,8 +107018,7 @@ void Tool_mei2hum::parseVerse(xml_node verse, GridStaff* staff) {
 		return;
 	}
 
-	staff->setVerse(nnum-1, versetext);
-	reportVerseNumber(nnum, m_currentStaff-1);
+	setVerse(staff, nnum-1, versetext);
 
 	return;
 }
@@ -107047,8 +107053,7 @@ void Tool_mei2hum::parseBareSyl(xml_node syl, GridStaff* staff) {
 		return;
 	}
 
-	staff->setVerse(nnum-1, versetext);
-	reportVerseNumber(nnum, m_currentStaff-1);
+	setVerse(staff, nnum-1, versetext);
 
 	return;
 }
@@ -107233,6 +107238,8 @@ HumNum Tool_mei2hum::parseChord(xml_node chord, HumNum starttime, int gracenumbe
 			parseNote(children[i], chord, tok, starttime, gracenumber);
 		} else if (nodename == "artic") {
 			// This is handled within parseNote();
+		} else if ((nodename == "verse") || (nodename == "syl")) {
+			// written on the chord's line once it is made (parseChordSyllables)
 		} else {
 			cerr << DKHTP << chord.name() << "/" << nodename << CURRLOC << endl;
 		}
@@ -107244,22 +107251,78 @@ HumNum Tool_mei2hum::parseChord(xml_node chord, HumNum starttime, int gracenumbe
 		processFermataAttribute(tok, chord);
 	}
 
-	// (a grace chord is written as a grace note is, in a grace slice of its own, and takes no time: written as a
-	// note, it took the place of the note it stands before: MuseNote RC122)
+	GridSlice* slice = NULL;
 	if (gracenumber > 0) {
-		keepId(m_outdata.back()->addGraceToken(tok, starttime QUARTER_CONVERT, m_currentStaff-1,
-			0, m_currentLayer-1, m_staffcount, gracenumber), m_currentStaff-1, m_currentLayer-1, chord);
-		return starttime;
+		// (a grace chord is written as a grace note is, in a grace slice of its own, and takes no time: written as a
+		// note, it took the place of the note it stands before: MuseNote RC122)
+		slice = m_outdata.back()->addGraceToken(tok, starttime QUARTER_CONVERT, m_currentStaff-1,
+			0, m_currentLayer-1, m_staffcount, gracenumber);
+	} else {
+		// (a tremolo's first chord carries its markup, for Tool_tremolo: MuseNote RC132)
+		if (!m_tremoloMarkup.empty()) {
+			tok += m_tremoloMarkup;
+			m_tremoloMarkup.clear();
+		}
+		slice = m_outdata.back()->addDataToken(tok, starttime QUARTER_CONVERT, m_currentStaff-1,
+			0, m_currentLayer-1, m_staffcount);
 	}
-	// (a tremolo's first chord carries its markup, for Tool_tremolo: MuseNote RC132)
-	if (!m_tremoloMarkup.empty()) {
-		tok += m_tremoloMarkup;
-		m_tremoloMarkup.clear();
+	keepId(slice, m_currentStaff-1, m_currentLayer-1, chord);
+	if (slice) {
+		parseChordSyllables(chord, slice->at(m_currentStaff-1)->at(0));
 	}
-	keepId(m_outdata.back()->addDataToken(tok, starttime QUARTER_CONVERT, m_currentStaff-1,
-		0, m_currentLayer-1, m_staffcount), m_currentStaff-1, m_currentLayer-1, chord);
 
-	return starttime + duration;
+	return (gracenumber > 0) ? starttime : starttime + duration;
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::parseChordSyllables -- A chord's syllables, its own and
+//    its notes', on the chord's line, which the Humdrum reader reads back
+//    as the chord's.  A note's syllable written as an attribute is its
+//    syllable when the note has no <verse> and no <syl>.  (No syllable of
+//    a chord was written: the chord's own had no case, and a note of a
+//    chord has no line of its own.  MuseNote RC314.)
+//
+
+void Tool_mei2hum::parseChordSyllables(xml_node chord, GridStaff* staff) {
+	for (xml_node owner = chord; owner;
+			owner = (owner == chord) ? chord.child("note") : owner.next_sibling("note")) {
+		bool hasverse = false;
+		for (xml_node child : owner.children()) {
+			if (strcmp(child.name(), "verse") == 0) {
+				hasverse = true;
+				parseVerse(child, staff);
+			} else if (strcmp(child.name(), "syl") == 0) {
+				hasverse = true;
+				parseBareSyl(child, staff);
+			}
+		}
+		if (!hasverse && (owner != chord)) {
+			parseSylAttribute(owner.attribute("syl").value(), staff);
+		}
+	}
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::setVerse -- A syllable of a verse, on the line of its
+//    note or chord.  A line holds one syllable of each verse: one of a
+//    verse that the line holds already (a chord's notes share their
+//    chord's line) is not written over it, and is said.  MuseNote RC314.
+//
+
+void Tool_mei2hum::setVerse(GridStaff* staff, int index, const string& text) {
+	if (staff->getVerse(index) != NULL) {
+		cerr << "Warning: a second syllable of verse " << (index + 1)
+				<< " on one line is not converted" << CURRLOC << endl;
+		return;
+	}
+	staff->setVerse(index, text);
+	reportVerseNumber(index + 1, m_currentStaff - 1);
 }
 
 

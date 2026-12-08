@@ -9365,6 +9365,8 @@ class Tool_mei2hum : public HumTool {
 		void   parseVerse            (xml_node verse, GridStaff* staff);
 		string parseSyl              (xml_node syl);
 		void   parseSylAttribute     (const string& attsyl, GridStaff* staff);
+		void   parseChordSyllables   (xml_node chord, GridStaff* staff);
+		void   setVerse              (GridStaff* staff, int index, const string& text);
 		void   reportVerseNumber     (int pmax, int staffindex);
 		string getEditorialAccidental(vector<xml_node>& children);
 		string getCautionaryAccidental(vector<xml_node>& children);
