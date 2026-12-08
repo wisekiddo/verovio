@@ -9320,6 +9320,8 @@ class Tool_mei2hum : public HumTool {
 		string getTremoloMarkup     (xml_node tremolo);
 		void   parseClef            (xml_node clef, HumNum starttime);
 		void   parseDynam           (xml_node dynam, HumNum starttime);
+		void   parseBreath          (xml_node breath);
+		void   parsePedal           (xml_node pedal);
 		void   parseHarm            (xml_node harm, HumNum starttime);
 		void   parseTempo           (xml_node tempo, HumNum starttime);
 		string tempoText            (xml_node tempo);
@@ -9330,6 +9332,7 @@ class Tool_mei2hum : public HumTool {
 		string getHumdrumRecip      (HumNum duration, int dotcount);
 		void   buildIdLinkMap       (xml_document& doc);
 		void   prepareBeamSpans     (xml_document& doc);
+		void   prepareGlissandos    (xml_document& doc);
 		void   processNodeStartLinks(string& output, xml_node node,
 		                             vector<xml_node>& nodelist);
 		void   processNodeStopLinks(string& output, xml_node node,
@@ -9386,6 +9389,8 @@ class Tool_mei2hum : public HumTool {
 		void   processHairpin        (hairpin_info& info);
 		void   writeHairpins         (void);
 		void   writeHarmsAtEnds      (void);
+		void   writeOctaves          (xml_node score);
+		void   writePedals           (void);
 		void   writeHarm             (GridSlice* target, int staffnum, const string& text);
 		void   processGraceNotes     (HumNum timestamp);
 		string prepareSystemDecoration(xml_node scoreDef, vector<GroupName>& names);
@@ -9396,6 +9401,7 @@ class Tool_mei2hum : public HumTool {
 		void   parseBarline          (xml_node barLine, HumNum starttime);
 		HumNum     timeOfBeat        (GridMeasure* gm, double beat, int meterunit);
 		GridSlice* sliceAtTime       (GridMeasure* gm, int staffindex, HumNum offset);
+		void       hideTime          (GridMeasure* gm, int staffindex, HumNum offset);
 		void       addHiddenVoices   (void);
 		vector<pair<HumNum, HumNum>> hiddenRests(const vector<HumNum>& times);
 		void       insertTempoLine   (GridMeasure* gm, HumNum timestamp, const string& token, bool atLine);
@@ -9447,6 +9453,8 @@ class Tool_mei2hum : public HumTool {
 		map<xml_node, pair<HumNum, xml_node>> m_tieEnds;
 		// The beam spans written as beam marks on their first and last notes (MuseNote RC313)
 		set<xml_node> m_writtenBeamSpans;
+		// The glissandos written, each from a note or a chord to another (MuseNote RC316)
+		set<xml_node> m_writtenGlissandos;
 		// In the measure being written, each layer (staff index, layer index) whose whole-measure rest took no time
 		// and was not written, with what its filler is written as: a rest seen, or not (MuseNote RC138)
 		map<pair<int, int>, string> m_untimedRests;
@@ -9480,6 +9488,15 @@ class Tool_mei2hum : public HumTool {
 		// The chord symbols at a measure's end or after it, written on its last line once every line is made
 		// (writeHarmsAtEnds()): the measure, the staff, the text (MuseNote RC266)
 		vector<std::tuple<GridMeasure*, int, string>> m_harmsAtEnds;
+		// The pedal marks, written once every line is made (writePedals()): each one's measure, the line it stands
+		// before (none at its measure's end), its staff, and its interpretations (MuseNote RC316)
+		struct PedalMark {
+			GridMeasure* measure;
+			GridSlice* line;
+			int staff;
+			vector<string> texts;
+		};
+		vector<PedalMark> m_pedals;
 
 		map<string, vector<xml_node>> m_startlinks;
 		map<string, vector<xml_node>> m_stoplinks;

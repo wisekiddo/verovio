@@ -101546,11 +101546,13 @@ bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
 	m_tremoloMarkup.clear();
 	m_hasTremolo = false;
 	m_staffPrograms.clear();
+	m_pedals.clear();
 
 	bool status = true; // for keeping track of problems in conversion process.
 
 	buildIdLinkMap(doc);
 	prepareBeamSpans(doc);
+	prepareGlissandos(doc);
 
 	auto score = doc.select_node("/mei/music/body/mdiv/score").node();
 
@@ -101604,6 +101606,10 @@ bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
 	// symbols at a measure's end, on its last line.
 	writeHairpins();
 	writeHarmsAtEnds();
+	// And the octave lines, around the lines of their notes, and the pedal
+	// marks, before the lines of their times.
+	writeOctaves(score);
+	writePedals();
 
 	// A measure that nothing was found in (no staff, or none that the
 	// score has) holds no line, and the grid cannot write such a measure:
@@ -101901,6 +101907,21 @@ GridSlice* Tool_mei2hum::sliceAtTime(GridMeasure* gm, int staffindex, HumNum off
 	}
 	found = new GridSlice(gm, when, SliceType::Notes, m_staffcount);
 	gm->insert(it, found);
+	hideTime(gm, staffindex, offset);
+	return found;
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::hideTime -- In the measure [gm], a time [offset] quarter
+//    notes from its start that the voice of the staff [staffindex] that
+//    nobody sees or hears starts a rest at (addHiddenVoices()), which gives
+//    the line there its time, and the staff a token on it.
+//
+
+void Tool_mei2hum::hideTime(GridMeasure* gm, int staffindex, HumNum offset) {
 	map<int, pair<int, set<HumNum>>>& staves = m_hiddenTimes[gm];
 	auto entry = staves.find(staffindex);
 	if (entry == staves.end()) {
@@ -101913,7 +101934,6 @@ GridSlice* Tool_mei2hum::sliceAtTime(GridMeasure* gm, int staffindex, HumNum off
 		entry = staves.emplace(staffindex, make_pair(voices, set<HumNum>())).first;
 	}
 	entry->second.second.insert(offset);
-	return found;
 }
 
 
@@ -103904,6 +103924,10 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 			string name = mark.name();
 			if (name == "dynam") {
 				parseDynam(mark, starttime);
+			} else if (name == "breath") {
+				parseBreath(mark);
+			} else if (name == "pedal") {
+				parsePedal(mark);
 			} else if (name == "tempo") {
 				parseTempo(mark, starttime);
 			} else {
@@ -103944,6 +103968,24 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 			// handled in process processNode(Start|Stop)Links(), which say
 			// one that is not written; one with no end draws nothing, and
 			// is passed over (MuseNote RC313)
+		} else if (((nodename == "gliss") || (nodename == "mordent") || (nodename == "turn"))
+				&& children[i].attribute("startid")) {
+			// handled in process processNode(Start|Stop)Links() (MuseNote
+			// RC316)
+		} else if (nodename == "octave") {
+			// written once every measure is made: writeOctaves() (MuseNote
+			// RC316)
+		} else if (nodename == "pedal") {
+			// placed with the marks (parsePedal(), MuseNote RC316)
+			marks.push_back(children[i]);
+		} else if (nodename == "breath") {
+			// by the note it follows (@startid), as MuseNote's editor
+			// writes one: handled in processNodeStartLinks(); by its beat,
+			// as the MusicXML reader writes one: placed with the marks
+			// (parseBreath()).  (MuseNote RC316.)
+			if (!children[i].attribute("startid")) {
+				marks.push_back(children[i]);
+			}
 		} else if (nodename == "dynam") {
 			marks.push_back(children[i]);
 		} else if (nodename == "hairpin") {
@@ -105642,10 +105684,14 @@ HumNum Tool_mei2hum::parseMRest(xml_node mrest, HumNum starttime, HumNum length)
 	if ((string(mrest.name()) == "mSpace") || (string(mrest.attribute("visible").value()) == "false")) {
 		tok += "yy";
 	}
-	// Add fermata on whole-measure rest if needed.
-
-	// Deal here with calculating number of dots needed for
-	// measure duration.
+	// Its fermata, and what else starts or ends on it, as on a rest.  (None
+	// was written: a fermata on a whole-bar rest was lost, and nothing said
+	// so.  MuseNote RC316.)
+	m_fermata = false;
+	processLinkedNodes(tok, mrest);
+	if (!m_fermata) {
+		processFermataAttribute(tok, mrest);
+	}
 
 	keepId(m_outdata.back()->addDataToken(tok, starttime QUARTER_CONVERT,
 			m_currentStaff-1, 0, m_currentLayer-1, m_staffcount), m_currentStaff-1, m_currentLayer-1, mrest);
@@ -106209,6 +106255,46 @@ void Tool_mei2hum::prepareBeamSpans(xml_document& doc) {
 
 //////////////////////////////
 //
+// Tool_mei2hum::prepareGlissandos -- The glissandos that are written: each
+//    from a note or a chord to another, as the Humdrum reader joins the h on
+//    the note one ends on to the H before it in its voice.  Any other is
+//    said, once, and not written: one with no note to end on (it names
+//    none, or the note it starts on, as the MusicXML reader makes of a
+//    fall), and one that starts or ends on anything else.  (Help!'s starts
+//    on a verse: its start was written nowhere, its end was, and a reader
+//    joined that end to the glissando before it.  MuseNote RC316.)
+//
+
+void Tool_mei2hum::prepareGlissandos(xml_document& doc) {
+	if (!doc.select_node("//gliss[@startid]")) {
+		return;
+	}
+	set<string> notes;
+	for (pugi::xpath_node found : doc.select_nodes("//note[@xml:id] | //chord[@xml:id]")) {
+		notes.insert(found.node().attribute("xml:id").value());
+	}
+	auto bare = [](string id) { return (id.rfind("#", 0) == 0) ? id.substr(1) : id; };
+	for (pugi::xpath_node found : doc.select_nodes("//gliss[@startid]")) {
+		xml_node gliss = found.node();
+		string start = bare(gliss.attribute("startid").value());
+		string end = bare(gliss.attribute("endid").value());
+		if (notes.count(start) && notes.count(end) && (end != start)) {
+			m_writtenGlissandos.insert(gliss);
+			continue;
+		}
+		xml_node measure = gliss.parent();
+		while (measure && (strcmp(measure.name(), "measure") != 0)) {
+			measure = measure.parent();
+		}
+		cerr << "Warning: a glissando that does not go from one note to another is not converted in measure "
+		     << (int)strtol(measure.attribute("n").value(), NULL, 10) << endl;
+	}
+}
+
+
+
+//////////////////////////////
+//
 // addBeamMark -- A beam's mark (L, J) in a note's token, or in a chord's
 //    first note's, where a <beam>'s marks are written.
 //
@@ -106240,6 +106326,45 @@ void Tool_mei2hum::processNodeStartLinks(string& output, xml_node node,
 			parseTrill(output, node, nodelist[i]);
 		} else if (nodename == "arpeg") {
 			parseArpeg(output, node, nodelist[i]);
+		} else if (nodename == "gliss") {
+			// H on the note it starts on, HH for a wavy one, and h on the
+			// note it ends on (processNodeStopLinks()), which the Humdrum
+			// reader joins to the H before it in its voice: one from a
+			// note or a chord to another, any other said
+			// (prepareGlissandos()).  (No glissando was written.  MuseNote
+			// RC316.)
+			if (m_writtenGlissandos.count(nodelist[i])) {
+				output += (string(nodelist[i].attribute("lform").value()) == "wavy") ? "HH" : "H";
+			}
+		} else if (nodename == "octave") {
+			// written once every measure is made: writeOctaves() (MuseNote
+			// RC316)
+		} else if (nodename == "pedal") {
+			// placed with the marks, at the time of the note it names:
+			// parsePedal() (MuseNote RC316)
+		} else if (nodename == "breath") {
+			// , on the note or chord it follows, as the Humdrum reader
+			// reads one (it has none on a rest: said).  (No breath mark
+			// was written.  MuseNote RC316.)
+			if ((strcmp(node.name(), "note") == 0) || (strcmp(node.name(), "chord") == 0)) {
+				output += ",";
+			} else {
+				cerr << "Warning: a breath mark after a rest is not converted" << CURRLOC << endl;
+			}
+		} else if (nodename == "mordent") {
+			// M an upper mordent, W any other, as the engine draws them,
+			// doubled for a long one: as the Humdrum reader reads them.  (No
+			// mordent was written.  MuseNote RC316.)
+			string mark = (string(nodelist[i].attribute("form").value()) == "upper") ? "M" : "W";
+			output += (string(nodelist[i].attribute("long").value()) == "true") ? mark + mark : mark;
+		} else if (nodename == "turn") {
+			// s$ a lower turn, sS any other, as the engine draws them; $S
+			// and SS a delayed one: as the Humdrum reader reads them (one
+			// sign alone it draws red).  (No turn was written.  MuseNote
+			// RC316.)
+			bool lower = (string(nodelist[i].attribute("form").value()) == "lower");
+			bool delayed = (string(nodelist[i].attribute("delayed").value()) == "true");
+			output += delayed ? (lower ? "$S" : "SS") : (lower ? "s$" : "sS");
 		} else if (nodename == "tupletSpan") {
 			// handled in processNodeStartLinks2
 		} else if ((nodename == "dir") || (nodename == "repeatMark")) {
@@ -106429,6 +106554,17 @@ void Tool_mei2hum::processNodeStopLinks(string& output, xml_node node,
 			if (m_writtenBeamSpans.count(nodelist[i])) {
 				addBeamMark(output, 'J');
 			}
+		} else if (nodename == "gliss") {
+			// its end, on the note it ends on (processNodeStartLinks(),
+			// MuseNote RC316)
+			if (m_writtenGlissandos.count(nodelist[i])) {
+				output += "h";
+			}
+		} else if (nodename == "octave") {
+			// written once every measure is made: writeOctaves() (MuseNote
+			// RC316)
+		} else if (nodename == "pedal") {
+			// its end: parsePedal() (MuseNote RC316)
 		} else {
 			cerr << DKHTP << nodename
 			     << " element in processNodeStopLinks()" << endl;
@@ -106594,6 +106730,17 @@ void Tool_mei2hum::parseFermata(string& output, xml_node node, xml_node fermata)
 	} else if (nodename == "chord") {
 		output += ';';
 	} else if (nodename == "rest") {
+		output += ';';
+	} else if (nodename == "mRest") {
+		// as on a rest: the Humdrum reader gives a whole-bar rest's ; to
+		// its mRest.  (It was refused, and the fermata lost.  MuseNote
+		// RC316.)
+		output += ';';
+	} else if (nodename == "multiRest") {
+		// on the rest of the first of the measures it is written out as
+		// (parseMRest()): Humdrum has no rest of several measures, and the
+		// reader draws that one in a measure of its own, with the fermata.
+		// (It was refused, and the fermata lost.  MuseNote RC316.)
 		output += ';';
 	} else {
 		cerr << DKHTP << "a fermata attached to a "
@@ -108336,6 +108483,302 @@ void Tool_mei2hum::parseHarm(xml_node harm, HumNum starttime) {
 
 //////////////////////////////
 //
+// beforeLineOf -- Where an interpretation goes that a reader is to give the
+//    line [slice] of the measure [gm]: before it, after the interpretations
+//    already before it, and before the layout and comment lines right
+//    before it, which belong to the tokens after them (a layout comment is
+//    given to the next token of its voice that is not null, and an
+//    interpretation is such a token: processLocalParametersForStrand()).
+//
+
+static GridMeasure::iterator beforeLineOf(GridMeasure* gm, GridSlice* slice) {
+	auto at = std::find(gm->begin(), gm->end(), slice);
+	while ((at != gm->begin()) && (((*std::prev(at))->getType() == SliceType::Layouts)
+			|| ((*std::prev(at))->getType() == SliceType::LocalComments))) {
+		at--;
+	}
+	return at;
+}
+
+
+
+//////////////////////////////
+//
+// placeOfId -- Where the token made of the element [id] names stands (a
+//    note of a chord: its chord's token): its measure, its line and its
+//    staff.  No line where none was made of it.
+//
+
+struct TokenPlace {
+	GridMeasure* measure = NULL;
+	GridSlice* slice = NULL;
+	int staff = -1;
+};
+
+static TokenPlace placeOfId(HumGrid& grid, string id) {
+	TokenPlace place;
+	if (id.rfind("#", 0) == 0) {
+		id.erase(0, 1);
+	}
+	if (id.empty()) {
+		return place;
+	}
+	for (GridMeasure* gm : grid) {
+		for (GridSlice* slice : *gm) {
+			if (!slice->isDataSlice()) {
+				continue;
+			}
+			for (int p=0; p<(int)slice->size(); p++) {
+				for (GridVoice* voice : *slice->at(p)->at(0)) {
+					// (a voice that has nothing on this line has no token)
+					HTp token = voice ? voice->getToken() : NULL;
+					if (!token) {
+						continue;
+					}
+					bool named = (token->getValue("auto", "xmlid") == id);
+					for (int k=0; (!named) && (k<token->getSubtokenCount()); k++) {
+						named = (token->getValue("auto", "noteid" + to_string(k)) == id);
+					}
+					if (named) {
+						place.measure = gm;
+						place.slice = slice;
+						place.staff = p;
+						return place;
+					}
+				}
+			}
+		}
+	}
+	return place;
+}
+
+
+
+//////////////////////////////
+//
+// movedByOctaves -- The **kern note [subtoken] moved by [octaves]: the run
+//    of its pitch's letter, which says its octave, made longer or shorter.
+//
+
+static string movedByOctaves(const string& subtoken, int octaves) {
+	size_t first = subtoken.find_first_of("abcdefgABCDEFG");
+	if (first == string::npos) {
+		return subtoken;
+	}
+	size_t last = first;
+	while ((last + 1 < subtoken.size()) && (subtoken[last + 1] == subtoken[first])) {
+		last++;
+	}
+	int count = (int)(last - first + 1);
+	char letter = (char)tolower(subtoken[first]);
+	int octave = (islower(subtoken[first]) ? 3 + count : 4 - count) + octaves;
+	string letters = (octave >= 4) ? string(octave - 3, letter) : string(4 - octave, (char)toupper(letter));
+	return subtoken.substr(0, first) + letters + subtoken.substr(last + 1);
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::writeOctaves -- Each octave line of [score], once every
+//    line is made, as the Humdrum reader reads one: *8va, *8ba, *15ma or
+//    *15ba in its staff's first voice before the line of the note, chord or
+//    rest it starts on, and *X8va (and so on) after the line of the one it
+//    ends on.  The reader draws every note of the staff between them moved
+//    by the line, and takes the line's ends from the lines next to them
+//    (the start before the layout and comment lines of its line:
+//    beforeLineOf()).  **kern holds the pitch that
+//    sounds: a note the engine plays moved by the line (of the first layer
+//    of the line's staff in the line's measure for a line above, of its last
+//    for one below, from the time of the line's start to the time of its
+//    end) and that names no octave it sounds in (@oct.ges, which the
+//    MusicXML reader writes and MuseNote's editor does not) is written in
+//    the octave it sounds in.  A line of another distance, or on several
+//    staves, or with an end that was not written, is said.  (No octave line
+//    was written, and such a note was written in the octave it is drawn in.
+//    MuseNote RC316.)
+//
+
+void Tool_mei2hum::writeOctaves(xml_node score) {
+	pugi::xpath_node_set octaves = score.select_nodes(".//octave");
+	if (octaves.empty()) {
+		return;
+	}
+	octaves.sort();
+	map<string, xml_node> notes;
+	for (pugi::xpath_node found : score.select_nodes(".//note[@xml:id]")) {
+		notes[found.node().attribute("xml:id").value()] = found.node();
+	}
+	// the order of every line of notes, to tell an end from a start
+	map<GridSlice*, int> order;
+	for (GridMeasure* gm : m_outdata) {
+		for (GridSlice* slice : *gm) {
+			order.emplace(slice, (int)order.size());
+		}
+	}
+	for (pugi::xpath_node found : octaves) {
+		xml_node octave = found.node();
+		xml_node measure = octave.parent();
+		string where = " in measure " + string(measure.attribute("n").value());
+		string dis = octave.attribute("dis").value();
+		bool below = (strcmp(octave.attribute("dis.place").value(), "below") == 0);
+		// as the engine plays it
+		int shift = (dis == "8") ? 1 : ((dis == "15") ? 2 : ((dis == "22") ? 3 : 0));
+		string name = (shift == 1) ? (below ? "8ba" : "8va") : ((shift == 2) ? (below ? "15ba" : "15ma") : "");
+		if (string(octave.attribute("staff").value()).find_first_of(" \t\n") != string::npos) {
+			cerr << "Warning: an octave line on several staves is not converted" << where << endl;
+			continue;
+		}
+		TokenPlace start = placeOfId(m_outdata, octave.attribute("startid").value());
+		TokenPlace end = placeOfId(m_outdata, octave.attribute("endid").value());
+		if ((start.slice == NULL) || (end.slice == NULL)) {
+			cerr << "Warning: an octave line with an end that was not written is not converted" << where << endl;
+			continue;
+		}
+		if (order[end.slice] < order[start.slice]) {
+			cerr << "Warning: an octave line that ends before it starts is not converted" << where << endl;
+			continue;
+		}
+		int staff = octave.attribute("staff") ? octave.attribute("staff").as_int() - 1 : start.staff;
+		if ((staff < 0) || (staff >= m_staffcount)) {
+			cerr << "Warning: an octave line for a staff the score does not have is not converted" << where << endl;
+			continue;
+		}
+
+		// the notes it moves, written in the octave they sound in
+		int voice = -1;
+		int number = 0;
+		string staffnum = to_string(staff + 1);
+		for (xml_node layer : measure.find_child_by_attribute("staff", "n", staffnum.c_str()).children("layer")) {
+			// (a layer's voice, as parseLayer() numbers it)
+			number = layer.attribute("n") ? layer.attribute("n").as_int() : number + 1;
+			if ((voice < 0) || below) {
+				voice = number - 1;
+			}
+		}
+		if ((voice >= 0) && (shift > 0)) {
+			bool active = false;
+			bool done = false;
+			for (GridMeasure* gm : m_outdata) {
+				for (GridSlice* slice : *gm) {
+					active = active || (slice == start.slice);
+					if (active && slice->isDataSlice() && (voice < (int)slice->at(staff)->at(0)->size())) {
+						GridVoice* gv = slice->at(staff)->at(0)->at(voice);
+						HTp token = gv ? gv->getToken() : NULL;
+						if (token && !token->isNull()) {
+							vector<string> subtokens = token->getSubtokens();
+							bool moved = false;
+							for (int k=0; k<(int)subtokens.size(); k++) {
+								// (a chord's notes by their places in it, a note by its own id: keepId())
+								string id = token->getValue("auto", "noteid" + to_string(k));
+								if (id.empty() && (k == 0)) {
+									id = token->getValue("auto", "xmlid");
+								}
+								auto note = notes.find(id);
+								if ((note != notes.end()) && !note->second.attribute("oct.ges")) {
+									subtokens[k] = movedByOctaves(subtokens[k], below ? -shift : shift);
+									moved = true;
+								}
+							}
+							if (moved) {
+								string text;
+								for (int k=0; k<(int)subtokens.size(); k++) {
+									text += (k ? " " : "") + subtokens[k];
+								}
+								token->setText(text);
+							}
+						}
+					}
+					if (slice == end.slice) {
+						done = true;
+						break;
+					}
+				}
+				if (done) {
+					break;
+				}
+			}
+		}
+
+		if (name.empty()) {
+			cerr << "Warning: an octave line of a distance Humdrum has no line for is not converted" << where << endl;
+			continue;
+		}
+		// (in the staff's first voice: a line of a staff with no voice on it gets one)
+		auto mark = [staff](GridSlice* line, const string& text) {
+			GridStaff* voices = line->at(staff)->at(0);
+			if (voices->empty()) {
+				voices->push_back(new GridVoice);
+			}
+			voices->at(0)->setToken(text);
+		};
+		// its start: before the line it starts on
+		auto at = beforeLineOf(start.measure, start.slice);
+		GridSlice* line = new GridSlice(start.measure, start.slice->getTimestamp(), SliceType::Ottavas);
+		line->initializeBySlice(start.slice);
+		start.measure->insert(at, line);
+		mark(line, "*" + name);
+		// its end: after the line it ends on
+		at = std::next(std::find(end.measure->begin(), end.measure->end(), end.slice));
+		HumNum when = (at != end.measure->end()) ? (*at)->getTimestamp() : end.measure->getTimestamp() + end.measure->getDuration();
+		line = new GridSlice(end.measure, when, SliceType::Ottavas);
+		line->initializeBySlice(end.slice);
+		end.measure->insert(at, line);
+		mark(line, "*X" + name);
+	}
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::writePedals -- Each pedal mark (parsePedal()), once every
+//    line is made, before the line it stands before (beforeLineOf()), or at
+//    its measure's end after the measure's last line, each in turn as it was
+//    read (a bounce's *Xped before its *ped).  (MuseNote RC316.)
+//
+
+void Tool_mei2hum::writePedals(void) {
+	for (const PedalMark& pedal : m_pedals) {
+		GridMeasure* gm = pedal.measure;
+		GridSlice* line = pedal.line;
+		// as many voices as the line of notes next to it has
+		GridSlice* layout = line;
+		auto at = gm->end();
+		if (line != NULL) {
+			at = beforeLineOf(gm, line);
+		} else {
+			for (GridSlice* slice : *gm) {
+				if (slice->isNoteSlice()) {
+					layout = slice;
+				}
+			}
+		}
+		HumNum when = (line != NULL) ? line->getTimestamp() : gm->getTimestamp() + gm->getDuration();
+		for (const string& text : pedal.texts) {
+			GridSlice* mark = NULL;
+			if (layout != NULL) {
+				mark = new GridSlice(gm, when, SliceType::_Interpretation);
+				mark->initializeBySlice(layout);
+			} else {
+				mark = new GridSlice(gm, when, SliceType::_Interpretation, m_staffcount);
+			}
+			gm->insert(at, mark);
+			// (in the staff's first voice: a line of a staff with no voice on it gets one)
+			GridStaff* voices = mark->at(pedal.staff)->at(0);
+			if (voices->empty()) {
+				voices->push_back(new GridVoice);
+			}
+			voices->at(0)->setToken(text);
+		}
+	}
+	m_pedals.clear();
+}
+
+
+
+//////////////////////////////
+//
 // Tool_mei2hum::writeHarmsAtEnds -- Each chord symbol at its measure's end
 //    or after it (parseHarm()), on the measure's last line of notes, once
 //    every line is made: the voices that give marks their own lines
@@ -108519,6 +108962,150 @@ void Tool_mei2hum::parseDynam(xml_node dynam, HumNum starttime) {
 		part->setDynamics(text);
 		m_outdata.setDynamicsPresent(staffnum-1);
 	}
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::parseBreath -- A breath mark said by its beat (@tstamp),
+//    as the MusicXML reader writes one (a tenth of a beat before the note
+//    after it): the Humdrum reader's , on the note or chord it follows,
+//    the one its staff sounds at that beat, in the first voice that sounds
+//    a note there.  (The reader puts it at four fifths of that note: form
+//    only, as the beat of a breath is not timed.)  One that follows a rest
+//    (the reader has no breath on a rest), or no note of its measure, is
+//    said.  (No breath mark was written.  MuseNote RC316.)
+//
+
+void Tool_mei2hum::parseBreath(xml_node breath) {
+	NODE_VERIFY(breath, )
+	int staffnum = breath.attribute("staff").as_int();
+	if ((staffnum < 1) || (staffnum > m_staffcount)) {
+		cerr << "Warning: a breath mark for a staff the score does not have is not converted" << CURRLOC << endl;
+		return;
+	}
+	double beat = 0.0;
+	if (!readNumber(breath.attribute("tstamp").value(), beat)) {
+		cerr << "Warning: a breath mark with no beat is not converted" << CURRLOC << endl;
+		return;
+	}
+	GridMeasure* gm = m_outdata.back();
+	HumNum when = gm->getTimestamp() + timeOfBeat(gm, beat, m_currentMeterUnit.at(staffnum - 1));
+	// what each voice of the staff sounds at that beat: the last it starts before it
+	vector<HTp> sounding;
+	for (GridSlice* slice : *gm) {
+		if (!slice->isNoteSlice() || !(slice->getTimestamp() < when)) {
+			continue;
+		}
+		GridStaff* staff = slice->at(staffnum - 1)->at(0);
+		for (int v=0; v<(int)staff->size(); v++) {
+			// (a voice that has nothing on this line has no token)
+			HTp token = staff->at(v) ? staff->at(v)->getToken() : NULL;
+			if (token && !token->isNull()) {
+				if (v >= (int)sounding.size()) {
+					sounding.resize(v + 1, NULL);
+				}
+				sounding[v] = token;
+			}
+		}
+	}
+	for (HTp token : sounding) {
+		if (token && !Convert::isKernRest(*token)) {
+			token->setText((string)*token + ",");
+			return;
+		}
+	}
+	if (sounding.empty()) {
+		cerr << "Warning: a breath mark with no note before it in its measure is not converted" << CURRLOC << endl;
+	} else {
+		cerr << "Warning: a breath mark after a rest is not converted" << CURRLOC << endl;
+	}
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::parsePedal -- A pedal mark, as the Humdrum reader reads
+//    one: *ped (down), *Xped (up), or *Xped and *ped (a bounce), in its
+//    staff's spine before the line of its time, whose time the reader gives
+//    it (from the next token of the staff): the line of the notes that
+//    start there, or one of its own (sliceAtTime()), where a token of the
+//    staff starts (hideTime()).  At its measure's end, after the measure's
+//    last line, before its barline, whose time the reader gives it.
+//    Written once every line is made (writePedals()).  A mark of another
+//    pedal than the damper (@func sostenuto, soft or silent: *ped is the
+//    damper pedal's, and the reader makes no other), a half pedal, or one
+//    with no time or outside its measure, is said; so are a pedal's form and
+//    its end (the engine plays a pedal at its start: its end draws its
+//    line), which the reader gives none (it draws the pedal its own way).
+//    (No pedal mark was written.  MuseNote RC316.)
+//
+
+void Tool_mei2hum::parsePedal(xml_node pedal) {
+	NODE_VERIFY(pedal, )
+	// (one with no function is the damper pedal, as the engine draws and plays one)
+	string func = pedal.attribute("func").value();
+	if (!func.empty() && (func != "sustain")) {
+		cerr << "Warning: a pedal mark of the " << func << " pedal is not converted" << CURRLOC << endl;
+		return;
+	}
+	string dir = pedal.attribute("dir").value();
+	vector<string> texts;
+	if (dir == "down") {
+		texts = {"*ped"};
+	} else if (dir == "up") {
+		texts = {"*Xped"};
+	} else if (dir == "bounce") {
+		texts = {"*Xped", "*ped"};
+	} else {
+		cerr << "Warning: a pedal mark that is no down, up or bounce is not converted" << CURRLOC << endl;
+		return;
+	}
+	GridMeasure* gm = m_outdata.back();
+	// by its beat, or by the note it starts on (@startid), whose staff it is on when it names none
+	int startstaff = 0;
+	GridSlice* anchor = pedal.attribute("tstamp") ? NULL : startOf(pedal, gm, startstaff);
+	int staffnum = pedal.attribute("staff") ? pedal.attribute("staff").as_int() : startstaff;
+	if ((staffnum < 1) || (staffnum > m_staffcount)) {
+		cerr << "Warning: a pedal mark for a staff the score does not have is not converted" << CURRLOC << endl;
+		return;
+	}
+	HumNum offset = 0;
+	double beat = 0.0;
+	if (readNumber(pedal.attribute("tstamp").value(), beat)) {
+		offset = timeOfBeat(gm, beat, m_currentMeterUnit.at(staffnum - 1));
+	} else if (anchor != NULL) {
+		offset = anchor->getTimestamp() - gm->getTimestamp();
+	} else {
+		cerr << "Warning: a pedal mark with no time is not converted" << CURRLOC << endl;
+		return;
+	}
+	if ((offset < 0) || (offset > gm->getDuration())) {
+		cerr << "Warning: a pedal mark outside its measure is not converted" << CURRLOC << endl;
+		return;
+	}
+	GridSlice* line = NULL;
+	if (offset < gm->getDuration()) {
+		line = sliceAtTime(gm, staffnum - 1, offset);
+		bool starts = false;
+		for (GridVoice* voice : *line->at(staffnum - 1)->at(0)) {
+			// (a voice that has nothing on this line has no token)
+			HTp token = voice ? voice->getToken() : NULL;
+			starts = starts || (token && !token->isNull());
+		}
+		if (!starts) {
+			hideTime(gm, staffnum - 1, offset);
+		}
+	}
+	if (pedal.attribute("form")) {
+		cerr << "Warning: the form of a pedal mark is not converted" << CURRLOC << endl;
+	}
+	if (pedal.attribute("endid") || pedal.attribute("tstamp2")) {
+		cerr << "Warning: the end of a pedal mark is not converted" << CURRLOC << endl;
+	}
+	m_pedals.push_back({gm, line, staffnum - 1, texts});
 }
 
 
