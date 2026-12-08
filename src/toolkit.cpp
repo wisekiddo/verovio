@@ -761,7 +761,17 @@ bool Toolkit::LoadData(const std::string &data, bool resetLogBuffer)
         stringstream conversion;
 
         this->LogRedirectStart();
-        bool status = converter.convert(conversion, xmlfile);
+        bool status = false;
+        try {
+            status = converter.convert(conversion, xmlfile);
+        }
+        catch (const std::exception &e) {
+            // humlib throws where it ended the process (MuseNote patch 228, RC329), as its readers of numbers do, and
+            // nothing above this catches it: the file is refused with the reason
+            this->LogRedirectStop();
+            LogError("Error converting MusicXML data: %s", e.what());
+            return false;
+        }
         this->LogRedirectStop();
         if (!status) {
             LogWarning("Problem converting MusicXML to Humdrum (see warning above this line for possible reasons");
@@ -816,7 +826,17 @@ bool Toolkit::LoadData(const std::string &data, bool resetLogBuffer)
         stringstream conversion;
 
         this->LogRedirectStart();
-        bool status = converter.convertString(conversion, data);
+        bool status = false;
+        try {
+            status = converter.convertString(conversion, data);
+        }
+        catch (const std::exception &e) {
+            // humlib throws where it ended the process (MuseNote patch 228, RC329), as its readers of numbers do, and
+            // nothing above this catches it: the file is refused with the reason
+            this->LogRedirectStop();
+            LogError("Error converting MuseData data: %s", e.what());
+            return false;
+        }
         this->LogRedirectStop();
         if (!status) {
             LogWarning("Problem converting MuseData to Humdrum (see warning above this line for possible reasons");
@@ -851,7 +871,17 @@ bool Toolkit::LoadData(const std::string &data, bool resetLogBuffer)
         std::stringstream conversion;
 
         this->LogRedirectStart();
-        bool status = converter.convert(conversion, data);
+        bool status = false;
+        try {
+            status = converter.convert(conversion, data);
+        }
+        catch (const std::exception &e) {
+            // humlib throws where it ended the process (MuseNote patch 228, RC329), as its readers of numbers do, and
+            // nothing above this catches it: the file is refused with the reason
+            this->LogRedirectStop();
+            LogError("Error converting EsAC data: %s", e.what());
+            return false;
+        }
         this->LogRedirectStop();
         if (!status) {
             LogWarning("Problem converting EsAC to Humdrum (see warning above this line for possible reasons");
@@ -2353,7 +2383,18 @@ const char *Toolkit::GetHumdrumBuffer()
         hum::Tool_mei2hum converter;
 
         this->LogRedirectStart();
-        bool status = converter.convert(out, infile);
+        bool status = false;
+        try {
+            status = converter.convert(out, infile);
+        }
+        catch (const std::exception &e) {
+            // (as ConvertMEIToHumdrum refuses it: humlib throws where it ended the process, MuseNote patch 228 (RC329),
+            // as its readers of numbers do: no Humdrum for such a score, never a part of one)
+            this->LogRedirectStop();
+            LogError("Error converting MEI data to Humdrum: %s", e.what());
+            this->SetHumdrumBuffer("");
+            return (m_humdrumBuffer) ? m_humdrumBuffer : "[empty]";
+        }
         this->LogRedirectStop();
         if (!status) {
             LogWarning("Problem converting MEI to Humdrum (see warning above this line for possible reasons");
@@ -2485,46 +2526,55 @@ std::string Toolkit::ConvertHumdrumToHumdrum(const std::string &humdrumData)
 {
 #ifndef NO_HUMDRUM_SUPPORT
 
-    hum::HumdrumFileSet infiles;
-    // bool result = infiles.readString(humdrumData);
-    bool result = infiles.readString(humdrumData);
-    if (!result) {
-        this->SetHumdrumBuffer("");
-        return "";
-    }
-    if (infiles.getCount() == 0) {
-        this->SetHumdrumBuffer("");
-        return "";
-    }
+    try {
+        hum::HumdrumFileSet infiles;
+        // bool result = infiles.readString(humdrumData);
+        bool result = infiles.readString(humdrumData);
+        if (!result) {
+            this->SetHumdrumBuffer("");
+            return "";
+        }
+        if (infiles.getCount() == 0) {
+            this->SetHumdrumBuffer("");
+            return "";
+        }
 
-    // Apply Humdrum tools if there are any filters in the file.
-    hum::Tool_filter filter;
-    for (int i = 0; i < infiles.getCount(); ++i) {
-        if (infiles[i].hasGlobalFilters()) {
-            filter.run(infiles[i]);
+        // Apply Humdrum tools if there are any filters in the file.
+        hum::Tool_filter filter;
+        for (int i = 0; i < infiles.getCount(); ++i) {
+            if (infiles[i].hasGlobalFilters()) {
+                filter.run(infiles[i]);
+                if (filter.hasHumdrumText()) {
+                    infiles[i].readString(filter.getHumdrumText());
+                }
+                else {
+                    // should have auto updated itself in the filter.
+                }
+            }
+        }
+
+        // Apply Humdrum tools to the entire set if they are
+        // at the universal level.
+        if (infiles.hasUniversalFilters()) {
+            filter.runUniversal(infiles);
             if (filter.hasHumdrumText()) {
-                infiles[i].readString(filter.getHumdrumText());
-            }
-            else {
-                // should have auto updated itself in the filter.
+                infiles.readString(filter.getHumdrumText());
             }
         }
-    }
 
-    // Apply Humdrum tools to the entire set if they are
-    // at the universal level.
-    if (infiles.hasUniversalFilters()) {
-        filter.runUniversal(infiles);
-        if (filter.hasHumdrumText()) {
-            infiles.readString(filter.getHumdrumText());
-        }
+        hum::HumdrumFile &infile = infiles[0];
+        std::stringstream humout;
+        humout << infile;
+        this->SetHumdrumBuffer(humout.str().c_str());
+        return humout.str();
     }
-
-    hum::HumdrumFile &infile = infiles[0];
-    std::stringstream humout;
-    humout << infile;
-    this->SetHumdrumBuffer(humout.str().c_str());
-    return humout.str();
+    catch (const std::exception &e) {
+        // humlib throws where it ended the process (MuseNote patch 228, RC329), as its readers of numbers do, and a
+        // file's filter runs its tools: the file is refused with the reason, as the Humdrum import refuses it
+        LogError("Error filtering Humdrum data: %s", e.what());
+        this->SetHumdrumBuffer("");
+        return "";
+    }
 #else
     return "";
 #endif

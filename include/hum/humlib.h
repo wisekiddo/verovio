@@ -62,6 +62,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <regex>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -128,6 +129,19 @@ class MuseData;
 class MuseDataSet;
 class GridVoice;
 class GotScore;
+
+
+// What humlib throws where it ended the process: it runs inside an application (Verovio's toolkit, and the app around
+// it), which exit() closed, from a tool a file's own filter line runs. The status is the one exit() was given, the
+// reason what the place reports. (MuseNote patch 228, RC329.)
+class HumlibExit : public std::runtime_error {
+	public:
+		HumlibExit(int status, const std::string& reason)
+				: std::runtime_error(reason), m_status(status) {}
+		int getStatus(void) const { return m_status; }
+	private:
+		int m_status;
+};
 
 
 class HumParameter : public std::string {

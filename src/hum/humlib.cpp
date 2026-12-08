@@ -22806,7 +22806,7 @@ void HumdrumFileBase::readStringFromHttpUri(stringstream& inputdata,
 	unsigned short int port = 80;
 	int socket_id = open_network_socket(hostname, port);
 	if (::write(socket_id, request.str().c_str(), request.str().size()) == -1) {
-		exit(-1);
+		throw HumlibExit(-1, "a web request for Humdrum data could not be sent");
 	}
 
 	#define URI_BUFFER_SIZE (10000)
@@ -22832,7 +22832,7 @@ void HumdrumFileBase::readStringFromHttpUri(stringstream& inputdata,
 	}
 	if (foundcontent == 0) {
 		cerr << "Funny error trying to read server response" << endl;
-		exit(1);
+		throw HumlibExit(1, "a web server's response with Humdrum data could not be read");
 	}
 
 	// now read the size of the rest of the data which is expected
@@ -22855,7 +22855,7 @@ void HumdrumFileBase::readStringFromHttpUri(stringstream& inputdata,
 					if (datalength == 0) {
 						cerr << "Error: no data found for URI, probably invalid\n";
 						cerr << "URL:   " << webaddress << endl;
-						exit(1);
+						throw HumlibExit(1, "no Humdrum data at the web address");
 					}
 					break;
 				}
@@ -22880,7 +22880,7 @@ void HumdrumFileBase::readStringFromHttpUri(stringstream& inputdata,
 		} while (chunksize > 0);
 		if (totalsize == 0) {
 			cerr << "Error: no data found for URI (probably invalid)\n";
-			exit(1);
+			throw HumlibExit(1, "no Humdrum data at the web address");
 		}
 	} else {
 		// if the size of the rest of the data cannot be found in the
@@ -22969,14 +22969,14 @@ int HumdrumFileBase::getChunk(int socket_id, stringstream& inputdata,
 	// after the size of chunk size:
 	if (buffer[0] != 0x0d) {
 		cerr << "Strange error occurred right after reading a chunk size" << endl;
-		exit(1);
+		throw HumlibExit(1, "a part of a web server's response could not be read");
 	}
 
 	// now expect 0x0a:
 	message_len = ::read(socket_id, buffer, 1);
 	if ((message_len == 0) || (buffer[0] != 0x0a)) {
 		cerr << "Strange error after reading newline at end of chunk size"<< endl;
-		exit(1);
+		throw HumlibExit(1, "a part of a web server's response could not be read");
 	}
 
 	return getFixedDataSize(socket_id, chunksize, inputdata, buffer, bufsize);
@@ -23030,7 +23030,7 @@ void HumdrumFileBase::prepare_address(struct sockaddr_in *address,
 
 	if (host_entry == NULL) {
 		cerr << "Could not find address for " << hostname << endl;
-		exit(1);
+		throw HumlibExit(1, "no address for the web host " + hostname);
 	}
 
 	// copy the address to the sockaddr_in struct.
@@ -23066,13 +23066,13 @@ int HumdrumFileBase::open_network_socket(const string& hostname,
 	if (inet_socket < 0) {
 		// socket returns -1 on error
 		cerr << "Error opening socket to computer " << hostname << endl;
-		exit(1);
+		throw HumlibExit(1, "no connection to the web host " + hostname);
 	}
 	if (connect(inet_socket, (struct sockaddr *)&servaddr,
 			sizeof(struct sockaddr_in)) < 0) {
 		// connect returns -1 on error
 		cerr << "Error opening connection to coputer: " << hostname << endl;
-		exit(1);
+		throw HumlibExit(1, "no connection to the web host " + hostname);
 	}
 
 	return inet_socket;
@@ -55443,7 +55443,7 @@ int Options::getRegIndex(const string& optionName) {
 	if (optionName == "options") {
 		#ifndef __EMSCRIPTEN__
 		print(cout);
-		exit(0);
+		throw HumlibExit(0, "--options asks for a tool's list of options, not a score");
 		#endif
 		return -1;
 	}
@@ -55457,7 +55457,7 @@ int Options::getRegIndex(const string& optionName) {
 			#endif
 			print(cerr);
 			#ifndef __EMSCRIPTEN__
-				exit(1);
+				throw HumlibExit(1, "a tool has no option \"" + optionName + "\"");
 			#endif
 			return -1;
 		} else {
@@ -56162,7 +56162,7 @@ PixelColor PixelColor::getColor(const string& colorstring) {
 	int length = (int)colorstring.size();
 	if (length > 128) {
 		cout << "ERROR: color string too long: " << colorstring << endl;
-		exit(1);
+		throw HumlibExit(1, "a colour of more than 128 characters");
 	}
 	if (length == 7) {
 		if (colorstring[0] == '#') {
@@ -63285,7 +63285,7 @@ void Tool_autostem::getNotePositions(vector<vector<vector<int> > >& notepos,
 
 void Tool_autostem::processKernTokenStems(HumdrumFile& infile,
 		vector<vector<int> >& baseline, int row, int col) {
-	exit(1);
+	throw HumlibExit(1, "autostem: processKernTokenStems() is not written");
 }
 
 
@@ -63707,7 +63707,7 @@ bool Tool_autostem::getBeamState(vector<vector<string > >& beams,
 				countBeamStuff(infile.token(i, j)->c_str(), start, stop, flagr, flagl);
 				if ((start != 0) && (stop != 0)) {
 					cerr << "Funny error in grace note beam calculation" << endl;
-					exit(1);
+					throw HumlibExit(1, "autostem: a grace note's beam both starts and stops on one note");
 				}
 				if (start > 7) {
 					cerr << "Too many beam starts" << endl;
@@ -63748,7 +63748,7 @@ bool Tool_autostem::getBeamState(vector<vector<string > >& beams,
 				len = (int)gbinfo.size();
 				if (len > 6) {
 					cerr << "Error too many grace note beams" << endl;
-					exit(1);
+					throw HumlibExit(1, "autostem: a grace note with more than six beams");
 				}
 				beams.at(i).at(j) = gbinfo;
 				gracestate.at(track).at(curlayer.at(track)) = contin;
@@ -63761,7 +63761,7 @@ bool Tool_autostem::getBeamState(vector<vector<string > >& beams,
 				countBeamStuff(infile.token(i, j)->c_str(), start, stop, flagr, flagl);
 				if ((start != 0) && (stop != 0)) {
 					cerr << "Funny error in note beam calculation" << endl;
-					exit(1);
+					throw HumlibExit(1, "autostem: a beam both starts and stops on one note");
 				}
 				if (start > 7) {
 					cerr << "Too many beam starts" << endl;
@@ -66569,7 +66569,7 @@ int Tool_cint::processFile(HumdrumFile& infile) {
 
 	if (pitchesQ) {
 		printPitchGrid(notes, infile);
-		exit(0);
+		throw HumlibExit(0, "cint: --pitches asks for its grid of pitches, not a score");
 	}
 
 	int count = 0;
@@ -68906,17 +68906,17 @@ void Tool_cint::initialize(void) {
 	if (getBoolean("author")) {
 		m_humdrum_text << "Written by Craig Stuart Sapp, "
 			  << "craig@ccrma.stanford.edu, September 2013" << endl;
-		exit(0);
+		throw HumlibExit(0, "cint: --author asks for the tool's author, not a score");
 	} else if (getBoolean("version")) {
 		m_humdrum_text << getCommand() << ", version: 16 March 2022" << endl;
 		m_humdrum_text << "compiled: " << __DATE__ << endl;
-		exit(0);
+		throw HumlibExit(0, "cint: --version asks for the tool's version, not a score");
 	} else if (getBoolean("help")) {
 		usage(getCommand());
-		exit(0);
+		throw HumlibExit(0, "cint: --help asks for the tool's help, not a score");
 	} else if (getBoolean("example")) {
 		example();
-		exit(0);
+		throw HumlibExit(0, "cint: --example asks for the tool's example, not a score");
 	}
 
 	koptionQ = getBoolean("koption");
@@ -101522,7 +101522,7 @@ bool Tool_mei2hum::convertFile(ostream& out, const char* filename) {
 		cerr << "\nXML file [" << filename << "] has syntax errors\n";
 		cerr << "Error description:\t" << result.description() << "\n";
 		cerr << "Error offset:\t" << result.offset << "\n\n";
-		exit(1);
+		throw HumlibExit(1, "mei2hum: the MEI file is not well-formed XML");
 	}
 
 	return convert(out, doc);
@@ -101542,7 +101542,7 @@ bool Tool_mei2hum::convert(ostream& out, const char* input) {
 		cout << "\nXML content has syntax errors\n";
 		cout << "Error description:\t" << result.description() << "\n";
 		cout << "Error offset:\t" << result.offset << "\n\n";
-		exit(1);
+		throw HumlibExit(1, "mei2hum: the MEI is not well-formed XML");
 	}
 
 	return convert(out, doc);
@@ -115368,7 +115368,7 @@ bool Tool_musedata2hum::convertFile(ostream& out, const string& filename) {
 	if (!result) {
 		cerr << "\nMuseData file [" << filename << "] has syntax errors\n";
 		cerr << "Error description:\t" << mds.getError() << "\n";
-		exit(1);
+		throw HumlibExit(1, "musedata2hum: the MuseData file has errors of syntax");
 	}
 	return convert(out, mds);
 }
@@ -115387,7 +115387,7 @@ bool Tool_musedata2hum::convertString(ostream& out, const string& input) {
 	if (!result) {
 		cout << "\nXML content has syntax errors\n";
 		cout << "Error description:\t" << mds.getError() << "\n";
-		exit(1);
+		throw HumlibExit(1, "musedata2hum: the MuseData has errors of syntax");
 	}
 	return convert(out, mds);
 }
@@ -122702,7 +122702,7 @@ void Tool_myank::adjustGlobalInterpretationsStart(HumdrumFile& infile, int ii,
 		vector<MeasureInfo>& outmeasures, int index) {
 	if (index != 0) {
 		cerr << "Error in adjustGlobalInterpetationsStart" << endl;
-		exit(1);
+		throw HumlibExit(1, "myank: a global interpretation it cannot place");
 	}
 
 	int i;
@@ -123719,11 +123719,11 @@ void Tool_myank::expandMeasureOutList(vector<MeasureInfo>& measureout,
 	}
 	if (maxmeasure <= 0 && !getBoolean("lines")) {
 		cerr << "Error: There are no measure numbers present in the data" << endl;
-		exit(1);
+		throw HumlibExit(1, "myank: the data has no measure numbers");
 	}
 	if (maxmeasure > 1123123) {
 		cerr << "Error: ridiculusly large measure number: " << maxmeasure << endl;
-		exit(1);
+		throw HumlibExit(1, "myank: a measure number above 1123123");
 	}
 	if (m_maxQ) {
 		if (measurein.size() == 0) {
@@ -123731,7 +123731,7 @@ void Tool_myank::expandMeasureOutList(vector<MeasureInfo>& measureout,
 		} else {
 			m_humdrum_text << maxmeasure << endl;
 		}
-		exit(0);
+		throw HumlibExit(0, "myank: --max asks for the last measure's number, not a score");
 	} else if (m_minQ) {
 		for (int ii=0; ii<infile.getLineCount(); ii++) {
 			if (infile[ii].isBarline()) {
@@ -123739,12 +123739,12 @@ void Tool_myank::expandMeasureOutList(vector<MeasureInfo>& measureout,
 					break;
 				} else {
 					m_humdrum_text << 0 << endl;
-					exit(0);
+					throw HumlibExit(0, "myank: --min asks for the first measure's number, not a score");
 				}
 			}
 			if (infile[ii].isData()) {
 				m_humdrum_text << 0 << endl;
-				exit(0);
+				throw HumlibExit(0, "myank: --min asks for the first measure's number, not a score");
 			}
 		}
 		if (measurein.size() == 0) {
@@ -123752,7 +123752,7 @@ void Tool_myank::expandMeasureOutList(vector<MeasureInfo>& measureout,
 		} else {
 			m_humdrum_text << minmeasure << endl;
 		}
-		exit(0);
+		throw HumlibExit(0, "myank: --min asks for the first measure's number, not a score");
 	}
 
 	// create reverse-lookup list
@@ -124177,13 +124177,13 @@ void Tool_myank::processFieldEntry(vector<MeasureInfo>& field,
 			cerr << "Error: range token: \"" << str << "\""
 				  << " contains too small a number at start: " << firstone << endl;
 			cerr << "Minimum number allowed is " << 1 << endl;
-			exit(1);
+			throw HumlibExit(1, "myank: a range of measures that starts below 1");
 		}
 		if ((lastone < 1) && (lastone != 0)) {
 			cerr << "Error: range token: \"" << str << "\""
 				  << " contains too small a number at end: " << lastone << endl;
 			cerr << "Minimum number allowed is " << 1 << endl;
-			exit(1);
+			throw HumlibExit(1, "myank: a range of measures that ends below 1");
 		}
 
 		if (firstone > lastone) {
@@ -124250,7 +124250,7 @@ void Tool_myank::processFieldEntry(vector<MeasureInfo>& field,
 			cerr << "Error: range token: \"" << str << "\""
 				  << " contains too small a number at end: " << value << endl;
 			cerr << "Minimum number allowed is " << 1 << endl;
-			exit(1);
+			throw HumlibExit(1, "myank: a measure number below 1");
 		}
 		if (inmap[value] >= 0) {
 			current.clear();
@@ -144398,17 +144398,17 @@ void Tool_transpose::initialize(HumdrumFile& infile) {
 	if (getBoolean("author")) {
 		m_free_text << "Written by Craig Stuart Sapp, "
 			  << "craig@ccrma.stanford.edu, 12 Apr 2004" << endl;
-		exit(0);
+		throw HumlibExit(0, "transpose: --author asks for the tool's author, not a score");
 	} else if (getBoolean("version")) {
 		m_free_text << getArg(0) << ", version: 10 Dec 2016" << endl;
 		m_free_text << "compiled: " << __DATE__ << endl;
-		exit(0);
+		throw HumlibExit(0, "transpose: --version asks for the tool's version, not a score");
 	} else if (getBoolean("help")) {
 		usage(getArg(0));
-		exit(0);
+		throw HumlibExit(0, "transpose: --help asks for the tool's help, not a score");
 	} else if (getBoolean("example")) {
 		example();
-		exit(0);
+		throw HumlibExit(0, "transpose: --example asks for the tool's example, not a score");
 	}
 
 	transval     =  getInteger("base40");
@@ -144426,7 +144426,7 @@ void Tool_transpose::initialize(HumdrumFile& infile) {
 	switch (getBoolean("diatonic") + getBoolean("chromatic")) {
 		case 1:
 			cerr << "Error: both -d and -c options must be specified" << endl;
-			exit(1);
+			throw HumlibExit(1, "transpose: -d and -c are given together or not at all");
 			break;
 		case 2:
 			{
