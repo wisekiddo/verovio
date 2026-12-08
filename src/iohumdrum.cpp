@@ -29,6 +29,7 @@ using namespace std;
 #include <cctype>
 #include <climits>
 #include <cmath>
+#include <cstdlib>
 #include <locale>
 #include <regex>
 #include <sstream>
@@ -2668,13 +2669,15 @@ void HumdrumInput::parseEmbeddedOptions(Doc *doc)
             continue;
         }
 
+        // A number is read as the option reads one, by std::strtod(), which does not throw: past a double it is
+        // HUGE_VAL, which the option judges by its own bounds. (It was read by getMatchDouble(), by stod(), which
+        // throws there, and these lines are read after the import, where nothing catches it: the process ended on a
+        // file's !!!verovio: line. MuseNote patch 234, RC336.)
         if (hre.search(inputoption.second, R"re(^([+-]?\d+\.?\d*)$)re")) {
-            double value = hre.getMatchDouble(1);
-            entry->second->SetValueDbl(value);
+            entry->second->SetValueDbl(std::strtod(hre.getMatch(1).c_str(), NULL));
         }
         else if (hre.search(inputoption.second, R"re(^([+-]?\.\d+)$)re")) {
-            double value = hre.getMatchDouble(1);
-            entry->second->SetValueDbl(value);
+            entry->second->SetValueDbl(std::strtod(hre.getMatch(1).c_str(), NULL));
         }
         else if (hre.search(inputoption.second, R"re(^\s*$)re")) {
             entry->second->SetValueBool(true);
