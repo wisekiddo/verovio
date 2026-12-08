@@ -8710,7 +8710,9 @@ void HumdrumInput::setMensurationSymbol(
     }
 
     string metdata = metersig;
-    hre.replaceDestructive(metdata, "$1", "^\\*o?met\\((.*)\\)");
+    // (with its levels after it, _WXYZ, which are read below: kept, they were taken for its numbers, and drawn.
+    // MuseNote RC288)
+    hre.replaceDestructive(metdata, "$1", "^\\*o?met\\((.*)\\)(_\\d*)?");
 
     if (metdata == "C") {
         if (m_mens) {
@@ -8893,7 +8895,7 @@ void HumdrumInput::setMensurationSymbol(
     else if (metdata.find('O') != std::string::npos) {
         vrvmensur->SetSign(MENSURATIONSIGN_O);
     }
-    else {
+    else if (!hre.search(metdata, "^(\\d*/?\\d+)?$")) {
         // deal with cases where C or O are not displayed
         std::stringstream warning;
         warning << "In HumdrumInput::setMensurationSymbol: Problem parsing mensuration: ";
@@ -8901,6 +8903,9 @@ void HumdrumInput::setMensurationSymbol(
         LogWarning("%s", warning.str().c_str());
         return;
     }
+    // (A mensuration with no sign, one that is not drawn, or with its numbers alone, is read on: its numbers and its
+    // levels.  It returned here: its levels were lost, and the engine timed the music by levels of 3.  MuseNote
+    // RC288.)
 
     if (metdata.find('|') != std::string::npos) {
         vrvmensur->SetSlash(1);

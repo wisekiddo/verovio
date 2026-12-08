@@ -9165,6 +9165,7 @@ class mei_staffDef {
 		int  modus = 0;        // number of breves in long (2 or 3)
 		int  tempus = 0;       // number of semibreves in breve (2 or 3)
 		int  prolatio = 0;     // number of minims in semibreve (2 or 3)
+		string mensursign;     // its sign as the Humdrum reader spells it, such as O.| or C|3/2 (MuseNote RC288)
 		// always two semiminims in a minim
 		// always two fusa in a semiminim
 		// always two semifusa in a fusa
@@ -9197,6 +9198,7 @@ class mei_staffDef {
 			modus      = staffDef.modus;
 			tempus     = staffDef.tempus;
 			prolatio   = staffDef.prolatio;
+			mensursign = staffDef.mensursign;
 			return *this;
 		}
 		mei_staffDef(void) {
@@ -9217,6 +9219,7 @@ class mei_staffDef {
 			modus      = staffDef.modus;
 			tempus     = staffDef.tempus;
 			prolatio   = staffDef.prolatio;
+			mensursign = staffDef.mensursign;
 		}
 };
 
@@ -9313,6 +9316,8 @@ class Tool_mei2hum : public HumTool {
 		HumNum parseLayer_mensural  (xml_node layer, HumNum starttime, vector<bool>& layerPresent);
 		void   fillMensural         (HumNum from, HumNum length, int layerindex);
 		void   parseMensur_mensural (xml_node mensur, HumNum starttime);
+		string getMensurationSign   (xml_node mensur);
+		string makeHumdrumMensuration(const mei_staffDef& staff);
 		HumNum parseCorr_mensural   (xml_node corr, HumNum starttime);
 		HumNum parseChoice_mensural (xml_node corr, HumNum starttime);
 		HumNum parseLigature        (xml_node staff, HumNum starttime);

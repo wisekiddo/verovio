@@ -103062,11 +103062,7 @@ void Tool_mei2hum::parseStaffDef(xml_node staffDef, HumNum starttime) {
 	string transpose    = staffdef.transpose;
 	string label        = staffdef.label;
 	string labelabbr    = staffdef.labelabbr;
-	int maximodus       = staffdef.maximodus;
-	int modus           = staffdef.modus;
-	int tempus          = staffdef.tempus;
-	int prolatio        = staffdef.prolatio;
-	int hasMensuration  = maximodus | modus | tempus | prolatio;
+	string mensuration  = staffdef.mensural ? makeHumdrumMensuration(staffdef) : "";
 
 	// Incorporate label into HumGrid:
 	if (label.empty()) {
@@ -103158,20 +103154,16 @@ void Tool_mei2hum::parseStaffDef(xml_node staffDef, HumNum starttime) {
 				0, 0, m_staffcount);
 	}
 
-	// Add metric signature/mensuration sign here.
+	// Add metric signature/mensuration sign here: every mensural staff's, its sign and its levels.  (Only its
+	// levels were written, and only for a staff with one set: a staff the file sets none for is timed by the engine
+	// with every level perfect, and by a reader of the Humdrum with none written with every one imperfect.
+	// MuseNote RC288.)
 
-	if (hasMensuration) {
+	if (!mensuration.empty()) {
 		if (m_outdata.empty()) {
 			m_outdata.addMeasureToBack();
 		}
-		string metsigtok = "*";
-		metsigtok += "met()_";
-		metsigtok += to_string(maximodus);
-		metsigtok += to_string(modus);
-		metsigtok += to_string(tempus);
-		metsigtok += to_string(prolatio);
-
-		m_outdata.back()->addMeterSigToken(metsigtok, starttime QUARTER_CONVERT,
+		m_outdata.back()->addMeterSigToken(mensuration, starttime QUARTER_CONVERT,
 		      num-1, 0, 0, m_staffcount);
 	}
 
@@ -103451,6 +103443,9 @@ void Tool_mei2hum::fillWithStaffDefAttributes(mei_staffDef& staffinfo, xml_node 
 			if (modus > 0)     { staffinfo.modus = modus; }
 			if (tempus > 0)    { staffinfo.tempus = tempus; }
 			if (prolatio > 0)  { staffinfo.prolatio = prolatio; }
+			if (mensurNode) {
+				staffinfo.mensursign = getMensurationSign(mensurNode);
+			}
 		}
 		// deal with mensuration sign, or calculate from maximodus/modus/tempus/prolatio
 	}
@@ -104513,10 +104508,11 @@ HumNum Tool_mei2hum::parseStaff_mensural(xml_node staff, HumNum starttime) {
 		to.modus     = from.modus;
 		to.tempus    = from.tempus;
 		to.prolatio  = from.prolatio;
+		to.mensursign = from.mensursign;
 	};
 	auto sameMensuration = [](const mei_staffDef& a, const mei_staffDef& b) {
 		return (a.maximodus == b.maximodus) && (a.modus == b.modus) && (a.tempus == b.tempus)
-				&& (a.prolatio == b.prolatio);
+				&& (a.prolatio == b.prolatio) && (a.mensursign == b.mensursign);
 	};
 	bool changedInLayer = false;
 
@@ -104893,10 +104889,62 @@ void Tool_mei2hum::parseMensur_mensural(xml_node mensur, HumNum starttime) {
 	staff.modus     = mensur.attribute("modusminor").as_int();
 	staff.tempus    = mensur.attribute("tempus").as_int();
 	staff.prolatio  = mensur.attribute("prolatio").as_int();
-	string tok = "*met()_" + to_string(staff.maximodus) + to_string(staff.modus) + to_string(staff.tempus)
-			+ to_string(staff.prolatio);
-	m_outdata.back()->addMeterSigToken(tok, starttime QUARTER_CONVERT, m_currentStaff-1, 0, m_currentLayer-1,
-			m_staffcount);
+	staff.mensursign = getMensurationSign(mensur);
+	m_outdata.back()->addMeterSigToken(makeHumdrumMensuration(staff), starttime QUARTER_CONVERT, m_currentStaff-1,
+			0, m_currentLayer-1, m_staffcount);
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::getMensurationSign -- A <mensur>'s sign as the Humdrum reader spells it: C or O, r when it is
+//    reversed, a dot, a stroke for each slash, then its numbers (3, 3/2, /2).  A mensuration with no sign, one
+//    that is not drawn, has its numbers alone, or nothing.  (MuseNote RC288)
+//
+
+string Tool_mei2hum::getMensurationSign(xml_node mensur) {
+	string sign = mensur.attribute("sign").value();
+	if ((sign == "C") || (sign == "O")) {
+		if (strcmp(mensur.attribute("orient").value(), "reversed") == 0) {
+			sign += "r";
+		}
+		if (strcmp(mensur.attribute("dot").value(), "true") == 0) {
+			sign += ".";
+		}
+		int slash = mensur.attribute("slash").as_int();
+		for (int i=0; i<slash; i++) {
+			sign += "|";
+		}
+	} else {
+		sign.clear();
+	}
+	int num = mensur.attribute("num").as_int();
+	int numbase = mensur.attribute("numbase").as_int();
+	if (num > 0) {
+		sign += to_string(num);
+	}
+	if (numbase > 0) {
+		sign += "/" + to_string(numbase);
+	}
+	return sign;
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::makeHumdrumMensuration -- A staff's mensuration as Humdrum's *met: its sign, as the reader spells
+//    it, and each of its four levels, 2 or 3.  A level the file does not set is written 3: the engine times it so
+//    (its unset value is -3, taken as 3).  (No sign was written, and a level not set was written 0, which a reader
+//    of the Humdrum takes for its sign's level or for 2; on a mensuration with no sign the reader took no level at
+//    all.  The music came back timed otherwise.  MuseNote RC288.)
+//
+
+string Tool_mei2hum::makeHumdrumMensuration(const mei_staffDef& staff) {
+	auto level = [](int value) { return (value == 2) ? string("2") : string("3"); };
+	return "*met(" + staff.mensursign + ")_" + level(staff.maximodus) + level(staff.modus) + level(staff.tempus)
+			+ level(staff.prolatio);
 }
 
 
@@ -107336,10 +107384,13 @@ HumNum Tool_mei2hum::getDuration_mensural(xml_node element, int& dotcount) {
 	}
 
 	mei_staffDef& ss = m_scoreDef.staves.at(m_currentStaff - 1);
-	int maximodus = ss.maximodus == 3 ? 3 : 2;
-	int modus     = ss.modus     == 3 ? 3 : 2;
-	int tempus    = ss.tempus    == 3 ? 3 : 2;
-	int prolatio  = ss.prolatio  == 3 ? 3 : 2;
+	// (as the levels are written: one the file does not set is 0, which Convert::mensToDuration() takes for 3, as
+	// the engine does.  It was taken for 2 here: the staff was written timed otherwise than the engine times the
+	// file.  MuseNote RC288)
+	int maximodus = ss.maximodus;
+	int modus     = ss.modus;
+	int tempus    = ss.tempus;
+	int prolatio  = ss.prolatio;
 
 	bool altera     = false;
 	bool perfecta   = false;
