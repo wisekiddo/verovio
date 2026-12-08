@@ -107839,7 +107839,9 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 					text += " ";
 				}
 				count++;
-				text += children[i].child_value();
+				// all of its words, its line breaks too (dirText(), MuseNote
+				// RC318)
+				text += dirText(children[i]);
 				if (strcmp(children[i].attribute("fontstyle").value(), "normal") == 0) {
 					font = "";  // normal is default in Humdrum layout
 				}
@@ -107853,6 +107855,13 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 				}
 				count++;
 				text += children[i].value();
+			} else if (nodename == "lb") {
+				// a line break, as \n, which the Humdrum reader breaks the
+				// line at; the words after it are no new word.  (It was not
+				// known: the words were written on one line.  MuseNote
+				// RC318.)
+				text += "\\n";
+				count = 0;
 			} else if ((nodename == "symbol") && ((glyph == "segno") || (glyph == "coda"))) {
 				// the sign as it is written here and as a reader gives
 				// it back: it is written again
@@ -108065,6 +108074,38 @@ string Tool_mei2hum::cleanWhiteSpace(const string& input) {
 	}
 
 	return output;
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::dirText -- The words of [node] (a <rend> of a direction),
+//    all of them: each line break (<lb>) as \n, which the Humdrum reader
+//    breaks the line at, and the words of a <rend> inside it.  An element of
+//    another kind is said.  (Only the words before the first line break or
+//    element were written, and the rest lost unsaid.  MuseNote RC318.)
+//
+
+string Tool_mei2hum::dirText(xml_node node) {
+	string text;
+	for (xml_node child : node.children()) {
+		string name = child.name();
+		if ((child.type() == pugi::node_pcdata) || (child.type() == pugi::node_cdata)) {
+			text += child.value();
+		} else if (name == "lb") {
+			text += "\\n";
+		} else if (name == "rend") {
+			// (the font written is the direction's own <rend>'s: parseDir())
+			if (child.attribute("fontstyle") || child.attribute("fontweight")) {
+				cerr << "Warning: the font of a rend inside a rend is not converted" << CURRLOC << endl;
+			}
+			text += dirText(child);
+		} else if (child.type() == pugi::node_element) {
+			cerr << DKHTP << node.name() << "/" << name << CURRLOC << endl;
+		}
+	}
+	return text;
 }
 
 

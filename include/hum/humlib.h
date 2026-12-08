@@ -9389,6 +9389,7 @@ class Tool_mei2hum : public HumTool {
 		                              const string& clefdis,
 		                              const string& clefdisplace);
 		string cleanDirText          (const string& input);
+		string dirText               (xml_node node);
 		string cleanWhiteSpace       (const string& input);
 		string cleanReferenceRecordText(const string& input);
 		string cleanVerseText        (const string& input);
