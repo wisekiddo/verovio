@@ -9312,6 +9312,7 @@ class Tool_mei2hum : public HumTool {
 		HumNum parseLayer           (xml_node layer, HumNum starttime, vector<bool>& layerPresent);
 		HumNum parseLayer_mensural  (xml_node layer, HumNum starttime, vector<bool>& layerPresent);
 		void   fillMensural         (HumNum from, HumNum length, int layerindex);
+		void   parseMensur_mensural (xml_node mensur, HumNum starttime);
 		HumNum parseCorr_mensural   (xml_node corr, HumNum starttime);
 		HumNum parseChoice_mensural (xml_node corr, HumNum starttime);
 		HumNum parseLigature        (xml_node staff, HumNum starttime);

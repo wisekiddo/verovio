@@ -104503,11 +104503,35 @@ HumNum Tool_mei2hum::parseStaff_mensural(xml_node staff, HumNum starttime) {
 	vector<HumNum> durations;
 	vector<int> layerNumbers; // each layer's number, as parseLayer_mensural() takes it; 0 for one it passes over
 
+	// Each layer starts with the staff's mensuration: a change inside one (parseMensur_mensural()) holds for that
+	// layer, and the staff goes on with the last one made, as the engine takes them (MuseNote RC287)
+	mei_staffDef& mensuration = m_scoreDef.staves.at(m_currentStaff - 1);
+	const mei_staffDef atStart(mensuration);
+	mei_staffDef atEnd(mensuration);
+	auto setMensuration = [](mei_staffDef& to, const mei_staffDef& from) {
+		to.maximodus = from.maximodus;
+		to.modus     = from.modus;
+		to.tempus    = from.tempus;
+		to.prolatio  = from.prolatio;
+	};
+	auto sameMensuration = [](const mei_staffDef& a, const mei_staffDef& b) {
+		return (a.maximodus == b.maximodus) && (a.modus == b.modus) && (a.tempus == b.tempus)
+				&& (a.prolatio == b.prolatio);
+	};
+	bool changedInLayer = false;
+
 	for (int i=0; i<(int)children.size(); i++) {
 		string nodename = children[i].name();
 		if (nodename == "layer") {
 			vector<bool> before = layerPresent;
+			setMensuration(mensuration, atStart);
 			durations.push_back(parseLayer_mensural(children[i], starttime, layerPresent) - starttime);
+			if (children[i].child("mensur")) {
+				changedInLayer = true;
+			}
+			if (!sameMensuration(mensuration, atStart)) {
+				setMensuration(atEnd, mensuration);
+			}
 			int number = 0;
 			for (int j=0; j<(int)layerPresent.size(); j++) {
 				if (layerPresent[j] && ((j >= (int)before.size()) || !before[j])) {
@@ -104557,6 +104581,13 @@ HumNum Tool_mei2hum::parseStaff_mensural(xml_node staff, HumNum starttime) {
 				fillMensural(starttime, staffdur, j);
 			}
 		}
+	}
+	setMensuration(mensuration, atEnd);
+	// Humdrum times every layer of a staff by one mensuration, the staff's last *met
+	// (HumdrumFileStructure::prepareMensurationInformation()), where the engine times each layer by its own
+	if (changedInLayer && (durations.size() > 1)) {
+		cerr << "Warning: a mensuration inside one layer of a staff of several: Humdrum times each layer of the"
+		     << " staff by it, so the others may not read back as written, in staff " << m_currentStaff << endl;
 	}
 	m_currentStaff = 0;
 
@@ -104804,6 +104835,8 @@ HumNum Tool_mei2hum::parseLayer_mensural(xml_node layer, HumNum starttime, vecto
 		string nodename = children[i].name();
 		if (nodename == "note") {
 			starttime = parseNote_mensural(children[i], xml_node(NULL), dummy, starttime, 0);
+		} else if (nodename == "mensur") {
+			parseMensur_mensural(children[i], starttime);
 		} else if (nodename == "ligature") {
 			starttime = parseLigature(children[i], starttime);
 		} else if (nodename == "choice") {
@@ -104841,6 +104874,29 @@ HumNum Tool_mei2hum::parseLayer_mensural(xml_node layer, HumNum starttime, vecto
 
 	m_currentLayer = 0;
 	return starttime;
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::parseMensur_mensural -- A mensuration inside a layer: written at its time in the layer's spine, and
+//    the layer's notes after it timed by it.  It is the whole mensuration from there on, as the engine takes it: a
+//    level it does not set is not set.  (It was passed over: the notes after it were timed by the staff's
+//    mensuration, and the Humdrum held none.  MuseNote RC287.)
+//
+
+void Tool_mei2hum::parseMensur_mensural(xml_node mensur, HumNum starttime) {
+	NODE_VERIFY(mensur, )
+	mei_staffDef& staff = m_scoreDef.staves.at(m_currentStaff - 1);
+	staff.maximodus = mensur.attribute("modusmaior").as_int();
+	staff.modus     = mensur.attribute("modusminor").as_int();
+	staff.tempus    = mensur.attribute("tempus").as_int();
+	staff.prolatio  = mensur.attribute("prolatio").as_int();
+	string tok = "*met()_" + to_string(staff.maximodus) + to_string(staff.modus) + to_string(staff.tempus)
+			+ to_string(staff.prolatio);
+	m_outdata.back()->addMeterSigToken(tok, starttime QUARTER_CONVERT, m_currentStaff-1, 0, m_currentLayer-1,
+			m_staffcount);
 }
 
 
