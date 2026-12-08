@@ -5458,6 +5458,17 @@ void HumdrumInput::prepareStaffGroups(int top, int bot)
     }
 }
 
+// Whether [group] has a child of the class [classId] (a name of its own, LABEL; an abbreviation, LABELABBR)
+static bool hasChildOfType(StaffGrp *group, ClassId classId)
+{
+    for (int i = 0; i < group->GetChildCount(); ++i) {
+        if (group->GetChild(i)->GetClassId() == classId) {
+            return true;
+        }
+    }
+    return false;
+}
+
 //////////////////////////////
 //
 // HumdrumInput::promoteInstrumentNamesToGroup -- If two staves are in a staff group and only one
@@ -5511,6 +5522,11 @@ void HumdrumInput::promoteInstrumentsForStaffGroup(StaffGrp *group)
         sds.push_back(sd);
         std::string label = getInstrumentName(sd);
         names.push_back(label);
+    }
+    // A group with a name of its own keeps it: the name its staves share stays on them. (It was promoted to the group
+    // too, which had two names then, and was drawn with the first, the staves'. MuseNote RC350.)
+    if (hasChildOfType(group, LABEL)) {
+        return;
     }
     if (names.size() <= 1) {
         return;
@@ -5583,6 +5599,10 @@ void HumdrumInput::promoteInstrumentAbbreviationsForStaffGroup(StaffGrp *group)
         sds.push_back(sd);
         std::string label = getInstrumentAbbreviation(sd);
         names.push_back(label);
+    }
+    // A group with an abbreviation of its own keeps it, as a group with a name does (MuseNote RC350)
+    if (hasChildOfType(group, LABELABBR)) {
+        return;
     }
     if (names.size() <= 1) {
         return;
