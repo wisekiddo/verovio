@@ -10374,6 +10374,7 @@ class Tool_musicxml2hum : public HumTool {
 		void storeOttava       (int pindex, xml_node octaveShift, xml_node direction,
 		                        std::vector<std::vector<std::vector<xml_node>>>& ottavas);
 		void insertPartClefs   (pugi::xml_node clef, GridPart& part);
+		void setStaffToken     (GridPart& part, int staffindex, HTp token);
 		void insertPartStria   (int lines, GridPart& part);
 		void insertPartOttavas (pugi::xml_node ottava, GridPart& part, int partindex, int partstaffindex, int staffcount);
 		pugi::xml_node convertClefToHumdrum(pugi::xml_node clef, HTp& token, int& staffindex);

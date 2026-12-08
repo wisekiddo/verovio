@@ -120664,6 +120664,31 @@ void Tool_musicxml2hum::addTranspositionLine(GridMeasure* outdata,
 
 //////////////////////////////
 //
+// Tool_musicxml2hum::setStaffToken -- An attribute's token on its part's
+//     staff [staffindex]; when the part has no such staff (a number past
+//     its staves, or 0), it is passed over with a warning and deleted.
+//     (Each attribute writer wrote at the staff the attribute's number
+//     names with no check: a clef numbered 2 in a part of one staff ended
+//     the process.  MuseNote patch 252, RC363.)
+//
+
+void Tool_musicxml2hum::setStaffToken(GridPart& part, int staffindex, HTp token) {
+	if (!token) {
+		return;
+	}
+	if ((staffindex < 0) || (staffindex >= (int)part.size())) {
+		cerr << "Warning: " << token << " is for staff " << (staffindex + 1)
+				<< ", which its part does not have: it is not written" << endl;
+		delete token;
+		return;
+	}
+	part[staffindex]->setTokenLayer(0, token, 0);
+}
+
+
+
+//////////////////////////////
+//
 // Tool_musicxml2hum::insertPartClefs --
 //
 
@@ -120677,7 +120702,7 @@ void Tool_musicxml2hum::insertPartClefs(xml_node clef, GridPart& part) {
 	int staffnum = 0;
 	while (clef) {
 		clef = convertClefToHumdrum(clef, token, staffnum);
-		part[staffnum]->setTokenLayer(0, token, 0);
+		setStaffToken(part, staffnum, token);
 	}
 
 	// go back and fill in all NULL pointers with null interpretations
@@ -120716,9 +120741,17 @@ void Tool_musicxml2hum::insertPartOttavas(xml_node ottava, GridPart& part, int p
 	}
 
 	HTp token = NULL;
+	if ((partstaffindex < 0) || (partstaffindex >= (int)part.size())) {
+		// An octave line for a staff the part does not have is passed over,
+		// as each attribute for one is (setStaffToken(): MuseNote patch 252,
+		// RC363), before its converter keeps it as that staff's last.
+		cerr << "Warning: an octave line is for staff " << (partstaffindex + 1)
+				<< ", which its part does not have: it is not written" << endl;
+		ottava = xml_node(NULL);
+	}
 	while (ottava) {
 		ottava = convertOttavaToHumdrum(ottava, token, partstaffindex, partindex, partstaffindex, staffcount);
-		part[partstaffindex]->setTokenLayer(0, token, 0);
+		setStaffToken(part, partstaffindex, token);
 	}
 
 	// go back and fill in all NULL pointers with null interpretations
@@ -120786,7 +120819,7 @@ void Tool_musicxml2hum::insertPartKeySigs(xml_node keysig, GridPart& part) {
 				}
 			}
 		} else {
-			part[staffnum]->setTokenLayer(0, token, 0);
+			setStaffToken(part, staffnum, token);
 		}
 	}
 }
@@ -120823,7 +120856,7 @@ void Tool_musicxml2hum::insertPartKeyDesignations(xml_node keydesig, GridPart& p
 				}
 			}
 		} else {
-			part[staffnum]->setTokenLayer(0, token, 0);
+			setStaffToken(part, staffnum, token);
 		}
 	}
 }
@@ -120855,7 +120888,7 @@ void Tool_musicxml2hum::insertPartTranspositions(xml_node transposition, GridPar
 				}
 			}
 		} else {
-			part[staffnum]->setTokenLayer(0, token, 0);
+			setStaffToken(part, staffnum, token);
 		}
 	}
 }
@@ -120892,7 +120925,7 @@ bool Tool_musicxml2hum::insertPartTimeSigs(xml_node timesig, GridPart& part) {
 				}
 			}
 		} else if (token) {
-			part[staffnum]->setTokenLayer(0, token, 0);
+			setStaffToken(part, staffnum, token);
 		}
 	}
 
@@ -120929,7 +120962,7 @@ void Tool_musicxml2hum::insertPartMensurations(xml_node timesig,
 				}
 			}
 		} else {
-			part[staffnum]->setTokenLayer(0, token, 0);
+			setStaffToken(part, staffnum, token);
 		}
 	}
 
