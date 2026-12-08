@@ -103748,6 +103748,10 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 				m_outdata.addMeasureToBack();
 			}
 			parseStaff_mensural(children[i], starttime);
+			// Music with no measures has no barline: the measure that holds
+			// it closes with one not seen.  (It closed with a plain one, which
+			// a reader draws at the music's end.  MuseNote RC328.)
+			m_outdata.back()->setInvisibleBarline();
 		} else {
 			cerr << DKHTP << section.name() << "/" << nodename << CURRLOC << endl;
 		}
