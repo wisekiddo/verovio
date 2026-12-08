@@ -3603,9 +3603,9 @@ int Convert::base40IntervalToDiatonic(int base40interval) {
 int Convert::transToBase40(const string& input) {
 	int dval = 0;
 	int cval = 0;
-	if (sscanf(input.c_str(), "d%dc%d", &dval, &cval) != 2) {
-		if (sscanf(input.c_str(), "*Trd%dc%d", &dval, &cval) != 2) {
-			if (sscanf(input.c_str(), "*ITrd%dc%d", &dval, &cval) != 2) {
+	if (Convert::scanInts(input.c_str(), "d%dc%d", &dval, &cval) != 2) {
+		if (Convert::scanInts(input.c_str(), "*Trd%dc%d", &dval, &cval) != 2) {
+			if (Convert::scanInts(input.c_str(), "*ITrd%dc%d", &dval, &cval) != 2) {
 			   // cerr << "Cannot find correct information" << endl;
 			   return 0;
 			}
@@ -5554,6 +5554,96 @@ string Convert::trimWhiteSpace(const string& input) {
 	s.erase(std::find_if(s.rbegin(), s.rend(),
 			[](int c) {return !std::isspace(c);}).base(), s.end());
 	return s;
+}
+
+
+
+
+//////////////////////////////
+//
+// Convert::readInt -- The whole number [text] starts with, as strtol()
+//     reads it in [base] (white space before it and its sign read too), or
+//     0 when [text] starts with no number or with one past an int.  [end],
+//     when given, is set to where the number ends, or to [text] when none
+//     is read.  Every whole number humlib and the Humdrum reader read from
+//     text is read here.  (atoi(), sscanf()'s %d and a strtol() made an
+//     int took a number past an int for another, or were undefined:
+//     *M99999999999/4 was read as a meter of 1215752191/4.  MuseNote RC291.)
+//
+
+int Convert::readInt(const char* text, int base, const char** end) {
+	if (end) {
+		*end = text;
+	}
+	if (text == NULL) {
+		return 0;
+	}
+	char* stop = NULL;
+	long long value = strtoll(text, &stop, base);
+	if ((stop == text) || (value > INT_MAX) || (value < INT_MIN)) {
+		return 0;
+	}
+	if (end) {
+		*end = stop;
+	}
+	return (int)value;
+}
+
+
+int Convert::readInt(const string& text, int base) {
+	return readInt(text.c_str(), base);
+}
+
+
+
+//////////////////////////////
+//
+// Convert::scanInts -- sscanf() for a [format] of text and %d (and %%)
+//     alone, each number read by readInt(): one past an int is not read,
+//     as text that is no number is not.  The count of numbers read, or -1
+//     when [text] ends before the first is read, as sscanf() counts them.
+//     (MuseNote RC291.)
+//
+
+int Convert::scanInts(const char* text, const char* format, int* first, int* second, int* third) {
+	int* targets[3] = { first, second, third };
+	int count = 0;
+	for (const char* f = format; *f; f++) {
+		if (isspace((unsigned char)*f)) {
+			while (isspace((unsigned char)*text)) {
+				text++;
+			}
+			continue;
+		}
+		if ((f[0] == '%') && (f[1] == 'd')) {
+			while (isspace((unsigned char)*text)) {
+				text++;
+			}
+			if (*text == '\0') {
+				return count ? count : -1;
+			}
+			const char* end = text;
+			int value = readInt(text, 10, &end);
+			if ((end == text) || (count == 3) || (targets[count] == NULL)) {
+				return count;
+			}
+			*targets[count++] = value;
+			text = end;
+			f++;
+			continue;
+		}
+		if ((f[0] == '%') && (f[1] == '%')) {
+			f++;
+		}
+		if (*text == '\0') {
+			return count ? count : -1;
+		}
+		if (*text != *f) {
+			return count;
+		}
+		text++;
+	}
+	return count;
 }
 
 
@@ -13015,7 +13105,7 @@ void HumGrid::adjustExpansionsInStaff(GridSlice* newmanip, GridSlice* curr, int 
 				// Convert *^3 to *^ and add ^* to next line, for example
 				// Convert *^4 to *^ and add ^*3 to next line, for example
 				int count = 0;
-				if (!sscanf(token->c_str(), "*^%d", &count)) {
+				if (!Convert::scanInts(token->c_str(), "*^%d", &count)) {
 					cerr << "Error finding expansion number" << endl;
 				}
 				newstaff->push_back(curvoice);
@@ -22748,7 +22838,7 @@ void HumdrumFileBase::readStringFromHttpUri(stringstream& inputdata,
 		if (strstr(buffer, "content-length") != NULL) {
 			for (i=14; i<len; i++) {
 				if (std::isdigit(buffer[i])) {
-					sscanf(&buffer[i], "%d", &datalength);
+					Convert::scanInts(&buffer[i], "%d", &datalength);
 					if (datalength == 0) {
 						cerr << "Error: no data found for URI, probably invalid\n";
 						cerr << "URL:   " << webaddress << endl;
@@ -22851,7 +22941,7 @@ int HumdrumFileBase::getChunk(int socket_id, stringstream& inputdata,
 	while ((message_len = ::read(socket_id, buffer, 1)) != 0) {
 		if (isxdigit(buffer[0])) {
 			digit[0] = buffer[0];
-			chunksize = (chunksize << 4) | (int)strtol(digit, NULL, 16);
+			chunksize = (chunksize << 4) | Convert::readInt(digit, 16);
 			founddigit = 1;
 		} else if (founddigit) {
 			break;
@@ -27189,7 +27279,7 @@ void HumdrumFileContent::getMetricLevels(vector<double>& output,
 				if (ttrack != track) {
 					continue;
 				}
-				if (sscanf(infile.token(i,j)->c_str(), "*M%d/%d", &top, &bot)) {
+				if (Convert::scanInts(infile.token(i,j)->c_str(), "*M%d/%d", &top, &bot)) {
 					beatdur.setValue(1*4, bot); // converted to quarter-note units
 					if ((top % 3 == 0) && (top != 3)) {
 						// if meter top is a multiple of 3 but not 3, then compound
@@ -29729,13 +29819,13 @@ void HumdrumFileContent::getTimeSigs(vector<pair<int, HumNum> >& output,
 			continue;
 		}
 		// check for time signature:
-		if (sscanf(token->c_str(), "*M%d/%d%%%d", &top, &bot, &bot2) == 3) {
+		if (Convert::scanInts(token->c_str(), "*M%d/%d%%%d", &top, &bot, &bot2) == 3) {
 			current.first = top;
 			current.second.setValue(bot, bot2);
 			if (firstsig < 0) {
 				firstsig = token->getLineIndex();
 			}
-		} else if (sscanf(token->c_str(), "*M%d/%d", &top, &bot) == 2) {
+		} else if (Convert::scanInts(token->c_str(), "*M%d/%d", &top, &bot) == 2) {
 			current.first = top;
 			current.second = bot;
 			if (firstsig < 0) {
@@ -35036,7 +35126,7 @@ int HumdrumLine::getBarNumber(void) {
 			return -1;
 		}
 		if (isdigit(tok->at(1))) {
-			sscanf(tok->c_str(), "=%d", &output);
+			Convert::scanInts(tok->c_str(), "=%d", &output);
 			if (output >= 0) {
 				return output;
 			}
@@ -43678,7 +43768,7 @@ string MuseRecord::getFigureCountString(void) {
 int MuseRecord::getFigureCount(void) {
 	allowFigurationOnly("getFigureCount");
 	string temp = getFigureCountString();
-	int output = (int)strtol(temp.c_str(), NULL, 36);
+	int output = Convert::readInt(temp.c_str(), 36);
 	return output;
 }
 
@@ -45474,7 +45564,7 @@ int MuseRecord::getFootnoteFlag(void) {
 	if (recordInfo[0] == ' ') {
 		output = -1;
 	} else {
-		output = (int)strtol(recordInfo.c_str(), NULL, 36);
+		output = Convert::readInt(recordInfo.c_str(), 36);
 	}
 	return output;
 }
@@ -45531,7 +45621,7 @@ int MuseRecord::getLevel(void) {
 	if (recordInfo[0] == ' ') {
 		output = 1;
 	} else {
-		output = (int)strtol(recordInfo.c_str(), NULL, 36);
+		output = Convert::readInt(recordInfo.c_str(), 36);
 	}
 	return output;
 }
@@ -45598,7 +45688,7 @@ int MuseRecord::getTrack(void) {
 	if (recordInfo[0] == ' ') {
 		output = 0;
 	} else {
-		output = (int)strtol(recordInfo.c_str(), NULL, 36);
+		output = Convert::readInt(recordInfo.c_str(), 36);
 	}
 	return output;
 }
@@ -46022,14 +46112,14 @@ HumNum MuseRecord::getTimeModification(void) {
 	if (hre.search(output, "([1-9A-Z]):([1-9A-Z])")) {
 		string top = hre.getMatch(1);
 		string bot = hre.getMatch(2);
-		int topint = (int)strtol(top.c_str(), NULL, 36);
-		int botint = (int)strtol(top.c_str(), NULL, 36);
+		int topint = Convert::readInt(top.c_str(), 36);
+		int botint = Convert::readInt(top.c_str(), 36);
 		HumNum number(topint, botint);
 		return number;
 	} else {
 		if (hre.search(output, "^([1-9A-Z])")) {
 			string value = hre.getMatch(1);
-			int top = (int)strtol(value.c_str(), NULL, 36);
+			int top = Convert::readInt(value.c_str(), 36);
 			// Time modification can be "3  " for triplets.
 			HumNum out(top, 2);
 			return out;
@@ -46084,7 +46174,7 @@ int MuseRecord::getTimeModificationLeft(void) {
 	if (recordInfo.empty()) {
 		return 1;
 	} else {
-		output = (int)strtol(recordInfo.c_str(), NULL, 36);
+		output = Convert::readInt(recordInfo.c_str(), 36);
 	}
 	return output;
 }
@@ -46133,7 +46223,7 @@ int MuseRecord::getTimeModificationRight(void) {
 	} else if (!hre.search(recordInfo, "^[1-9A-Z]$")) {
 		return 1;
 	} else {
-		return (int)strtol(recordInfo.c_str(), NULL, 36);
+		return Convert::readInt(recordInfo.c_str(), 36);
 	}
 }
 
@@ -46310,7 +46400,7 @@ int MuseRecord::getStaff(void) {
 	if (recordInfo[0] == ' ') {
 		output = 1;
 	} else {
-		output = (int)strtol(recordInfo.c_str(), NULL, 36);
+		output = Convert::readInt(recordInfo.c_str(), 36);
 	}
 	return output;
 }
@@ -46665,7 +46755,7 @@ repeating:
 		goto repeating;
 	} else if (addString[index] == '&') {
 		number = addString[index+1];
-		output = (int)strtol(number.c_str(), NULL, 36);
+		output = Convert::readInt(number.c_str(), 36);
 	}
 
 	return output;
@@ -49641,7 +49731,7 @@ long MxmlEvent::getIntValue(const char* query) const {
 	if (strcmp(val, "") == 0) {
 		return 0;
 	} else {
-		return atoi(val);
+		return Convert::readInt(val);
 	}
 }
 
@@ -50298,11 +50388,11 @@ bool MxmlEvent::parseEvent(xml_node el, xml_node nextel, HumNum starttime) {
 	int tempduration = 0;
 	for (auto el = m_node.first_child(); el; el = el.next_sibling()) {
 		if (nodeType(el, "staff")) {
-			tempstaff = atoi(el.child_value());
+			tempstaff = Convert::readInt(el.child_value());
 		} else if (nodeType(el, "voice")) {
-			tempvoice = atoi(el.child_value());
+			tempvoice = Convert::readInt(el.child_value());
 		} else if (nodeType(el, "duration")) {
-			tempduration = atoi(el.child_value());
+			tempduration = Convert::readInt(el.child_value());
 			// Duration must be set to 0 for figured bass.  But maybe need
 			// duration to create line extensions.  Probably other elements
 			// which are not notes should also have their durations set
@@ -50487,9 +50577,9 @@ HumNum MxmlEvent::getTimeSigDur(void) {
 		xml_node grandchild = child.first_child();
 		while (grandchild) {
 			if (nodeType(grandchild, "beats")) {
-				beats = atoi(grandchild.child_value());
+				beats = Convert::readInt(grandchild.child_value());
 			} else if (nodeType(grandchild, "beat-type")) {
-				beattype = atoi(grandchild.child_value());
+				beattype = Convert::readInt(grandchild.child_value());
 			}
 			grandchild = grandchild.next_sibling();
 		}
@@ -50648,9 +50738,9 @@ string MxmlEvent::getKernPitch(void) {
 					if (nodeType(grandchild, "step")) {
 						step = grandchild.child_value();
 					} else if (nodeType(grandchild, "alter")) {
-						alter = atoi(grandchild.child_value());
+						alter = Convert::readInt(grandchild.child_value());
 					} else if (nodeType(grandchild, "octave")) {
-						octave = atoi(grandchild.child_value());
+						octave = Convert::readInt(grandchild.child_value());
 					}
 					grandchild = grandchild.next_sibling();
 				}
@@ -50661,9 +50751,9 @@ string MxmlEvent::getKernPitch(void) {
 					if (nodeType(grandchild, "display-step")) {
 						step = grandchild.child_value();
 					} else if (nodeType(grandchild, "alter")) {
-						alter = atoi(grandchild.child_value());
+						alter = Convert::readInt(grandchild.child_value());
 					} else if (nodeType(grandchild, "display-octave")) {
-						octave = atoi(grandchild.child_value());
+						octave = Convert::readInt(grandchild.child_value());
 					}
 					grandchild = grandchild.next_sibling();
 				}
@@ -51284,9 +51374,9 @@ HumNum MxmlEvent::getEmbeddedDuration(HumNum& modification, xml_node el) {
 			tuplet = true;
 			while (grandchild) {
 				if (strcmp(grandchild.name(), "actual-notes") == 0) {
-					actualnotes = atoi(grandchild.child_value());
+					actualnotes = Convert::readInt(grandchild.child_value());
 				} else if (strcmp(grandchild.name(), "normal-notes") == 0) {
-					normalnotes = atoi(grandchild.child_value());
+					normalnotes = Convert::readInt(grandchild.child_value());
 				}
 				grandchild = grandchild.next_sibling();
 			}
@@ -54867,7 +54957,7 @@ float Options::getFloat(const string& optionName) {
 //
 
 int Options::getInt(const string& optionName) {
-	return (int)strtol(getString(optionName).c_str(), (char**)NULL, 0);
+	return Convert::readInt(getString(optionName).c_str(), 0);
 }
 
 int Options::getInteger(const string& optionName) {
@@ -56089,15 +56179,15 @@ PixelColor PixelColor::getColor(const string& colorstring) {
 		int tgreen = -1;
 		int tblue  = -1;
 		if (ptr != NULL) {
-			sscanf(ptr, "%d", &tred);
+			Convert::scanInts(ptr, "%d", &tred);
 			ptr = strtok(NULL, " \t\n;:");
 		}
 		if (ptr != NULL) {
-			sscanf(ptr, "%d", &tgreen);
+			Convert::scanInts(ptr, "%d", &tgreen);
 			ptr = strtok(NULL, " \t\n;:");
 		}
 		if (ptr != NULL) {
-			sscanf(ptr, "%d", &tblue);
+			Convert::scanInts(ptr, "%d", &tblue);
 			ptr = strtok(NULL, " \t\n;:");
 		}
 		if (tred > 0 && tgreen > 0 && tblue > 0) {
@@ -56111,9 +56201,9 @@ PixelColor PixelColor::getColor(const string& colorstring) {
 		string piece2 = colorstring.substr(start+2, 2);
 		string piece3 = colorstring.substr(start+4, 2);
 
-		int rval = (int)strtol(piece1.c_str(), NULL, 16);
-		int gval = (int)strtol(piece2.c_str(), NULL, 16);
-		int bval = (int)strtol(piece3.c_str(), NULL, 16);
+		int rval = Convert::readInt(piece1.c_str(), 16);
+		int gval = Convert::readInt(piece2.c_str(), 16);
+		int bval = Convert::readInt(piece3.c_str(), 16);
 
 		output.setColor(rval, gval, bval);
 		return output;
@@ -91112,7 +91202,7 @@ string Tool_extract::reverseFieldString(const string& input, int maxval) {
 			continue;
 		} else {
 			if (!number.empty()) {
-				int value = (int)strtol(number.c_str(), NULL, 10);
+				int value = Convert::readInt(number.c_str(), 10);
 				value = maxval - value + 1;
 				output += to_string(value);
 				output += input[i];
@@ -91121,7 +91211,7 @@ string Tool_extract::reverseFieldString(const string& input, int maxval) {
 		}
 	}
 	if (!number.empty()) {
-		int value = (int)strtol(number.c_str(), NULL, 10);
+		int value = Convert::readInt(number.c_str(), 10);
 		value = maxval - value + 1;
 		output += to_string(value);
 	}
@@ -101501,7 +101591,7 @@ static void writeInstrumentCodes(HumdrumFile& outfile, const map<int, int>& prog
 			const string type = token->getDataType();
 			string code;
 			if ((token->compare(0, 6, "*staff") == 0) && ((type == "**kern") || (type == "**mens"))) {
-				auto program = programs.find(atoi(token->c_str() + 6));
+				auto program = programs.find(Convert::readInt(token->c_str() + 6));
 				if ((program != programs.end()) && ((program->second != 0) || named.count(token->getTrack()))) {
 					code = table.getHumdrumForGM(program->second);
 				}
@@ -101567,7 +101657,7 @@ static void writeGroupNames(HumdrumFile& outfile, const vector<vector<int>>& sta
 			if ((token->compare(0, 6, "*staff") != 0) || ((type != "**kern") && (type != "**mens"))) {
 				continue;
 			}
-			auto group = groupOf.find(atoi(token->c_str() + 6));
+			auto group = groupOf.find(Convert::readInt(token->c_str() + 6));
 			if (group == groupOf.end()) {
 				continue;
 			}
@@ -102792,7 +102882,7 @@ void Tool_mei2hum::getRecursiveSDString(string& output, xml_node current, vector
 		named.abbr = cleanWhiteSpace(current.child("labelAbbr").child_value());
 		if (!named.name.empty() || !named.abbr.empty()) {
 			for (size_t at = output.find('s', start); at != string::npos; at = output.find('s', at + 1)) {
-				named.staves.push_back(atoi(output.c_str() + at + 1));
+				named.staves.push_back(Convert::readInt(output.c_str() + at + 1));
 			}
 			names.push_back(named);
 		}
@@ -103254,7 +103344,7 @@ void Tool_mei2hum::fillWithStaffDefAttributes(mei_staffDef& staffinfo, xml_node 
 		} else if (attname == "modusmaior") {
 			maximodus = atti->as_int();
 		} else if (attname == "n") {
-			nnum = atoi(atti->value());
+			nnum = Convert::readInt(atti->value());
 		}
 	}
 	if (nnum < 1) {
@@ -103956,7 +104046,7 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 		// Not stoi(): a measure's number need not be one ("X1" for a
 		// pickup bar that came from MusicXML), and stoi() then throws,
 		// which nothing here catches.
-		nnum = (int)strtol(n.c_str(), NULL, 10);
+		nnum = Convert::readInt(n.c_str(), 10);
 	}
 	if (nnum < 0) {
 		cerr << "Error: invalid measure number: " << nnum << endl;
@@ -103978,7 +104068,7 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 		drawn = cleanWhiteSpace(mnum.child_value());
 	}
 	if (!drawn.empty() && (drawn.find_first_not_of("0123456789") == string::npos)) {
-		gm->setMeasureNumber((int)strtol(drawn.c_str(), NULL, 10));
+		gm->setMeasureNumber(Convert::readInt(drawn.c_str(), 10));
 	}
 
 	// A change of key or of meter that this measure starts with: written
@@ -106577,7 +106667,7 @@ void Tool_mei2hum::prepareGlissandos(xml_document& doc) {
 			measure = measure.parent();
 		}
 		cerr << "Warning: a glissando that does not go from one note to another is not converted in measure "
-		     << (int)strtol(measure.attribute("n").value(), NULL, 10) << endl;
+		     << Convert::readInt(measure.attribute("n").value(), 10) << endl;
 	}
 }
 
@@ -119352,7 +119442,7 @@ int Tool_musicxml2hum::getHarmonyOffset(xml_node hnode) {
 	}
 	while (child) {
 		if (nodeType(child, "offset")) {
-			return atoi(child.child_value());
+			return Convert::readInt(child.child_value());
 		}
 		child = child.next_sibling();
 	}
@@ -119389,7 +119479,7 @@ int Tool_musicxml2hum::getFiguredBassDuration(xml_node fnode) {
 	}
 	while (child) {
 		if (nodeType(child, "duration")) {
-			return atoi(child.child_value());
+			return Convert::readInt(child.child_value());
 		}
 		child = child.next_sibling();
 	}
@@ -119448,7 +119538,7 @@ string Tool_musicxml2hum::getHarmonyString(xml_node hnode) {
 				if (nodeType(grandchild, "root-step")) {
 					root = grandchild.child_value();
 				} if (nodeType(grandchild, "root-alter")) {
-					rootalter = atoi(grandchild.child_value());
+					rootalter = Convert::readInt(grandchild.child_value());
 				}
 				grandchild = grandchild.next_sibling();
 			}
@@ -119465,7 +119555,7 @@ string Tool_musicxml2hum::getHarmonyString(xml_node hnode) {
 				if (nodeType(grandchild, "bass-step")) {
 					bass = grandchild.child_value();
 				} if (nodeType(grandchild, "bass-alter")) {
-					bassalter = atoi(grandchild.child_value());
+					bassalter = Convert::readInt(grandchild.child_value());
 				}
 				grandchild = grandchild.next_sibling();
 			}
@@ -119545,7 +119635,7 @@ int Tool_musicxml2hum::addLyrics(GridStaff* staff, MxmlEvent* event) {
 			// Fix for Sibelius which uses number="part8verse5" format.
 			number = stoi(hre.getMatch(1));
 		} else {
-			number = atoi(child.attribute("number").value());
+			number = Convert::readInt(child.attribute("number").value());
 		}
 		if (number > 100) {
 			cerr << "Error: verse number is too large: number" << endl;
@@ -120605,7 +120695,7 @@ xml_node Tool_musicxml2hum::convertTranspositionToHumdrum(xml_node transpose,
 	staffindex = -1;
 	xml_attribute sn = transpose.attribute("number");
 	if (sn) {
-		staffindex = atoi(sn.value()) - 1;
+		staffindex = Convert::readInt(sn.value()) - 1;
 	}
 
 	int diatonic = 0;
@@ -120614,9 +120704,9 @@ xml_node Tool_musicxml2hum::convertTranspositionToHumdrum(xml_node transpose,
 	xml_node child = transpose.first_child();
 	while (child) {
 		if (nodeType(child, "diatonic")) {
-			diatonic = atoi(child.child_value());
+			diatonic = Convert::readInt(child.child_value());
 		} else if (nodeType(child, "chromatic")) {
-			chromatic = atoi(child.child_value());
+			chromatic = Convert::readInt(child.child_value());
 		}
 		child = child.next_sibling();
 	}
@@ -120672,7 +120762,7 @@ xml_node Tool_musicxml2hum::convertKeySigToHumdrumKeyDesignation(xml_node keysig
 	staffindex = -1;
 	xml_attribute sn = keysig.attribute("number");
 	if (sn) {
-		staffindex = atoi(sn.value()) - 1;
+		staffindex = Convert::readInt(sn.value()) - 1;
 	}
 
 	int fifths = 0;
@@ -120681,7 +120771,7 @@ xml_node Tool_musicxml2hum::convertKeySigToHumdrumKeyDesignation(xml_node keysig
 	xml_node child = keysig.first_child();
 	while (child) {
 		if (nodeType(child, "fifths")) {
-			fifths = atoi(child.child_value());
+			fifths = Convert::readInt(child.child_value());
 		}
 		if (nodeType(child, "mode")) {
 			string value = child.child_value();
@@ -120784,7 +120874,7 @@ xml_node Tool_musicxml2hum::convertKeySigToHumdrum(xml_node keysig,
 	staffindex = -1;
 	xml_attribute sn = keysig.attribute("number");
 	if (sn) {
-		staffindex = atoi(sn.value()) - 1;
+		staffindex = Convert::readInt(sn.value()) - 1;
 	}
 
 	int fifths = 0;
@@ -120793,7 +120883,7 @@ xml_node Tool_musicxml2hum::convertKeySigToHumdrum(xml_node keysig,
 	xml_node child = keysig.first_child();
 	while (child) {
 		if (nodeType(child, "fifths")) {
-			fifths = atoi(child.child_value());
+			fifths = Convert::readInt(child.child_value());
 		}
 		if (nodeType(child, "mode")) {
 			string value = child.child_value();
@@ -120866,7 +120956,7 @@ xml_node Tool_musicxml2hum::convertTimeSigToHumdrum(xml_node timesig,
 	staffindex = -1;
 	xml_attribute sn = timesig.attribute("number");
 	if (sn) {
-		staffindex = atoi(sn.value()) - 1;
+		staffindex = Convert::readInt(sn.value()) - 1;
 	}
 
 	int beats = -1;
@@ -120875,9 +120965,9 @@ xml_node Tool_musicxml2hum::convertTimeSigToHumdrum(xml_node timesig,
 	xml_node child = timesig.first_child();
 	while (child) {
 		if (nodeType(child, "beats")) {
-			beats = atoi(child.child_value());
+			beats = Convert::readInt(child.child_value());
 		} else if (nodeType(child, "beat-type")) {
-			beattype = atoi(child.child_value());
+			beattype = Convert::readInt(child.child_value());
 		}
 		child = child.next_sibling();
 	}
@@ -120970,7 +121060,7 @@ xml_node Tool_musicxml2hum::convertClefToHumdrum(xml_node clef,
 	staffindex = 0;
 	xml_attribute sn = clef.attribute("number");
 	if (sn) {
-		staffindex = atoi(sn.value()) - 1;
+		staffindex = Convert::readInt(sn.value()) - 1;
 	}
 
 	string sign;
@@ -120982,9 +121072,9 @@ xml_node Tool_musicxml2hum::convertClefToHumdrum(xml_node clef,
 		if (nodeType(child, "sign")) {
 			sign = child.child_value();
 		} else if (nodeType(child, "line")) {
-			line = atoi(child.child_value());
+			line = Convert::readInt(child.child_value());
 		} else if (nodeType(child, "clef-octave-change")) {
-			octadjust = atoi(child.child_value());
+			octadjust = Convert::readInt(child.child_value());
 		}
 		child = child.next_sibling();
 	}
@@ -122187,7 +122277,7 @@ void Tool_myank::myank(HumdrumFile& infile, vector<MeasureInfo>& outmeasures) {
 				measurestart = 0;
 				if ((bartextcount++ == 0) && infile[i].isBarline()) {
 					int barline = 0;
-					sscanf(infile.token(i, 0)->c_str(), "=%d", &barline);
+					Convert::scanInts(infile.token(i, 0)->c_str(), "=%d", &barline);
 					if (m_barnumtextQ && (barline > 0)) {
 						m_humdrum_text << "!!LO:TX:Z=20:X=-90:t=" << barline << endl;
 					}
@@ -122202,7 +122292,7 @@ void Tool_myank::myank(HumdrumFile& infile, vector<MeasureInfo>& outmeasures) {
 				printDataLine(infile.getLine(i), startLineHandled, lastLineResolvedTokenLineIndex, lastLineDurationsFromNoteStart);
 				if (m_barnumtextQ && (bartextcount++ == 0) && infile[i].isBarline()) {
 					int barline = 0;
-					sscanf(infile.token(i, 0)->c_str(), "=%d", &barline);
+					Convert::scanInts(infile.token(i, 0)->c_str(), "=%d", &barline);
 					if (barline > 0) {
 						m_humdrum_text << "!!LO:TX:Z=20:X=-25:t=" << barline << endl;
 					}
@@ -122902,7 +122992,7 @@ void Tool_myank::printMeasureStart(HumdrumFile& infile, int line, const string& 
 
 	if (m_barnumtextQ) {
 		int barline = 0;
-		sscanf(infile.token(line, 0)->c_str(), "=%d", &barline);
+		Convert::scanInts(infile.token(line, 0)->c_str(), "=%d", &barline);
 		if (barline > 0) {
 			m_humdrum_text << "!!LO:TX:Z=20:X=-25:t=" << barline << endl;
 		}
@@ -122939,7 +123029,7 @@ void Tool_myank::printDoubleBarline(HumdrumFile& infile, int line) {
 
 	if (m_barnumtextQ) {
 		int barline = 0;
-		sscanf(infile.token(line, 0)->c_str(), "=%d", &barline);
+		Convert::scanInts(infile.token(line, 0)->c_str(), "=%d", &barline);
 		if (barline > 0) {
 			m_humdrum_text << "!!LO:TX:Z=20:X=-25:t=" << barline << endl;
 		}
@@ -123355,7 +123445,7 @@ void Tool_myank::getMeasureStartStop(vector<MeasureInfo>& measurelist, HumdrumFi
 		//   continue;
 		//}
 		//barnum1 = stoi(hre.getMatch(1));
-		if (!sscanf(infile.token(i, 0)->c_str(), "=%d", &barnum1)) {
+		if (!Convert::scanInts(infile.token(i, 0)->c_str(), "=%d", &barnum1)) {
 			continue;
 		}
 		current.clear();
@@ -124186,7 +124276,7 @@ void Tool_myank::removeDollarsFromString(string& buffer, int maxx) {
 	while (hre.search(buffer, "(\\$\\d*)", "")) {
 		tbuf = hre.getMatch(1);
 		if (hre2.search(tbuf, "(\\$\\d+)")) {
-		  sscanf(hre2.getMatch(1).c_str(), "$%d", &value);
+		  Convert::scanInts(hre2.getMatch(1).c_str(), "$%d", &value);
 		  outval = maxx - value;
 		} else {
 			outval = maxx;
@@ -129844,10 +129934,10 @@ void Tool_prange::getRange(int& rangeL, int& rangeH, const string& rangestring) 
 	char* ptr;
 	if (std::isdigit(buffer[0])) {
 		ptr = strtok(buffer, " \t\n:-");
-		sscanf(ptr, "%d", &rangeL);
+		Convert::scanInts(ptr, "%d", &rangeL);
 		ptr = strtok(NULL, " \t\n:-");
 		if (ptr != NULL) {
-			sscanf(ptr, "%d", &rangeH);
+			Convert::scanInts(ptr, "%d", &rangeH);
 		}
 	} else {
 		ptr = strtok(buffer, " :");

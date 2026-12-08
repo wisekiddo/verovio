@@ -46,6 +46,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <cmath>
 #include <cstdarg>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <cstring>
 #include <ctime>
@@ -4233,6 +4234,12 @@ class Convert {
 		static std::string  encodeXml            (const std::string& input);
 		static std::string  getHumNumAttributes  (const HumNum& num);
 		static std::string  trimWhiteSpace       (const std::string& input);
+		static int     readInt                   (const char* text, int base = 10,
+		                                          const char** end = NULL);
+		static int     readInt                   (const std::string& text, int base = 10);
+		static int     scanInts                  (const char* text, const char* format,
+		                                          int* first, int* second = NULL,
+		                                          int* third = NULL);
 		static std::string  generateRandomId     (int length);
 		static bool    startsWith                (const std::string& input,
 		                                          const std::string& searchstring);

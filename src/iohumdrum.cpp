@@ -5348,10 +5348,10 @@ void HumdrumInput::prepareTimeSigDur(int &top, int &bot)
             continue;
         }
 
-        if (sscanf(kernspine->c_str(), "*M%d/%d%%%d", &top, &bot, &bot2) == 3) {
+        if (hum::Convert::scanInts(kernspine->c_str(), "*M%d/%d%%%d", &top, &bot, &bot2) == 3) {
             // deal with triplet-whole note beats later
         }
-        else if (sscanf(kernspine->c_str(), "*M%d/%d", &top, &bot) == 2) {
+        else if (hum::Convert::scanInts(kernspine->c_str(), "*M%d/%d", &top, &bot) == 2) {
             curdur = top;
             if (bot == 0) { // breve
                 curdur *= 2;
@@ -7737,7 +7737,7 @@ void HumdrumInput::fillStaffInfo(hum::HTp staffstart, int staffnumber, int staff
                 metertok = part;
             }
         }
-        else if (sscanf(part->c_str(), "*M%d/%d", &top, &bot) == 2) {
+        else if (hum::Convert::scanInts(part->c_str(), "*M%d/%d", &top, &bot) == 2) {
             timesig = *part;
             timetok = part;
             // MuseNote patch 196 (RC284): a %-meter writes no meter but the one, stamped after the reading (its
@@ -7956,7 +7956,7 @@ void HumdrumInput::fillStaffInfo(hum::HTp staffstart, int staffnumber, int staff
             int ptop = 0;
             int pbot = 0;
             int pbot2 = 0;
-            if (!staffstart->isMensLike() && (sscanf(timesig.c_str(), "*M%d/%d%%%d", &ptop, &pbot, &pbot2) == 3)
+            if (!staffstart->isMensLike() && (hum::Convert::scanInts(timesig.c_str(), "*M%d/%d%%%d", &ptop, &pbot, &pbot2) == 3)
                 && isTripletWholeMeter(pbot, pbot2, metersig)) {
                 ss[staffindex].meter_top = 3;
                 ss[staffindex].meter_bottom = 1;
@@ -9072,7 +9072,7 @@ void HumdrumInput::setTimeSig(StaffDef *part, const std::string &timesig, const 
     int top = -1000;
     int bot = -1000;
     int bot2 = -1000;
-    if (sscanf(timesig.c_str(), "*M%d/%d%%%d", &top, &bot, &bot2) == 3) {
+    if (hum::Convert::scanInts(timesig.c_str(), "*M%d/%d%%%d", &top, &bot, &bot2) == 3) {
         // Such as three-triplet whole notes in a 2/1 measure
         // (MuseNote patch 196, RC284: the rule its marks are stamped by)
         if (isTripletWholeMeter(bot, bot2, metersig)) {
@@ -9081,7 +9081,7 @@ void HumdrumInput::setTimeSig(StaffDef *part, const std::string &timesig, const 
             vrvmeter->SetForm(METERFORM_num);
         }
     }
-    else if (sscanf(timesig.c_str(), "*M%d/%d", &top, &bot) == 2) {
+    else if (hum::Convert::scanInts(timesig.c_str(), "*M%d/%d", &top, &bot) == 2) {
         if (bot == 0) {
             if (mensuration) {
                 // hide time signature
@@ -9663,7 +9663,7 @@ void HumdrumInput::setTransposition(StaffDef *staffDef, const std::string &trans
 {
     int chromatic = 0;
     int diatonic = 0;
-    if (sscanf(transpose.c_str(), "*Trd%dc%dd", &diatonic, &chromatic) != 2) {
+    if (hum::Convert::scanInts(transpose.c_str(), "*Trd%dc%dd", &diatonic, &chromatic) != 2) {
         // Transposition is not formatted correctly
         return;
     }
@@ -9680,7 +9680,7 @@ void HumdrumInput::setDynamicTransposition(int staffindex, StaffDef *staff, cons
 {
     int chromatic = 0;
     int diatonic = 0;
-    if (sscanf(itranspose.c_str(), "*ITrd%dc%dd", &diatonic, &chromatic) != 2) {
+    if (hum::Convert::scanInts(itranspose.c_str(), "*ITrd%dc%dd", &diatonic, &chromatic) != 2) {
         // Transposition is not formatted correctly
         return;
     }
@@ -31269,7 +31269,7 @@ int HumdrumInput::getMeasureNumber(int startline, int endline)
 
     int number;
     if (infile[startline].isBarline()) {
-        if (sscanf(infile[startline].getTokenString(0).c_str(), "=%d", &number) == 1) {
+        if (hum::Convert::scanInts(infile[startline].getTokenString(0).c_str(), "=%d", &number) == 1) {
             return number;
         }
         else {
@@ -31299,7 +31299,7 @@ int HumdrumInput::getMeasureNumber(int startline, int endline)
             }
         }
         if (found) {
-            if (sscanf(infile[linenum].getTokenString(0).c_str(), "=%d", &number) == 1) {
+            if (hum::Convert::scanInts(infile[linenum].getTokenString(0).c_str(), "=%d", &number) == 1) {
                 return number;
             }
             else {
