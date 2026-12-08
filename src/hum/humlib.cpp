@@ -101496,6 +101496,15 @@ void Tool_kernview::processFile(HumdrumFile& infile) {
 
 #define CURRLOC " in measure " << m_currentMeasure
 
+// An element's whole text, as it is drawn: each piece of text inside it, in
+// order, an inner element's too.  (pugixml's child_value() is the first
+// piece only: a title, a name, a bar number, a syllable, a tempo, a chord
+// symbol or a dynamic with an element inside lost what that holds and what
+// follows it.  MuseNote RC334.)
+static string wholeText(xml_node node) {
+	return pugi::xpath_query("string(.)").evaluate_string(node);
+}
+
 
 //////////////////////////////
 //
@@ -102607,13 +102616,13 @@ void Tool_mei2hum::addExtMetaRecords(HumdrumFile& outfile, xml_document& doc) {
 void Tool_mei2hum::addHeaderRecords(HumdrumFile& outfile, xml_document& doc) {
 
 	// title is at /mei/meiHead/fileDesc/titleStmt/title
-	string title = cleanReferenceRecordText(doc.select_node("/mei/meiHead/fileDesc/titleStmt/title").node().child_value());
+	string title = cleanReferenceRecordText(wholeText(doc.select_node("/mei/meiHead/fileDesc/titleStmt/title").node()));
 
 	// composer is at /mei/meiHead/fileDesc/titleStmt/respStmt/persName@role="creator"
-	string composer = cleanReferenceRecordText(doc.select_node("/mei/meiHead/fileDesc/titleStmt/respStmt/persName[@role='creator']").node().child_value());
+	string composer = cleanReferenceRecordText(wholeText(doc.select_node("/mei/meiHead/fileDesc/titleStmt/respStmt/persName[@role='creator']").node()));
 
 	// lyricist is at /mei/meiHead/fileDesc/titleStmt/respStmt/persName@role="lyricist"
-	string lyricist = cleanReferenceRecordText(doc.select_node("/mei/meiHead/fileDesc/titleStmt/respStmt/persName[@role='lyricist']").node().child_value());
+	string lyricist = cleanReferenceRecordText(wholeText(doc.select_node("/mei/meiHead/fileDesc/titleStmt/respStmt/persName[@role='lyricist']").node()));
 
 	if (!m_systemDecoration.empty()) {
 		outfile.insertLine(0, "!!!system-decoration: " + m_systemDecoration);
@@ -102912,8 +102921,8 @@ void Tool_mei2hum::getRecursiveSDString(string& output, xml_node current, vector
 		// Its name and abbreviation, for its staves (writeGroupNames()).
 		// (They were dropped.  MuseNote RC311.)
 		GroupName named;
-		named.name = cleanWhiteSpace(current.child("label").child_value());
-		named.abbr = cleanWhiteSpace(current.child("labelAbbr").child_value());
+		named.name = cleanWhiteSpace(wholeText(current.child("label")));
+		named.abbr = cleanWhiteSpace(wholeText(current.child("labelAbbr")));
 		if (!named.name.empty() || !named.abbr.empty()) {
 			for (size_t at = output.find('s', start); at != string::npos; at = output.find('s', at + 1)) {
 				named.staves.push_back(Convert::readInt(output.c_str() + at + 1));
@@ -103409,7 +103418,7 @@ void Tool_mei2hum::fillWithStaffDefAttributes(mei_staffDef& staffinfo, xml_node 
 	// file names none for.  MuseNote RC178.)
 	xml_node labelNode = element.child("label");
 	if (labelNode) {
-		string testlabel = labelNode.child_value();
+		string testlabel = wholeText(labelNode);
 		if (!testlabel.empty()) {
 			label = testlabel;
 		}
@@ -103418,7 +103427,7 @@ void Tool_mei2hum::fillWithStaffDefAttributes(mei_staffDef& staffinfo, xml_node 
 	// staffDef/labelAbbr: its own (as its name, above)
 	xml_node labelAbbrNode = element.child("labelAbbr");
 	if (labelAbbrNode) {
-		string testlabelabbr = labelAbbrNode.child_value();
+		string testlabelabbr = wholeText(labelAbbrNode);
 		if (!testlabelabbr.empty()) {
 			labelabbr = testlabelabbr;
 		}
@@ -104115,7 +104124,7 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 	string drawn = n;
 	xml_node mnum = measure.child("mNum");
 	if (mnum) {
-		drawn = cleanWhiteSpace(mnum.child_value());
+		drawn = cleanWhiteSpace(wholeText(mnum));
 	}
 	if (!drawn.empty() && (drawn.find_first_not_of("0123456789") == string::npos)) {
 		gm->setMeasureNumber(Convert::readInt(drawn.c_str(), 10));
@@ -107764,7 +107773,7 @@ string Tool_mei2hum::parseSyl(xml_node syl) {
 	// text would end the token, or the line.  (It was written out as it
 	// came: a syllable with a line break in it cut its line in two, and
 	// neither half had the fields the others have.)
-	string text = cleanVerseText(syl.child_value());
+	string text = cleanVerseText(wholeText(syl));
 	for (int i=0; i<(int)text.size(); i++) {
 		if (text[i] == '_') {
 			text[i] = ' ';
@@ -108631,7 +108640,7 @@ void Tool_mei2hum::parseTempo(xml_node tempo, HumNum starttime) {
 			if (children[i].type() == pugi::node_pcdata) {
 				text += children[i].value();
 			} else {
-				text += children[i].child_value();
+				text += wholeText(children[i]);
 			}
 			text += " ";
 
@@ -108675,7 +108684,7 @@ void Tool_mei2hum::parseTempo(xml_node tempo, HumNum starttime) {
 			if (strcmp(rend.attribute("glyph.auth").value(), "smufl") == 0) {
 				continue;
 			}
-			if (string(rend.child_value()).find_first_not_of(" \t\r\n") == string::npos) {
+			if (wholeText(rend).find_first_not_of(" \t\r\n") == string::npos) {
 				continue;
 			}
 			string font;
@@ -108792,7 +108801,7 @@ string Tool_mei2hum::tempoText(xml_node tempo) {
 				{0xECB5, "1024th"}
 			};
 			const unsigned int dot = 0xECB7;
-			string glyphs = child.child_value();
+			string glyphs = wholeText(child);
 			string note;     // the note read last, its dots not yet written
 			auto endNote = [&]() {
 				if (!note.empty()) {
@@ -108909,38 +108918,11 @@ void Tool_mei2hum::insertTempoLine(GridMeasure* gm, HumNum timestamp, const stri
 
 void Tool_mei2hum::parseHarm(xml_node harm, HumNum starttime) {
 	NODE_VERIFY(harm, )
-	MAKE_CHILD_LIST(children, harm);
-
-	string text = harm.child_value();
-
-	if (text.empty()) { // looking at <rend> sub-elements
-		int count = 0;
-		for (int i=0; i<(int)children.size(); i++) {
-			string nodename = children[i].name();
-			if (nodename == "rend") {
-				if (count) {
-					text += " ";
-				}
-				count++;
-				text += children[i].child_value();
-				//if (strcmp(children[i].attribute("fontstyle").value(), "normal") == 0) {
-				//	font = "";  // normal is default in Humdrum layout
-				//}
-				//if (strcmp(children[i].attribute("fontweight").value(), "bold") == 0) {
-				//	font += "B";  // normal is default in Humdrum layout
-				//}
-			} else if (nodename == "") {
-				// text node
-				if (count) {
-					text += " ";
-				}
-				count++;
-				text += children[i].value();
-			} else {
-				cerr << DKHTP << harm.name() << "/" << nodename << CURRLOC << endl;
-			}
-		}
-	}
+	// Its whole text, as it is drawn: a <rend> inside it, and what follows
+	// one.  (The text before its first element was read, or with none
+	// each <rend>'s first piece, joined by spaces: an element inside lost
+	// what it holds and what follows it.  MuseNote RC334.)
+	string text = wholeText(harm);
 
 	// One token of its spine: no tab and no line break in it, and nothing
 	// that a reader takes for a comment, an interpretation, a barline or
@@ -109298,11 +109280,10 @@ void Tool_mei2hum::writePedals(void) {
 
 void Tool_mei2hum::writeFingerings(xml_node score) {
 	set<int> staves;
-	pugi::xpath_query textOf("string(.)");
 	for (pugi::xpath_node found : score.select_nodes(".//measure/fing")) {
 		xml_node fing = found.node();
 		string where = " in measure " + string(fing.parent().attribute("n").value());
-		string text = textOf.evaluate_string(fing);
+		string text = wholeText(fing);
 		size_t from = text.find_first_not_of(" \t\r\n");
 		text = (from == string::npos) ? "" : text.substr(from, text.find_last_not_of(" \t\r\n") - from + 1);
 		// (a space parts two fingerings; ".", or a first *, ! or =, is no fingering's word)
@@ -109433,38 +109414,11 @@ void Tool_mei2hum::writeHarm(GridSlice* target, int staffnum, const string& text
 
 void Tool_mei2hum::parseDynam(xml_node dynam, HumNum starttime) {
 	NODE_VERIFY(dynam, )
-	MAKE_CHILD_LIST(children, dynam);
-
-	string text = dynam.child_value();
-
-	if (text.empty()) { // looking at <rend> sub-elements
-		int count = 0;
-		for (int i=0; i<(int)children.size(); i++) {
-			string nodename = children[i].name();
-			if (nodename == "rend") {
-				if (count) {
-					text += " ";
-				}
-				count++;
-				text += children[i].child_value();
-				//if (strcmp(children[i].attribute("fontstyle").value(), "normal") == 0) {
-				//	font = "";  // normal is default in Humdrum layout
-				//}
-				//if (strcmp(children[i].attribute("fontweight").value(), "bold") == 0) {
-				//	font += "B";  // normal is default in Humdrum layout
-				//}
-			} else if (nodename == "") {
-				// text node
-				if (count) {
-					text += " ";
-				}
-				count++;
-				text += children[i].value();
-			} else {
-				cerr << DKHTP << dynam.name() << "/" << nodename << CURRLOC << endl;
-			}
-		}
-	}
+	// Its whole text, as it is drawn: a <rend> inside it, and what follows
+	// one.  (The text before its first element was read, or with none
+	// each <rend>'s first piece, joined by spaces: an element inside lost
+	// what it holds and what follows it.  MuseNote RC334.)
+	string text = wholeText(dynam);
 
 	// One token of its staff's dynamics: no tab and no line break in it,
 	// and nothing that a reader takes for a comment, an interpretation, a
