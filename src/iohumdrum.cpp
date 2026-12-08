@@ -13420,6 +13420,97 @@ bool HumdrumInput::checkForInvisibleBeam(
 
 //////////////////////////////
 //
+// HumdrumInput::checkForTremoloInBeam -- A beamed group that a *tremolo
+//    region starts or ends inside (the Humdrum converter writes each tremolo's
+//    strokes inside a region of their own): the notes inside the region, in
+//    runs of one pitch and one value, each run that adds up to a note value is
+//    that note's <bTrem>, its first note shown with the run's value and the
+//    others not printed; the beam keeps the notes outside the region.
+//    [inside] is whether the group starts inside a region.  Returns whether a
+//    region starts or ends inside the group: a group wholly inside one is
+//    checkForTremolo()'s, as upstream reads it.  (A tremolo was found in a
+//    whole beamed group only, which a region was looked for at the start of:
+//    a tremolo sharing a beam with other notes came back as its strokes, and
+//    the notes after a region's end inside a group were read as in it.
+//    MuseNote RC319.)
+//
+
+bool HumdrumInput::checkForTremoloInBeam(std::vector<hum::HTp> &layerdata,
+    const std::vector<humaux::HumdrumBeamAndTuplet> &tgs, int startindex, bool inside)
+{
+    auto pitchesOf = [](hum::HTp token) {
+        std::vector<int> pitches;
+        for (int j = 0; j < token->getSubtokenCount(); ++j) {
+            pitches.push_back(hum::Convert::kernToBase40(token->getSubtoken(j)));
+        }
+        return pitches;
+    };
+    int beamnumber = tgs.at(startindex).beamstart;
+    int endindex = -1;
+    bool crossed = false;
+    // the runs of notes inside a region, by their index in layerdata
+    std::vector<std::vector<int>> runs(1);
+    for (int i = startindex; i < (int)layerdata.size(); ++i) {
+        hum::HTp token = layerdata[i];
+        if ((*token == "*tremolo") || (*token == "*Xtremolo")) {
+            bool start = (*token == "*tremolo");
+            crossed = crossed || (start != inside);
+            inside = start;
+            runs.emplace_back();
+        }
+        else if (token->isData() && !token->isNull()) {
+            bool stroke = inside && token->isNote() && !token->isGrace()
+                && (token->find_first_of("[_]") == std::string::npos);
+            hum::HTp before = runs.back().empty() ? NULL : layerdata[runs.back().back()];
+            if (!stroke
+                || (before
+                    && ((before->getDuration() != token->getDuration()) || (pitchesOf(before) != pitchesOf(token))))) {
+                runs.emplace_back();
+            }
+            if (stroke) {
+                runs.back().push_back(i);
+            }
+        }
+        if (tgs.at(i).beamend == beamnumber) {
+            endindex = i;
+            break;
+        }
+    }
+    if (!crossed || (endindex < 0)) {
+        return false;
+    }
+
+    for (const std::vector<int> &run : runs) {
+        if (run.size() < 2) {
+            continue;
+        }
+        // a note not printed starts or ends no group, save the beam's own end
+        bool group = false;
+        for (int k = 1; k < (int)run.size(); ++k) {
+            const humaux::HumdrumBeamAndTuplet &tg = tgs.at(run[k]);
+            group = group || tg.tupletstart || tg.tupletend || tg.gbeamstart || tg.gbeamend
+                || (tg.beamend && (run[k] != endindex));
+        }
+        hum::HumNum value = layerdata[run[0]]->getDuration() * (int)run.size();
+        std::string recip = hum::Convert::durationToRecip(value);
+        bool noteValue = (recip.find('%') == std::string::npos)
+            && hum::Convert::recipToDuration(recip.substr(0, recip.find('.'))).isPowerOfTwo();
+        if (group || !noteValue) {
+            continue;
+        }
+        layerdata[run[0]]->setValue("auto", "tremolo", "1");
+        layerdata[run[0]]->setValue("auto", "recip", recip);
+        layerdata[run[0]]->setValue("auto", "strokes", (int)run.size());
+        for (int k = 1; k < (int)run.size(); ++k) {
+            // (the beam's end, not printed, still ends the beam)
+            layerdata[run[k]]->setValue("auto", (run[k] == endindex) ? "tremoloBeam" : "suppress", "1");
+        }
+    }
+    return true;
+}
+
+//////////////////////////////
+//
 // HumdrumInput::handleGroupStarts --
 //
 
@@ -13433,7 +13524,9 @@ void HumdrumInput::handleGroupStarts(const std::vector<humaux::HumdrumBeamAndTup
     std::vector<humaux::StaffStateVariables> &ss = m_staffstates;
     int staffindex = m_currentstaff - 1;
 
-    if (ss[staffindex].tremolo) {
+    // a beamed group that a *tremolo region starts or ends inside: the region's tremolos (MuseNote RC319)
+    bool tremoloRegionInside = tg.beamstart && checkForTremoloInBeam(layerdata, tgs, layerindex, ss[staffindex].tremolo);
+    if (ss[staffindex].tremolo && !tremoloRegionInside) {
         if (token->find("L") != std::string::npos) {
             bool status = checkForTremolo(layerdata, tgs, layerindex);
             if (status) {
@@ -14404,6 +14497,9 @@ bool HumdrumInput::fillContentsOfLayer(int track, int startline, int endline, in
                 // of tremolos (a previous note in the tremolo
                 // replaces display of this note).
                 handleGroupEnds(tgs.at(i), elements, pointers);
+                // its dynamics and texts are read, as a note not printed's below (they were lost: MuseNote RC319)
+                processDynamics(token, staffindex);
+                processDirections(token, staffindex);
                 continue;
             }
         }

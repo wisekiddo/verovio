@@ -577,6 +577,8 @@ protected:
         std::vector<void *> &pointers, std::vector<hum::HTp> &layerdata, int layerindex);
     bool checkForTremolo(
         std::vector<hum::HTp> &layerdata, const std::vector<humaux::HumdrumBeamAndTuplet> &tgs, int startindex);
+    bool checkForTremoloInBeam(std::vector<hum::HTp> &layerdata,
+        const std::vector<humaux::HumdrumBeamAndTuplet> &tgs, int startindex, bool inside);
     void handleGroupEnds(
         const humaux::HumdrumBeamAndTuplet &tg, std::vector<std::string> &elements, std::vector<void *> &pointers);
     void handleStaffStateVariables(hum::HTp token);
