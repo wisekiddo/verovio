@@ -105243,7 +105243,7 @@ HumNum Tool_mei2hum::parseNote(xml_node note, xml_node chord, string& output,
 			// not written.  MuseNote RC314.
 		} else if ((nodename == "verse") && (dataslice != NULL)) {
 			hasverse = true;
-			parseVerse(children[i], dataslice->at(m_currentStaff-1)->at(0));
+			parseVerse(children[i], dataslice);
 		} else if ((nodename == "syl") && (dataslice != NULL)) {
 			hasverse = true;
 			parseBareSyl(children[i], dataslice->at(m_currentStaff-1)->at(0));
@@ -105419,7 +105419,7 @@ HumNum Tool_mei2hum::parseNote_mensural(xml_node note, xml_node chord, string& o
 		string nodename = children[i].name();
 		if ((nodename == "verse") && (dataslice != NULL)) {
 			hasverse = true;
-			parseVerse(children[i], dataslice->at(m_currentStaff-1)->at(0));
+			parseVerse(children[i], dataslice);
 		} else if ((nodename == "syl") && (dataslice != NULL)) {
 			hasverse = true;
 			parseBareSyl(children[i], dataslice->at(m_currentStaff-1)->at(0));
@@ -106975,9 +106975,10 @@ HumNum Tool_mei2hum::getDuration_mensural(xml_node element, int& dotcount) {
 // Tool_mei2hum::parseVerse --
 //
 
-void Tool_mei2hum::parseVerse(xml_node verse, GridStaff* staff) {
+void Tool_mei2hum::parseVerse(xml_node verse, GridSlice* slice) {
 	NODE_VERIFY(verse, )
 	MAKE_CHILD_LIST(children, verse);
+	GridStaff* staff = slice->at(m_currentStaff-1)->at(0);
 
 	string n = verse.attribute("n").value();
 	int nnum = 1;
@@ -107008,19 +107009,83 @@ void Tool_mei2hum::parseVerse(xml_node verse, GridStaff* staff) {
 			sylcount++;
 			versetext += parseSyl(children[i]);
 			previous = children[i];
+		} else if (nodename == "label") {
+			// written before the line of its syllable, below
 		} else {
 			cerr << DKHTP << verse.name() << "/" << nodename << CURRLOC << endl;
 		}
 	}
 
 	if (versetext == "") {
-		// nothing to store
+		// Nothing to store.  A label of the verse has no syllable to stand
+		// before: Humdrum's text has no empty syllable.  It is said.
+		// (MuseNote RC315.)
+		if (verse.child("label")) {
+			cerr << "Warning: a verse label with no syllable is not converted" << CURRLOC << endl;
+		}
 		return;
 	}
 
-	setVerse(staff, nnum-1, versetext);
+	if (setVerse(staff, nnum-1, versetext)) {
+		parseVerseLabel(verse.child("label"), slice, nnum-1);
+	}
 
 	return;
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::parseVerseLabel -- A verse's label, as the Humdrum reader
+//    reads one: *v:<label> in the verse's spine, on an interpretation line
+//    before the line of its syllable (the reader gives it to the next
+//    syllable of the spine).  The first label of the verse, as the engine
+//    draws only that one.  (No verse's label was written.  MuseNote
+//    RC315.)
+//
+
+void Tool_mei2hum::parseVerseLabel(xml_node label, GridSlice* slice, int index) {
+	if (!label) {
+		return;
+	}
+	// its text as one line, its spaces one each: a field holds no tab and no newline
+	string text;
+	bool space = false;
+	for (char c : string(pugi::xpath_query("string(.)").evaluate_string(label))) {
+		if (isspace((unsigned char)c)) {
+			space = !text.empty();
+			continue;
+		}
+		if (space) {
+			text += ' ';
+			space = false;
+		}
+		text += c;
+	}
+	if (text.empty()) {
+		return;
+	}
+	GridMeasure* measure = slice->getMeasure();
+	auto at = std::find(measure->begin(), measure->end(), slice);
+	if (at == measure->end()) {
+		cerr << "Warning: a verse label whose syllable has no line in its measure is not converted" << CURRLOC << endl;
+		return;
+	}
+	// the line of labels before the syllable's: one made for another label of that line, or a new one
+	GridSlice* line = NULL;
+	if ((at != measure->begin()) && ((*std::prev(at))->getType() == SliceType::_Interpretation)) {
+		line = *std::prev(at);
+		if (line->at(m_currentStaff-1)->at(0)->getVerse(index) != NULL) {
+			line = NULL;
+		}
+	}
+	if (!line) {
+		line = new GridSlice(measure, slice->getTimestamp(), SliceType::_Interpretation);
+		line->initializeBySlice(slice);
+		measure->insert(at, line);
+	}
+	line->at(m_currentStaff-1)->at(0)->setVerse(index, "*v:" + text);
 }
 
 
@@ -107268,7 +107333,7 @@ HumNum Tool_mei2hum::parseChord(xml_node chord, HumNum starttime, int gracenumbe
 	}
 	keepId(slice, m_currentStaff-1, m_currentLayer-1, chord);
 	if (slice) {
-		parseChordSyllables(chord, slice->at(m_currentStaff-1)->at(0));
+		parseChordSyllables(chord, slice);
 	}
 
 	return (gracenumber > 0) ? starttime : starttime + duration;
@@ -107286,14 +107351,15 @@ HumNum Tool_mei2hum::parseChord(xml_node chord, HumNum starttime, int gracenumbe
 //    chord has no line of its own.  MuseNote RC314.)
 //
 
-void Tool_mei2hum::parseChordSyllables(xml_node chord, GridStaff* staff) {
+void Tool_mei2hum::parseChordSyllables(xml_node chord, GridSlice* slice) {
+	GridStaff* staff = slice->at(m_currentStaff-1)->at(0);
 	for (xml_node owner = chord; owner;
 			owner = (owner == chord) ? chord.child("note") : owner.next_sibling("note")) {
 		bool hasverse = false;
 		for (xml_node child : owner.children()) {
 			if (strcmp(child.name(), "verse") == 0) {
 				hasverse = true;
-				parseVerse(child, staff);
+				parseVerse(child, slice);
 			} else if (strcmp(child.name(), "syl") == 0) {
 				hasverse = true;
 				parseBareSyl(child, staff);
@@ -107315,14 +107381,15 @@ void Tool_mei2hum::parseChordSyllables(xml_node chord, GridStaff* staff) {
 //    chord's line) is not written over it, and is said.  MuseNote RC314.
 //
 
-void Tool_mei2hum::setVerse(GridStaff* staff, int index, const string& text) {
+bool Tool_mei2hum::setVerse(GridStaff* staff, int index, const string& text) {
 	if (staff->getVerse(index) != NULL) {
 		cerr << "Warning: a second syllable of verse " << (index + 1)
 				<< " on one line is not converted" << CURRLOC << endl;
-		return;
+		return false;
 	}
 	staff->setVerse(index, text);
 	reportVerseNumber(index + 1, m_currentStaff - 1);
+	return true;
 }
 
 
