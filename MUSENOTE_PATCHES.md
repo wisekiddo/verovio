@@ -2989,6 +2989,134 @@ subcase (it fails on tb.18); no output of the parity set changes.
 
 **Upstream status**: not offered.
 
+### 257. Each pedal line is drawn to its own end, through its changes (tb.79)
+
+MuseNote plan V3_3_0_02, Amendment 1 (root causes RC370, RC371 and RC372, findings W300, W301 and W302); upstream #4627
+(fb76b9d86 and e1f1ff93c, develop), ported by hand in 6.2.0's terms (upstream's later pedal-style rework, around which
+the two commits were written, is not taken), with one point of ours. `PreparePedalsFunctor::VisitMeasureEnd` paired each
+pedal line's start with the first end on its staff still in its list, and erased both: it took no account of `@func`, so
+a damper line and a sostenuto line held together were each drawn to the other's lift (RC370); it took a change (a
+bounce) only as the end of the line before it, so the line after a change was never drawn (RC371); and a down took an
+end from anywhere in the list, one before it in time too, so after a change the next line paired with the stop left
+over, was dropped with "pedal ... is ignored, since start ... does not occur temporally before end", and left its own
+stop over for the line after it: every later line on the staff was lost (RC372). The pairing is now a state machine per
+staff and function, in the document's order: a down starts a segment; a change ends it and starts the next, joined to
+it; an up ends it; an end never pairs with a start after it; a pedal with its own end (`@endid`, `@tstamp2`) is left
+alone; a pedal with no `@staff` is its start's staff's. When no `@vgrp` is encoded, a chain's segments share one drawing
+group and are not pushed apart, so a line stays on one baseline. A line is drawn as one polyline, with an inverted-V
+notch at a change; in "pedline" form a change draws no "* Ped." in the middle of the line. The joints are reset when a
+document is prepared again (`ResetDataFunctor::VisitPedal`, upstream's). A transposed load prepares its document twice
+and is drawn as a load prepared once (the case for root cause RC375, finding W306); its second preparation makes the
+same joints again, and no path of the fork prepares a document again with other pedals (the engine's editor is not
+built: `Toolkit::SetViewAndEditor` creates it only without Humdrum), so no case can show the joints' reset itself.
+Ours, credited: the damper is one pedal whether its `@func` is omitted or "sustain", as patch
+255 plays it; upstream keys the written word, so there a "sustain" down and a bare up are two pedals, and the line is
+never drawn. The fork's choices kept: the line reads its pedal's own `@form` and the symbol and the pairing the form
+resolved from the options (6.2.0's split); a "pedline" line starts after the width of the "Ped." glyph, whatever the
+pedal's glyph. In the catalog only Love (Yiruma) has pedal lines: each of its 21 is drawn as one polyline covering what
+its five rectangles covered, unit for unit, in the same box. The copies the app keeps (edited copies, compositions,
+received shares: the MEI of the engine that read them) saved before tb.79 from a MusicXML sostenuto hold its change and
+its release with no `@func`: drawn, the sostenuto's line has no end of its own and is not drawn, and its change starts a
+damper's line to the release; V3_3_0_03 gives them their pedal at their first read
+(`ScoreLibraryService.getScoreContent`), by patch 256's rule.
+
+### 256. A MusicXML pedal's change and stop are the pedal's they act on (tb.79)
+
+MuseNote plan V3_3_0_02, Amendment 1 (root cause RC369, finding W299); ours. The MusicXML reader gave a function only to
+the pedal a `<pedal type="sostenuto">` starts: its change and its stop were the damper's, so a change drawn as signs
+read "* Ped.", and with patch 255 the sostenuto would never be lifted. Upstream's develop has the fault. The reader
+keeps the function of each pedal held under its MusicXML `number` (1 when it has none): a change or a stop takes it, and
+a stop ends it; a part's held pedals end with the part. Limits: two pedals held under one number (none given), a stop
+lifts the one pressed last. No song of the catalog has a sostenuto, a soft pedal or a pedal change. The copies the app
+keeps (edited copies, compositions, received shares: the MEI of the engine that read them) saved before tb.79 from a
+MusicXML sostenuto hold its change and its release with no `@func`, as this reader wrote them before; V3_3_0_03 gives
+them their pedal at their first read (`ScoreLibraryService.getScoreContent`), by this rule.
+
+### 255. An MEI pedal is played on its function's own controller (tb.79)
+
+MuseNote plan V3_3_0_02, Amendment 1 (root cause RC368, finding W298); upstream 985dbf83b (develop), ported (the fork
+has no `MIDIBuilder`). `GenerateMIDIFunctor::VisitPedal` played every pedal on controller 64 (its "todo: check pedal
+@func"): a sostenuto or a soft pedal was heard as the damper. An omitted function or "sustain" plays 64, "sostenuto" 66,
+"soft" 67, and any other ("silent") sends nothing. The damper's events are byte for byte as before. FluidSynth has no
+soft pedal: 67 is heard as nothing, where it was heard as the damper. The copies the app keeps (edited copies,
+compositions, received shares: the MEI of the engine that read them) saved before tb.79 from a MusicXML sostenuto hold
+its change and its release with no `@func`: played, the sostenuto is lifted only when the song ends or stops, and its
+change presses the damper until the release; V3_3_0_03 gives them their pedal at their first read
+(`ScoreLibraryService.getScoreContent`), by patch 256's rule.
+
+### 224. An MEI line width given as a word is written as that word (tb.79)
+
+MuseNote plan V3_3_0_02 (root cause RC325, finding W276); upstream 790b10996 (develop), cherry-picked.
+`Att::LinewidthToStr` assigned a `data_LINEWIDTHTERM` to the string it returns, so the enum's value became one
+character: `@lwidth="medium"` on an octave line, a bracket span or a glissando was written `&#02;`, and read back as
+"0vu", a line drawn as a hairline. MuseNote loads the engine's own MEI again (a transposition), so a user's MEI file
+lost its widths there. The word is written. No song of the corpus gives a width as a word.
+
+### 223. A MusicXML drum note with an empty `<unpitched/>` is given no place (tb.79)
+
+MuseNote plan V3_3_0_02 (root cause RC324, finding W275); upstream 39ce17e24 (develop), cherry-picked.
+`ReadMusicXmlNote` placed an unpitched note by its `display-step` and `display-octave` without asking whether it had
+them: an empty `<unpitched/>` gave no step, a loc of −31 (drawn 31 steps under the staff's bottom line) and a warning.
+It is placed only with a `display-step`. A rest's `display-step` was already checked, the only other such reader.
+
+### 222. A MusicXML pedal line broken off and taken up again makes no pedal, and keeps every id (tb.79)
+
+MuseNote plan V3_3_0_02 (root cause RC323, finding W274). Upstream 07f3d27d8 (develop), cherry-picked:
+`ReadMusicXmlDirection` built a pedal for every `<pedal type>` but "continue", whatever direction
+`ConvertPedalTypeToDir` gave: "discontinue" made a pedal with no `@dir` (not drawn, not heard, kept in the MEI) and a
+warning; a pedal is now built only with a direction, and "discontinue" asks for none. And ours (0f0b51b),
+crediting it: "resume", which takes the line up again, is passed over as "discontinue" is (upstream's develop still
+builds a pedal of no direction for it, and warns); and a pedal tb.77 built and this does not still takes the id it took
+(`Object::GenerateHashID`, as patch 188's typeless rest does), so every id after it is the one each load gave before (a
+take names its notes by id). A "continue", which never built one, takes none.
+
+### 221. MusicXML lyric numbers that are no integers are verses of their own (tb.79)
+
+MuseNote plan V3_3_0_02 (root cause RC322, finding W273); upstream 0fa5c3a6b (develop), cherry-picked.
+`ReadMusicXmlNote` read a lyric's `number`, an NMTOKEN, as an integer: Sibelius's "part1verse1" and "part1verse2" both
+read as 0, made 1, so a song's verses were one verse, drawn over each other. A number that is not an integer takes the
+next free verse number of its part, first seen first; integer numbers are read as before. No id moves (a song numbered
+so builds the same objects as one numbered 1, 2). Limits, upstream's: a part whose first lyric is its second verse
+numbers its verses the other way round, and a part that mixes integer and token numbers can give two verses one
+number. The frozen 6.2.0 reader (patch 129) keeps the fault, by its rule.
+
+**Gate of tb.79** (patches 221 to 224 and, by the plan's Amendment 1, 255 to 257, MuseNote plan V3_3_0_02, on tb.78;
+221 to 224 built and gated on tb.77 first, 2026-12-06, then all seven on tb.78, gated with it in one run, 2026-12-08).
+First, on tb.77, the four. Native: the suite, 748 cases (262,856 assertions), and under ASan,
+integer-divide-by-zero, signed-integer-overflow and float-cast-overflow 747 (262,839), no report; `leaks --atExit` on
+the tb.79 cases: none; `log_format_audit`: 0 of 301 sources. `test_tb79_upstream_round_three_engine.cpp`'s 7 cases on
+tb.77: 6 fail for their own causes, 1 keeps what it does (a pedal's start, change and stop). Each of 8 breaks (each
+part of each patch undone in turn) fails its case: 221, 2 (the number read as an integer again, 2 cases; no count of
+its own for each part, 1); 222, 4 (upstream's pedal of no direction built again, 2 cases; ours: "resume" read again, a
+pedal not built taking no id, a "continue" taking one, 1 each); 223, 1; 224, 1. Parity against tb.77, on its run's
+inputs: 26,951 outputs, 0 differ; seeded ids on a fresh thread: 3,788 of 3,788 scores deterministic; read back from
+their MEI as they were, each id once: 4,182 of 4,182 inputs. The frozen 6.2.0 readers: 194 ABC and 3,768 MusicXML
+inputs, each MEI and status the same. MuseSync's 24 starters: each hash the same.
+The export gate (MuseNote's export code, tb.77 then tb.79 back to back): 3,532 corpus and 2,360 live songs, no
+mark moved, the same 6 exports refused, no song-aspect worse; every exported score the same, ids and isodate set aside.
+Then, on tb.78, the seven, each a step of its own on tb.78's tree (the tree gated is the tree committed).
+`test_tb79_upstream_round_three_engine.cpp`'s 23 cases on tb.78: 18 fail for their own causes and RC375's by the lines
+tb.78 draws (rectangles, and none after a change); 4 keep what it does (a pedal's start, change and stop; a MusicXML
+damper with a change played on 64 alone; a stop with no pedal held in its part is the damper's; a "sustain" down and a
+bare up are one line). Each of 15 breaks of 255 to 257 (each part undone in turn) fails its case: 255, 2 (every pedal
+on 64; a "silent" one on 64); 256, 3 (in full; its number; its part's end); 257, 10 (the function out of the key; a
+change that starts no segment; an end kept for a later start; a pedal with its own end paired; a pedal with no `@staff`
+given no staff; the notch; the "pedline" symbol at a change; the chain's shared drawing group; its segments stacked
+apart; "sustain" a pedal of its own). RC375's case (a load transposed by a unison, so prepared twice, draws every pedal
+line as a load prepared once) fails when the second preparation pairs no pedal; the joints' reset alone fails none
+(§257). The gate, tb.77 against tb.78 and tb.79 in one run (tb.78's gate): the suite 830 (265,410 assertions), and
+under ASan and UBSan 829 (265,393), no report; parity, 26,951 outputs: against tb.78 one differs, Love (Yiruma)'s SVG,
+its 21 pedal lines each one polyline with the ink, area for area, and the box of its five rectangles, the page outside
+them the same byte for byte; seeded ids 3,788 of 3,788 the same on a fresh thread, every input read back from its MEI
+(4,182); every corpus input under ASan and UBSan, tb.78's 13 reports, the same but one line moved by 257's lines
+(`view_control.cpp:2177` is `:2222`); every song (3,659) and every corpus song's Humdrum export read back (3,768) under
+`leaks --atExit`: none leaks; the frozen readers, MuseSync's 24 starters, the render history, the reader's switch, the
+lyric gate, the taps and the locator: as on tb.78; the export gate (the same export code; 3,768 corpus and 2,541 live
+songs exported, none failed): every number tb.78's, no mark moved, no song-aspect worse, every exported score the same,
+ids and isodate set aside. Then RC375's case, added after the gate (with it, the cases read the engine's log after each
+call, so their "says nothing" checks hear the reader too): the suite 831 (265,453), and under ASan and UBSan 830
+(265,436), no report; `leaks --atExit` on the tb.79 cases: none; `log_format_audit`: 0 of 301 sources.
+
 ### 254. A staff or voice number past SHRT_MAX reads as none (tb.78)
 
 MuseNote plan V3_3_0_01's amendment 4 (root cause RC367, finding W253). Ours: upstream's develop has the same code.
