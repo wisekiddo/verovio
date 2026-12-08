@@ -2989,6 +2989,599 @@ subcase (it fails on tb.18); no output of the parity set changes.
 
 **Upstream status**: not offered.
 
+### 254. A staff or voice number past SHRT_MAX reads as none (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 4 (root cause RC367, finding W253). Ours: upstream's develop has the same code.
+
+- **The cause.** musicxml2hum keeps an event's staff and voice number (`MxmlEvent::m_staff`, `m_voice`) in a
+  `short`, and `MxmlEvent::parseEvent()` cast the whole number it reads (`Convert::readInt()`, RC291) into it: a
+  number past `SHRT_MAX` was taken for another. `<staff>65538</staff>` was staff 2; 100000 was -31072, looked up
+  before its part's tables (the process ended); 1000000 was staff 16960, a part of that many staves, read and laid
+  out in minutes.
+- **The fix.** The event keeps both in an `int`, and a staff or voice number past `SHRT_MAX` is none, as one past an
+  int is (as `<staff>x</staff>` is read): a part has a place for at most as many staves as the engine's MusicXML
+  reader takes for one (patch 251's bound), and a staff for as many voices. A source scan keeps humlib's `short`s to
+  a network port and `SonorityNoteData`'s pitch.
+- **What it changes.** A MusicXML file loaded through Humdrum whose event names a staff or a voice past 32767: read as
+  one that names none. The engine's own MusicXML reader is unchanged.
+
+### 253. A staff with no note in a bar keeps its hidden rest (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 4 (root cause RC364, finding W295). Ours: upstream's develop has the same code.
+
+- **The cause.** musicxml2hum fills each staff and voice that has no event in a bar with a hidden rest
+  (`MxmlMeasure::checkForDummyRests()`, `MxmlEvent::makeDummyRest()`), and gave the rest voice 1's number.
+  `MxmlEvent::getStaffIndex()` finds an event's staff by its voice in the part's voice mapping, so the rest went to
+  voice 1's staff, over that staff's notes: a bar with only a `<forward>` on the second staff lost the first staff's
+  note, and a bar with nothing there broke the bar's rhythm ("Inconsistent rhythm analysis").
+- **The fix.** The hidden rest has no voice number: it stands on the staff it is made for (patch 250's rule for an
+  event with no voice).
+- **What it changes.** A MusicXML file loaded through Humdrum with a bar where a staff has no note: that staff's hidden
+  rest fills it, and the other staves keep their notes.
+
+### 252. An attribute for a staff the part does not have is passed over (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 4 (root cause RC363, finding W294). Ours: upstream's develop has the same code.
+
+- **The cause.** Each attribute writer of musicxml2hum (`insertPartClefs()`, `insertPartKeySigs()`,
+  `insertPartKeyDesignations()`, `insertPartTimeSigs()`, `insertPartTranspositions()`, `insertPartMensurations()`,
+  `insertPartOttavas()`) wrote its token at `part[staffnum]`, the staff the attribute's number names, unchecked: a
+  number past the part's staves, or 0 (index -1), wrote outside the grid's part, and the process ended
+  (AddressSanitizer: a heap-buffer-overflow).
+- **The fix.** Each writes through one checked writer, `Tool_musicxml2hum::setStaffToken()`, which passes a token for
+  a staff the part does not have over, with a warning, and frees it. An octave line for such a staff is passed over
+  before `convertOttavaToHumdrum()` keeps it as that staff's last. A source scan keeps every attribute write in the
+  writer.
+- **What it changes.** A MusicXML file loaded through Humdrum with an attribute for a staff its part does not have:
+  read, the attribute passed over with a warning.
+
+### 251. A part has every staff its <staves> declares (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 4 (root cause RC362, finding W294). Ours: upstream's develop has the same code.
+
+- **The cause.** musicxml2hum counts a part's staves from its events (`MxmlPart::receiveStaffNumberFromChild()`),
+  never from `<staves>`: a staff the part declares that holds no note had no spine, and its clef (or key, meter,
+  transposition) went to a staff the grid did not have (`insertPartClefs()`): the process ended.
+- **The fix.** A part's `<attributes>` report its `<staves>` count as a staff with no voice: the part has every staff
+  it declares. The count is taken as the engine's MusicXML reader takes one, from 1 to `SHRT_MAX`: each slice of the
+  converter's grid keeps a place for every staff of its part, and a count of millions took gigabytes.
+- **What it changes.** A MusicXML file loaded through Humdrum that declares a staff with no note: the staff is read,
+  empty, in its clef (its hidden rest kept on it by patch 253: without 253 such a file read as an empty score).
+
+### 250. An event with no voice keeps its own staff, and a note with none counts it (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 4 (root cause RC339, finding W283). Ours: upstream's develop has the same code.
+
+- **The cause.** musicxml2hum (humlib's MusicXML to Humdrum, the engine's `musicxml-hum` input) finds the staff of a
+  voice in its part's voice table (`getVoiceMapping()`), by the event's voice number, in `MxmlEvent::getStaffIndex()`
+  and `getCrossStaffOffset()`. An event with no `<voice>` (every `<attributes>`, a direction or a note with none) has
+  the number -1 and was looked up before the table's start: every file loaded this way read out of bounds
+  (AddressSanitizer: a heap-buffer-overflow 8 bytes before the table), and such an event took what lay there for its
+  staff. And `MxmlEvent::parseEvent()` reported a note's staff to its part only when the note had a voice: a staff that
+  held only notes with none was not counted (`getStaffCount()`), and its clef was put on a staff the grid did not have
+  (`insertPartClefs()`): the process ended.
+- **The fix.** A voice number below 1 is not looked up (MxmlPart's own lookups refuse it too): the event keeps its own
+  staff. A note or rest reports its staff with a voice or not; its part keeps a voice in a staff's voices only when
+  there is one (`trackStaffVoices()`, as before).
+- **What it changes.** A MusicXML file loaded through Humdrum: an event with no voice stands on its own staff, and a
+  staff that holds only notes with no voice is its part's. The engine's own MusicXML reader is unchanged.
+
+### 249. A file's text is given to a path as its variable (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 4 (root cause RC356, finding W289). Ours: upstream's develop looks a part up with
+no path since 4b7a16dc2 (2026-11-20), and pastes a volta's number and the SVG output's id as 6.2.0 did.
+
+- **The cause.** A file's text was pasted between the quotes of a path (XPath) the engine selects nodes by: a MusicXML
+  part's id (`/score-partwise/part[@id='%s']`, and its first measure) and a volta's number
+  (`following::ending[@number='%s']`), in both MusicXML readers, and an element's id in the SVG output
+  (`SvgDeviceContext::ResumeGraphic`, `//g[@id="..."]`: how the group of a slur, a tie, a hairpin, an octave or pedal
+  line or another spanning element is found again in the system it starts in). A text that held the path's quote (an
+  apostrophe in a MusicXML id or number; a double quote in an element's id), or that was cut at 2,047 bytes (RC355),
+  made a path that does not parse; pugixml threw, and nothing caught it (the C wrapper catches nothing): the process
+  ended.
+- **The fix.** Each text is given to its path as the path's variable (`$value`, `$id`; `SelectWithValue` in the
+  readers), which holds any text. The frozen reader (`iomusxml620.cpp`) takes this by its rule ("MuseNote patch 249":
+  it keeps an input from ending the process; for every text 6.2.0 read, the same node). The two paths left that are
+  built from a value add a number (a beam's), in both readers.
+- **What it changes.** Such files open, and such elements are drawn in their own group. For every other file the same
+  node is selected: no output changes.
+
+### 248. A string is formatted whole, at any length (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 4 (root cause RC355, finding W288). Ours: upstream's develop formats with
+`std::format` since 6e9ab79a9 (2026-12-01), at any length.
+
+- **The cause.** `StringFormat` and `StringFormatVariable` (which the log's functions format through) each wrote into
+  `STRING_FORMAT_MAX_LEN` (2,048) bytes and cut all past 2,047. Of a log message: the toolkit logs all the converter
+  says in a conversion as one (`LogRedirectStop`), so MuseNote's export gate, counting the converter's warnings, missed
+  those past the cut (34 pedal warnings for 42 marks). Of a string built from a file's text: a MusicXML part's id in the
+  path the reader looked the part up by, cut inside its quotes, made the path throw (now RC356's, patch 249).
+- **The fix.** The length is measured first (`vsnprintf` with no buffer, on a copy of the arguments), and the string
+  is formatted whole; `StringFormat` formats through `StringFormatVariable`, one implementation for both. A format
+  `vsnprintf` cannot write (an encoding error) is written into the old 2,048 bytes, as before.
+- **What it changes.** Messages and strings past 2,047 bytes, whole. No output of the parity set changes.
+
+### 247. A Humdrum text that starts with a music symbol leaves nothing unplaced (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 4 (root cause RC354, finding W287). Ours: upstream's develop has the same code.
+
+- **The cause.** `HumdrumInput::addTextElement` made the `Text` for a text's words before it read them, and placed it
+  only where there were words. Of a text that starts with a music symbol (a segno or a coda as MuseNote's export
+  writes one, `[coda]`; a tempo's `[quarter] = [half]`; a global text) or holds no words (a staff name that ends in a
+  line break), it was neither placed nor freed, at each load. A metronome mark (`[quarter] = 60`) is read another way.
+- **The fix.** It is freed where nothing is placed in it. It is still made first, so every id made after it is the one
+  it was.
+- **What it changes.** Nothing drawn or written: the leak only (with the patch undone, `leaks --atExit` finds tb.78's
+  case's 5 texts; with it, none).
+
+### 246. A tempo's metronome sets @mm, @mm.unit and @mm.dots (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 3 (root cause RC352, finding W286). Ours, and a departure from upstream: see
+`UPSTREAM_TRACKING.md`.
+
+- **The cause.** The Humdrum reader read a tempo's metronome (`[quarter] = 100`) as text and a symbol only: it set no
+  `@mm`, `@mm.unit` or `@mm.dots`. After a Humdrum round trip MuseNote's MusicXML export wrote no metronome, and a file
+  with no `*MM` played on at the tempo before it.
+- **The fix.** One function (`setMetronome`) sets them from the text, for every tempo that takes text: the OMD, a
+  linked text, a global text, a metronome pattern.
+- **What it changes.** The MEI of a Humdrum tempo with a metronome (its three attributes), and the play of one with no
+  `*MM`. Drawing is unchanged.
+
+### 245. A multi-measure rest's first bar reads its tempo, its ottava's end and its dynamics (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 3 (root cause RC351, finding W122). Ours, and a departure from upstream: see
+`UPSTREAM_TRACKING.md`.
+
+- **The cause.** The first bar of a multi-measure rest read only its data's directions: a tempo (`*MM`), an ottava's
+  end or a dynamic there was lost. A whole-bar rest's bar reads them (patch 135 and `convertMRest()`).
+- **The fix.** One reader of a rest bar's contents (`readRestBar`), shared with the whole-bar rest, with the rest's
+  dynamics.
+- **What it changes.** The MEI of such bars: their tempos, ottava ends and dynamics.
+
+### 244. A group with a name of its own keeps it (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 3 (root cause RC350, finding W122 with RC311). Ours, and a departure from
+upstream: see `UPSTREAM_TRACKING.md`.
+
+- **The cause.** The Humdrum reader gave a group with a name of its own (`*groupN` with `*I""`) a second, the name its
+  two staves share, and drew the group with that one; likewise an abbreviation.
+- **The fix.** A named group keeps its own name and abbreviation; an unnamed one takes its staves' shared name, as
+  before.
+- **What it changes.** The labels of named groups whose staves share a name.
+
+### 243. A barline's number is read after all of its equals signs (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 3 (root cause RC349, finding W268). Ours, and a departure from upstream: see
+`UPSTREAM_TRACKING.md`.
+
+- **The cause.** A barline's number was read only right after one `=` (`sscanf("=%d")`): the bar after `==12`, a
+  numbered final barline as humlib writes one (the MEI converter with patch 201, and musicxml2hum), had no number in
+  the reader, in `HumdrumLine::getBarNumber()` (humbreak) and in myank.
+- **The fix.** One reader of a barline's number (`Convert::scanBarNumber`, after all of its equals signs), used by
+  all three. A source scan keeps `"=%d"` to that reader.
+- **What it changes.** The number of a bar after a numbered double barline.
+
+### 242. A bar that holds more than its rest keeps its own measure (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 3 (root cause RC348, finding W122). Ours, and a departure from upstream: see
+`UPSTREAM_TRACKING.md`.
+
+- **The cause.** The Humdrum reader folded into a multi-measure rest a bar that held more than its rest's length: a
+  rest with a fermata, a rest not seen, a meter, a key, a tempo or a final barline before it. What it held was lost.
+- **The fix.** Only a rest that says nothing but its length folds (`bareRest`), and a bar that holds anything else read
+  with a measure keeps its own (`keepsItsMeasure`). Of the `*>` labels, one in the first spine only (the reader takes a
+  section's label from there).
+- **What it changes.** Such bars stand alone, with what they hold; with patch 207, a fermata on a multi-measure rest
+  comes back on a bar of its own, then a multi-rest one bar shorter.
+
+### 241. A glissando from a tremolo goes to the next note (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 3 (root cause RC347, finding W122). Ours, and a departure from upstream: see
+`UPSTREAM_TRACKING.md`.
+
+- **The cause.** `insertGlissandos` joined a glissando from a tremolo to the tremolo's next stroke, which makes no
+  note: the glissando was lost.
+- **The fix.** The tokens no note is made of (a suppressed stroke, a tremolo's beam end that starts no beam) are passed
+  over.
+- **What it changes.** A glissando from a tremolo is drawn.
+
+### 240. A tempo at a bar's start is written before the words before its notes (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 3 (root cause RC346, finding W269). Ours.
+
+- **The cause.** `Tool_mei2hum::insertTempoLine` put a tempo written at a bar's start between the bar's first notes
+  and the layouts (words) before them, and a reader gave those words to the tempo: of two tempos at one time, the first
+  one's text was lost.
+- **The fix.** The tempo line goes before those layouts (`backOverLayouts`).
+- **What it changes.** The Humdrum export of bars that start with a tempo and words.
+
+### 239. Every layout of a barline is searched for a rehearsal mark (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 3 (root cause RC345, finding W270). Ours, and a departure from upstream: see
+`UPSTREAM_TRACKING.md`.
+
+- **The cause.** `checkForGlobalRehearsal` looked for a rehearsal mark among a barline's layouts only up to the first
+  that is not one of its own (`!!LO:LB`, a line break): a mark after a line break was lost.
+- **The fix.** Every layout of the barline is read.
+- **What it changes.** Such marks are drawn.
+
+### 238. A multi-measure rest's marks are written once, on its first bar (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 3 (root cause RC344, findings W269 and W270). Ours.
+
+- **The cause.** `Tool_mei2hum` writes a multi-measure rest as one measure per bar (`parseMeasure` called once a bar),
+  and each took the rest's marks again: a tempo, words or a rehearsal mark came back once a bar, and the rest's own
+  `@fermata` on each bar's rest.
+- **The fix.** Its marks and its fermata go with the first bar only (`m_laterBarOfRest`).
+- **What it changes.** The Humdrum export of multi-measure rests with marks.
+
+### 237. An ornament's other note is the step the score has, in its key (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 3 (root cause RC342, finding W122). Ours.
+
+- **The cause.** `Tool_mei2hum` wrote an ornament's other note as a step it need not be: a trill's and a mordent's a
+  whole tone, a delayed turn's none. Read back, the ornament took an accidental the score does not have (a trill on e
+  drew f#).
+- **The fix.** The ornament is written as a mark, and its letters (`T`/`t`, `M`/`m`, `W`/`w`, a turn's `S`/`s`) are
+  chosen once the file is made, by the accidental the reader gives the step above and below the note there
+  (`writeOrnamentSteps`).
+- **What it changes.** The Humdrum export of trills, mordents and turns.
+
+### 236. No staff overfills a measure that has no meter (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 2 (root cause RC338, finding W282). Ours.
+
+- **The cause.** `Tool_mei2hum` took a measure of a score with no meter for one of length 0: each staff of a measure
+  whose staves differ was said to overfill it, with an `!!Error:` line written into the file.
+- **The fix.** A staff overfills its measure only where a meter gives the measure a length; a short staff is filled
+  and said, as before.
+- **What it changes.** The Humdrum export of scores with no meter whose staves differ (none in MuseNote's corpus: 0
+  such warnings in tb.77's export).
+
+### 235. An int option's value past an int is out of bounds, named as given (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 2 (root cause RC337, finding W281). Ours.
+
+- **The cause.** `OptionInt::SetValueDbl` cast a double past an `int` to an `int`: undefined (ARM saturated it, and
+  the refusal named a value the file never gave).
+- **The fix.** Such a value is out of bounds, and the refusal names the file's own value; the option is unchanged.
+- **What it changes.** Only such values.
+
+### 234. A !!!verovio: line's number past a double does not end the process (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 2 (root cause RC336, finding W281). Ours.
+
+- **The cause.** A file's `!!!verovio:` line is read with `getMatchDouble()` (`stod`), which throws past a double,
+  after the import, where nothing catches it: the process ended.
+- **The fix.** `std::strtod()`: past a double it is HUGE_VAL, which the option's bounds refuse; one nearer 0 than any
+  double reads as 0.
+- **What it changes.** Only such lines.
+
+### 233. The converter reads an element's whole text (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 1 (root cause RC334, finding W279). Ours.
+
+- **The cause.** `Tool_mei2hum` read an element's text with pugixml's `child_value()`, its first piece only, at 16
+  places (the title, composer, lyricist, a group's and a staff's label and abbreviation, a bar number, a syllable, a
+  tempo, a chord symbol, a dynamic): an element inside lost what it held and what followed it.
+- **The fix.** One reader of an element's whole text (`wholeText`), at every place; the fingering, which patch 208
+  read whole already, uses it too. A source scan keeps `child_value()` out of the converter.
+- **What it changes.** The Humdrum export of such texts (none in MuseNote's corpus).
+
+### 232. A section of mensural staves ends where its longest staff ends (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 1 (root cause RC333, finding W251). Ours.
+
+- **The cause.** `parseStaff_mensural()`'s end was dropped, so a section's mensural staves gave no time back, and a
+  second `<section>` was written over the first.
+- **The fix.** A section ends where its longest staff ends.
+- **What it changes.** The Humdrum export of mensural music in several sections.
+
+### 231. A mensural staff inside a measure is read as mensural (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 1 (root cause RC332, finding W251). Ours.
+
+- **The cause.** Only a staff straight in a `<section>` took the converter's mensural way; one inside a `<measure>`
+  went the common way ("Unknown note@dur: brevis"): its notes were lost, and a short one was filled with a `**kern`
+  rest.
+- **The fix.** A staff whose staffDef is mensural is read as mensural wherever it stands, and filled with its own
+  rests.
+- **What it changes.** The Humdrum export of measured mensural music.
+
+### 230. An interval past the range of pitches is refused or read as none (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 1, amended in amendment 2 (root cause RC331, finding W278). Ours.
+
+- **The cause.** An interval past the range of pitches was added with no check, past an `int` (undefined; a crash):
+  transpose's options (`-o 53687091`, `-d 2147483647`, `-b`, `-k` with `-o`), a `*Tr` or `*ITr`, a MusicXML
+  `<transpose>` read through humlib.
+- **The fix.** `Convert::isPitchInterval` (26 octaves). Transpose's own options past it refuse the file with the
+  reason; a token in the data past it reads as no transposition (patch 220's rule). An impossible interval inside the
+  range (`-d 0 -c 3`) keeps upstream's "no transposition".
+- **What it changes.** Only such intervals.
+
+### 229. A filter gives the reader's file back and frees its tools on every way out (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 1 (root cause RC330, finding W278). Ours.
+
+- **The cause.** `Tool_filter::run(HumdrumFile&)` lent the reader's file to a set it made and took it back only on
+  success: a tool that threw (base40ToKern's octave out of range, a `stoi`) let the set delete the reader's file, which
+  the reader deleted again (`transpose -o 50`: SIGSEGV or a trap). The filter's tools leaked when one threw.
+- **The fix.** The file is given back on every way out (a guard's destructor), and each tool is held in a
+  `std::unique_ptr`.
+- **What it changes.** Such files are refused with the tool's reason, and nothing is deleted twice or leaked.
+
+### 228. humlib ends no process; the toolkit refuses the file with the reason (tb.78)
+
+MuseNote plan V3_3_0_01's amendment 1 (root cause RC329, finding W277). Ours.
+
+- **The cause.** humlib ended the process (`exit()`) at 40 places: tools' options and `--help`, myank, cint, autostem's
+  stub, MuseData and MEI parse errors, the web reader, a long colour. A file's `!!!filter:` line runs its tools on
+  import, so a user's Humdrum file closed the app. The toolkit's reads of MusicXML, MuseData and EsAC through humlib,
+  `GetHumdrumBuffer` and `ConvertHumdrumToHumdrum` caught nothing humlib throws.
+- **The fix.** Each `exit()` throws `hum::HumlibExit` (its status and reason), and every way the toolkit goes into
+  humlib catches it: the file is refused with the reason in the log, as a tool's `stoi` error is. A source scan keeps
+  `exit(` out of humlib.
+- **What it changes.** Such files are refused, and the process lives.
+
+### 227. Music with no measures ends with an invisible barline (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC328, finding W251). Ours.
+
+- **The cause.** `Tool_mei2hum` closed music with no measures with a plain barline, which the reader draws at its end.
+- **The fix.** An invisible barline.
+- **What it changes.** The Humdrum export of unmeasured music.
+
+### 226. Each mensural layer's spine opens with its mensuration (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC327, finding W251). Ours.
+
+- **The cause.** `Tool_mei2hum` wrote a staff's opening mensuration before its layers split: the reader took it into
+  the first layer only, and timed the others with every level perfect.
+- **The fix.** Each layer's spine opens with the mensuration.
+- **What it changes.** The Humdrum export of mensural staves of several layers.
+
+### 225. A **mens token keeps the duration it was given (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC326, finding W251). Ours.
+
+- **The cause.** `Tool_mei2hum`'s grid timed a `**mens` token by its `**kern` rhythm (none), so its voice was not
+  held: a staff's layers were merged and split at every line, and the file did not keep time (humlib: "Inconsistent
+  rhythm analysis"; the engine, which times mensural music by its notes alone, still read the notes back).
+- **The fix.** A token with no `**recip` keeps the duration it was given.
+- **What it changes.** The Humdrum export of mensural music.
+
+### 220. Every whole number humlib and the Humdrum reader read is read checked (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC291, finding W253). Ours: upstream's develop adds unchecked reads of its own
+(see `UPSTREAM_TRACKING.md`).
+
+- **The cause.** humlib and the Humdrum reader read whole numbers with no check: 33 `atoi`, 21 `sscanf("%d")` and 21
+  `strtol` cast to `int` in humlib, 10 `sscanf("%d")` in the reader. Past an `int` they wrap or are undefined:
+  `*M99999999999/4` was a meter of `1215752191/4` (`sscanf("*M%d/%d")`), and a filter's `transpose -o 99999999999`
+  crashed the engine. A file's `!!!filter:` lines run humlib's tools on import, so nearly all of humlib is reachable
+  from a file a user opens. (`stoi` throws, and the import and the export refuse such a file with an error: unchanged.)
+- **The fix.** One checked reader (`Convert::readInt`, `Convert::scanInts`), every site moved to it with its base (10,
+  16 or 36). Each site's "none" is its own no-number case: `*M99999999999/4` is no meter, as `*Mx/4` is not; a
+  barline number past an `int` is no number. A source scan of humlib and the reader keeps `atoi(`, `sscanf(` with `%d`
+  and `strtol(` to the checked reader.
+- **What it changes.** Only numbers past an `int`.
+
+### 219. A mensural rest's quality is written and read (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC289, finding W251). Ours; the reader's part a departure from upstream: see
+`UPSTREAM_TRACKING.md`.
+
+- **The cause.** A rest's `@dur.quality` was neither written by the converter nor read by the reader
+  (`addMensuralQuality` was called for notes only, though `DurationInterface` gives any element's quality its value).
+- **The fix.** The converter writes a rest's quality (`p`, `i`), and the reader's `addMensuralQuality` takes rests too.
+- **What it changes.** The Humdrum export of mensural rests with a quality, and the MEI of `**mens` rests marked `p`
+  or `i`.
+
+### 218. A mensuration's sign and levels are written and read as the reader spells them (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC288, finding W251). Ours; the reader's part a departure from upstream (whose
+develop reads a sign-less `*met(3/2)`'s numbers since 65e0ce582, and no levels): see `UPSTREAM_TRACKING.md`.
+
+- **The cause.** The converter wrote a mensuration with no sign and a level not set as 0 (`*met()_0332`). The reader
+  took a sign's levels for its numbers, and returned at "Problem parsing mensuration" before the levels of a
+  mensuration with no sign.
+- **The fix.** The converter writes the sign as the reader spells it (`C`, `C|`, `O.`, `C|3/2`...), then the levels, 3
+  for a level the file does not set (the engine times it so), and times such a level as 3 (it took it for 2). The
+  reader reads the levels of a sign-less `*met()` (an invisible mensuration) instead of returning, and takes no level
+  for a number of the sign (`*met(O)_3332` was an O numbered 3332).
+- **What it changes.** The Humdrum export of mensurations, and the MEI of a sign-less `*met()` with levels.
+
+### 217. A mensuration inside a layer is written at its time (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC287, finding W251). Ours.
+
+- **The cause.** A `<mensur>` inside a layer had no case in the converter ("Don't know how to process").
+- **The fix.** It is written at its time in its staff's spine.
+- **What it changes.** The Humdrum export of mensural music that changes mensuration.
+
+### 216. A mensural staff's missing layer is filled, and a **mens invisible rest is a space (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC276, finding W251). Ours; the reader's part a departure from upstream: see
+`UPSTREAM_TRACKING.md`.
+
+- **The cause.** The converter left a mensural staff's short or missing layer unfilled, so its spine did not keep time
+  ("INCOMPLETE LAYERS IN STAFF"). And the reader drew a `**mens` rest marked invisible (`yy`): `convertMensuralToken`
+  sent it to `convertRest`, which has no `yy` case (`Mryy` gave `<rest dur="minima"/>`).
+- **The fix.** The converter fills such a layer with invisible minim and shorter rests (`Mryy`, `mryy`, `Uryy`,
+  `uryy`), whose value holds whatever the mensuration; the reader makes a `<space>` of a `**mens` rest marked `yy`, as
+  the `**kern` path does.
+- **What it changes.** The Humdrum export of mensural staves with a short layer, and the MEI of `**mens` `yy` rests.
+
+### 215. A tremolo sharing a beam with other notes is a tremolo (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC319, finding W122). Ours, and a departure from upstream: see
+`UPSTREAM_TRACKING.md`.
+
+- **The cause.** `checkForTremolo` found a tremolo only in a whole beamed group: a tremolo sharing a beam with other
+  notes (its strokes in a `*tremolo` region) came back as its strokes (Le mille bolle blu, bars 20 and 21).
+- **The fix.** Inside `*tremolo`, a run of one pitch within a beam group whose notes sum to a note value becomes that
+  note's `bTrem`; the beam keeps the others. A whole-group tremolo is read as before.
+- **What it changes.** The MEI of such runs.
+
+### 209. A line break in a direction's words is written (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC318, finding W122). Ours.
+
+- **The cause.** `Tool_mei2hum` did not write an `<lb/>` in a direction's words, and the words after one inside a
+  `<rend>` were lost unsaid (9 songs of MuseNote's corpus, 14 directions).
+- **The fix.** `\n` in `!LO:TX:t=`.
+- **What it changes.** The Humdrum export of such directions.
+
+### 208. Fingerings are written in a **fing spine (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC317, finding W122). Ours.
+
+- **The cause.** The converter had no `**fing` spine: a fingering was not written (1 song, 40 fingerings).
+- **The fix.** A `**fing` spine after its staff's spines.
+- **What it changes.** The Humdrum export of fingerings.
+
+### 207. Glissandos, breaths, octave lines, ornaments, pedals and rest fermatas are written (tb.78)
+
+MuseNote plan V3_3_0_01, amended in amendments 3 and 4 (root cause RC316, finding W122). Ours.
+
+- **The cause.** `Tool_mei2hum` had no case for a glissando (11 songs, 30), a breath mark (8, 18), an octave line (7,
+  11), a mordent (4, 9), a turn (3, 6), a pedal (1, 42), or a fermata on a whole-bar rest (5, 5) or on a multi-measure
+  rest ("Don't know how to process"). Help!'s glissando, which the MusicXML reader starts on a verse, had its end
+  written alone, and a reader joined that end to another glissando's start.
+- **The fix.** A glissando `H`/`h` (`HH` wavy), only from a note to another; a breath `,`; an octave line `*8va`...
+  around its notes, which are written at sounding pitch; a mordent `M`/`W` and a turn `sS`/`s$` (delayed `SS`/`$S`), as
+  the engine's reader maps them; a damper pedal `*ped`/`*Xped` on the line of its own time (RC228's placement: a
+  release inside a note gets a line of its own); a fermata `;` on a whole-bar rest, and a multi-measure rest's on the
+  rest of the first bar it is written out as. A mark of another pedal (`@func` sostenuto, soft or silent) is said, not
+  written: `*ped` is the damper pedal's, and the reader makes no other (amendment 4: it was written as the damper's,
+  so a sostenuto drawn "Sost." came back "Ped.").
+- **What it changes.** The Humdrum export of these marks.
+
+### 206. A verse's label is written (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC315, finding W122). Ours.
+
+- **The cause.** `Tool_mei2hum` did not write a verse's `<label>` (121 songs, 393 labels).
+- **The fix.** `*v:<label>` (and `*vv:`) in the verse's `**text` spine before its syllable.
+- **What it changes.** The Humdrum export of verse labels.
+
+### 205. The syllables of a chord, a chord's note and a grace note are written (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC314, finding W122). Ours.
+
+- **The cause.** `Tool_mei2hum` wrote no syllable of a chord (a chord's own `<verse>` had no case, a chord's note no
+  line of its own), nor of a grace note at a measure's start (its line was not given back): 40 songs (416 syllables),
+  3 (13).
+- **The fix.** `parseChord` reads `verse` and `syl` into the chord's slice; a chord note's or a grace note's verse goes
+  to its own slice.
+- **What it changes.** The Humdrum export of such syllables.
+
+### 204. A beam across a barline is written (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC313, finding W122). Ours.
+
+- **The cause.** `Tool_mei2hum` had no case for a `<beamSpan>`: a beam across a barline was not written (15 songs, 162
+  spans).
+- **The fix.** `L` and `J` (one per beam level) on its start and end notes. A span with no end, which draws nothing, is
+  passed over with no warning (13,443 such spans come from MusicXML beams that are never ended: the song files').
+- **What it changes.** The Humdrum export of beams across barlines.
+
+### 203. A rehearsal mark is written before its bar's barline (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC309, finding W270). Ours; the reader's part a departure from upstream: see
+`UPSTREAM_TRACKING.md`.
+
+- **The cause.** `Tool_mei2hum::parseReh` was "ignored for now": a rehearsal mark was not written (116 songs, 330).
+- **The fix.** `!!LO:REH:t=` before the bar's barline (boxed, as in the score), the first bar's too. The reader reads
+  the mark's place (`a`, `b`) and weight (`B`), as a text direction's (it drew every mark above, in plain type).
+- **What it changes.** The Humdrum export of rehearsal marks, and the MEI of a rehearsal mark with a place or weight.
+
+### 202. A tempo mark's words and metronome are written with its speed (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC308, finding W269). Ours; the reader's part a departure from upstream: see
+`UPSTREAM_TRACKING.md`.
+
+- **The cause.** `Tool_mei2hum` wrote a `<tempo>` as `*MM` only, which sets the speed and draws nothing: no tempo with
+  text came back, its words ("Moderately bright", 178 in 161 songs) and its metronome mark (`♩ = 100`, the note a SMuFL
+  glyph, 184 in 175) lost.
+- **The fix.** The text is written with its `*MM` as `!LO:TX:a:tempo:t=` on its staff, on the line of its own time
+  (RC228's placement); a SMuFL metronome note as Humdrum's name for it (`[quarter]`, `[quarter-dot]`...), a glyph with
+  no name passed over with a warning; the words' style, italic or bold, as the line's (`i`, `B`), from the first rend
+  that holds words (a line holds one style; a tempo's words are drawn bold where nothing says otherwise, so normal
+  weight cannot be said). The reader draws a note at the size its brackets name (`[quarter|100%]`), as it does in any
+  other text (it drew 70% whatever the file said), and sets a text with a metronome mark in the style its line names,
+  as any other text (`addTempoDirection()` took the style and used none: italic or bold words before a metronome mark
+  came back plain).
+- **What it changes.** The Humdrum export of tempo marks with text, and the size of a bracketed note and the style of
+  a text with a metronome mark in a Humdrum text.
+
+### 201. Each bar's number is written on its barline (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC307, finding W268). Ours.
+
+- **The cause.** `Tool_mei2hum` never numbered a measure (`GridMeasure::setMeasureNumber` was never called): every
+  barline was written `=`, the read-back had no `@n`, and no bar number was drawn. A bar with a blank number
+  (`<mNum/>`, 225 songs) likewise.
+- **The fix.** A measure's whole-number `@n` numbers its barline when the bar has no blank `<mNum/>`; the first bar
+  gets `=N-`.
+- **What it changes.** The Humdrum export of every score.
+
+### 200. A group of one staff that the decoration names keeps its symbol (tb.78)
+
+MuseNote plan V3_3_0_01 (root cause RC312, finding W122). Ours, and a departure from upstream: see
+`UPSTREAM_TRACKING.md`.
+
+- **The cause.** `processStaffDecoration` dropped the symbol of a group of one staff that the decoration names
+  (`{s1}`, `[s1]`): a one-staff piano lost its brace (837 songs of MuseNote's corpus, 589 live).
+- **The fix.** Such a group keeps its symbol; `[*]` over one staff and groups of several staves are read as before.
+- **What it changes.** The MEI of such decorations.
+
+### 199. Staff groups keep their symbol, bar-through and name (tb.78)
+
+MuseNote plan V3_3_0_01 (root causes RC311 and RC178, finding W122). Ours.
+
+- **The cause.** `Tool_mei2hum` wrote a score's staff groups with no symbol, bar-through or name: it read MEI 3's
+  `@barthru` and `@symbol` only (not MEI 4's `<grpSym>` and `@bar.thru`), took an absent bar-through for through,
+  missed a staff that follows a group in its count (`s1{` got no comma: 9 Crimes counted 1 and wrote nothing), and
+  wrote no group name. Read back, no decoration gave the reader's default: a brace over two staves, a bracket over
+  three (955 songs, 957 groups; 117 group names). And every unnamed staff took the scoreDef's first label (RC178).
+- **The fix.** The decoration from `<grpSym>` or `@symbol` and `@bar.thru` (or `@barthru`), absent = not through, for
+  every score of two or more staves and a one-staff group with a symbol; each group's name as `*groupN` with `*I""`
+  and `*I''`. A staff's name and abbreviation come from its own `<label>` and `<labelAbbr>` only. A staff with an
+  instrument and no name comes back named by its instrument's code, and a piano (program 0) on one is written with no
+  code: the format's, as the engine reads it (RC343, accepted: an empty name, `*I"`, is an indent there).
+- **What it changes.** The Humdrum export of every score of two or more staves, and of named staves.
+
+**Gate of tb.78** (patches 199 to 209, 215 to 220 and 225 to 254, MuseNote plan V3_3_0_01 and its amendments 1 to 4, on
+tb.77; built and gated on tb.77 first, 2026-12-03 to 08, then with tb.79 in one run, 2026-12-08). First, on tb.77,
+before patch 207's amendment (a pedal other than the damper said, not written). Native: the suite, 807 cases (265,095
+assertions), and under ASan, integer-divide-by-zero, signed-integer-overflow and float-cast-overflow 806 (265,078), no
+report; `leaks --atExit` on the tb.78 cases: none. `test_tb78_humdrum_round_trip_engine.cpp`'s 67 cases, each run alone
+on tb.77: 66 fail for their own causes (59 by their checks, 6 by a crash, SIGSEGV, 1 by the process's end in humlib's
+`exit()`); the 67th, RC354's, shows tb.77's fault only under a tool (10 leaks, 2,000 bytes, under `leaks --atExit`; none
+on tb.78). Every song of the catalog (3,659) loaded and played, and every corpus song's Humdrum export (3,768) read
+back, under `leaks --atExit`: none leaks. Parity against tb.77: 26,951 outputs, 9 differ, each the MEI of a Humdrum
+input (Calypso, Can You Feel The Love Tonight, Cavatina, Daniel, Don't Speak, Hold Me, I'm Forever Blowing Bubbles,
+Nikita, Smoke Gets in Your Eyes), by the measures patch 242 now keeps; no SVG, MIDI, timemap or pitch map; seeded ids
+3,788 of 3,788 the same on a fresh thread; every input reads back from its MEI (4,182). The locator: no failure but in
+six of those Humdrum files, 354 notes, each the same note (its id and fingerprint kept), only its measure's ordinal
+moved by the measures 242 keeps before it. Every corpus input under ASan and UBSan: 13 reports in 12 processes, tb.77's
+13; exit codes the same (15,948 inputs). MuseSync's 24 starters: the same. The frozen readers: 194 ABC and 3,768
+MusicXML files, the same. Render history (3,198 songs, 21,186 pages at the reader's four widths): nothing moved. The
+beams' own stems (15 songs, preview and reader): as on tb.77. The reader's switch: 0 of 12,792 song-widths drawn
+otherwise, paged or continuous, and none after a switch. The lyric gate: 2,676 songs, none judged otherwise. The taps:
+2,556 song-layouts, none worse, none mended. MuseNote's export gate (the same export code on tb.77 and tb.78; 3,768
+corpus and 2,541 live songs exported, none failed): MusicXML and ABC as on tb.77; the Humdrum read-back's marks, 158,596
+(corpus) and 107,803 (live), none moved; the songs whose read-back differs in a kind's count, 1,480 on tb.77 to 1,193
+(corpus) and 538 to 384 (live), each kind judged by its verdict (`tool/export_gate/known_humdrum_kinds.tsv`); read back
+with other bars, 236 to 214 and 181 to 165; the kinds seen, 328, are `test/fixtures/mei_kinds_seen.txt`. Then 207
+amended: the suite 808 (265,107), the tb.78 cases under ASan and UBSan 67 (2,309), no report, and under `leaks --atExit`
+none; its case fails on tb.77. Then with tb.79's patches (221 to 224, 255 to 257), tb.77 against tb.78 and tb.79 in one
+run: the suite 830 (265,410), and under ASan and UBSan 829 (265,393), no report; every other number above the same, but
+one SVG (Love (yiruma): tb.79's pedal lines, each one polyline) and one line of a sanitizer report
+(`view_control.cpp:2177` is `:2222`, the same statement, moved by patch 257's lines above it).
+
 ### 214. The ABC reader ends a held syllable's line where its "_"s end (tb.77)
 
 MuseNote plan V3_2_0_119 (root cause RC295). Ours.
