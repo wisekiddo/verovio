@@ -5903,8 +5903,13 @@ bool HumdrumInput::processStaffDecoration(const std::string &decoration)
     if (scount == 0) {
         return false;
     }
-    if (scount == 1) {
+    if ((scount == 1) && (hasstar || ((int)staffstarts.size() > 1))) {
         // Remove decoration when a single staff on system.
+        // MuseNote RC312: only when the decoration does not name the staff (a "*" for every staff), or names one
+        // staff of a score of more, which it leaves out: such a decoration is invalid, and its staves take the bracket
+        // of an invalid decoration, inside a group the symbol of the staff it names would be given to. A group of the
+        // one staff of a score that the decoration names ("{s1}", "[s1]") keeps its symbol, as the score that was
+        // written has it (it was removed too: a one-staff piano lost its brace)
         hre.replaceDestructive(d, "", "[^ts\\d]", "g");
     }
 
