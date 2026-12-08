@@ -3356,9 +3356,15 @@ void MusicXmlInput::ReadMusicXmlDirection(
     if (xmlPedal) {
         std::string pedalType = xmlPedal.attribute("type").as_string();
         bool pedalLine = xmlPedal.attribute("line").as_bool();
-        const pedalLog_DIR pedalDir = ((pedalType != "continue") && (pedalType != "discontinue"))
+        // "discontinue" and "resume" break the line off and take it up again while the pedal is held: neither is a
+        // pedal of its own (upstream 07f3d27d8 for "discontinue"; MuseNote RC323 for "resume")
+        const pedalLog_DIR pedalDir
+            = ((pedalType != "continue") && (pedalType != "discontinue") && (pedalType != "resume"))
             ? ConvertPedalTypeToDir(pedalType)
             : pedalLog_DIR_NONE;
+        // A pedal not built that tb.77 built (every type but "continue") still takes the id it took, so every id
+        // after it is the one each load gave before (a take's notes key on them; MuseNote RC323, as RC264's rest)
+        if ((pedalDir == pedalLog_DIR_NONE) && (pedalType != "continue")) Object::GenerateHashID();
         if (pedalDir != pedalLog_DIR_NONE) {
             Pedal *pedal = new Pedal();
             pedal->SetColor(xmlPedal.attribute("color").as_string());
