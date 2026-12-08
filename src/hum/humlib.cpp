@@ -92204,61 +92204,55 @@ const vector<FiguredBassAbbreviationMapping> FiguredBassAbbreviationMapping::s_m
 
 
 
+// Each tool is held so that it is freed on every way out of its run, a throw too (a tool's error, or a reading of
+// a number that throws), where it was leaked (MuseNote patch 229, RC330).
 #define RUNTOOL(NAME, INFILE, COMMAND, STATUS)     \
-	Tool_##NAME *tool = new Tool_##NAME;            \
+	std::unique_ptr<Tool_##NAME> tool(new Tool_##NAME); \
 	tool->process(COMMAND);                         \
 	tool->run(INFILE);                              \
 	if (tool->hasError()) {                         \
 		status = false;                              \
 		tool->getError(cerr);                        \
-		delete tool;                                 \
 		break;                                       \
 	} else if (tool->hasHumdrumText()) {            \
 		INFILE.readString(tool->getHumdrumText());   \
-	}                                               \
-	delete tool;
+	}
 
 #define RUNTOOL2(NAME, INFILE1, INFILE2, COMMAND, STATUS) \
-	Tool_##NAME *tool = new Tool_##NAME;            \
+	std::unique_ptr<Tool_##NAME> tool(new Tool_##NAME); \
 	tool->process(COMMAND);                         \
 	tool->run(INFILE1, INFILE2);                    \
 	if (tool->hasError()) {                         \
 		status = false;                              \
 		tool->getError(cerr);                        \
-		delete tool;                                 \
 		break;                                       \
 	} else if (tool->hasHumdrumText()) {            \
 		INFILE1.readString(tool->getHumdrumText());  \
-	}                                               \
-	delete tool;
+	}
 
 #define RUNTOOLSET(NAME, INFILES, COMMAND, STATUS) \
-	Tool_##NAME *tool = new Tool_##NAME;            \
+	std::unique_ptr<Tool_##NAME> tool(new Tool_##NAME); \
 	tool->process(COMMAND);                         \
 	tool->run(INFILES);                             \
 	if (tool->hasError()) {                         \
 		status = false;                              \
 		tool->getError(cerr);                        \
-		delete tool;                                 \
 		break;                                       \
 	} else if (tool->hasHumdrumText()) {            \
 		INFILES.readString(tool->getHumdrumText());  \
-	}                                               \
-	delete tool;
+	}
 
 #define RUNTOOLSTREAM(NAME, INFILES, COMMAND, STATUS) \
-	Tool_##NAME *tool = new Tool_##NAME;               \
+	std::unique_ptr<Tool_##NAME> tool(new Tool_##NAME); \
 	tool->process(COMMAND);                            \
 	tool->run(INFILES);                                \
 	if (tool->hasError()) {                            \
 		status = false;                                 \
 		tool->getError(cerr);                           \
-		delete tool;                                    \
 		break;                                          \
 	} else if (tool->hasHumdrumText()) {               \
 		INFILES.readString(tool->getHumdrumText());     \
-	}                                                  \
-	delete tool;
+	}
 
 
 
@@ -92289,9 +92283,13 @@ bool Tool_filter::run(const string& indata) {
 bool Tool_filter::run(HumdrumFile& infile) {
 	HumdrumFileSet infiles;
 	infiles.appendHumdrumPointer(&infile);
-	bool status = run(infiles);
-	infiles.clearNoFree();
-	return status;
+	// The set borrows the file: it is given back on every way out, a tool's throw too. Given back on success only, a
+	// throw left it in the set, whose end deleted a file its owner deletes again (MuseNote patch 229, RC330).
+	struct GiveBack {
+		HumdrumFileSet& set;
+		~GiveBack() { set.clearNoFree(); }
+	} giveBack{infiles};
+	return run(infiles);
 }
 
 bool Tool_filter::runUniversal(HumdrumFileSet& infiles) {
