@@ -2536,6 +2536,12 @@ class HumdrumFileStructure : public HumdrumFileBase {
 
 
 
+// MuseNote RC342: the mark the MEI converter writes for an ornament whose step (a whole or a half tone) the key and the
+// bar give, followed by the ornament's kind and the accidentals its own notes name: analyzeKernAccidentals() says
+// what accidental the steps above and below the note take there, and Tool_mei2hum::writeOrnamentSteps() writes the
+// letters of those steps in its place.  A control character: no reader of **kern takes it for anything.
+const char ORNAMENT_MARK = '\x1b';
+
 class HumdrumFileContent : public HumdrumFileStructure {
 	public:
 		       HumdrumFileContent         (void);

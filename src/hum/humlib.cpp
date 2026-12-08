@@ -26201,6 +26201,19 @@ bool HumdrumFileContent::analyzeKernAccidentals(const string& dataType) {
 				// a turn's notes are a step on either side of its own
 				int turnnote = Convert::base40ToDiatonic(b40);
 				bool turnInTable = inTable(turnnote - 1) && inTable(turnnote + 1);
+				// MuseNote RC342: the accidental the step above and the step below the note take here, as the checks
+				// below compare an ornament's own with, for an ornament mark of the MEI converter's
+				// (Tool_mei2hum::writeOrnamentSteps(), which writes the letter of the step these give)
+				if (subtok.find(ORNAMENT_MARK) != string::npos) {
+					int above = Convert::base40ToDiatonic(b40 + 6);
+					int below = Convert::base40ToDiatonic(b40 - 6);
+					if (inTable(above)) {
+						token->setValue("auto", to_string(k), "stepAboveAccidental", to_string(dstates[rindex][above]));
+					}
+					if (inTable(below)) {
+						token->setValue("auto", to_string(k), "stepBelowAccidental", to_string(dstates[rindex][below]));
+					}
+				}
 				// check for accidentals on trills, mordents and turns.
 				if (subtok.find("t") != string::npos) {
 					// minor second trill
@@ -101809,6 +101822,148 @@ static void writeTempoReadOtherwise(HumdrumFile& outfile) {
 
 
 
+// MuseNote RC342: an ornament whose letter says a step (a whole or a half
+// tone: trill T or t, mordent M or m, W or w, a turn's S or s), written as
+// a mark (ornamentMark()) where its letters go, its letters then written by
+// writeOrnamentSteps() once the file is made.  The Humdrum reader draws an
+// accidental over an ornament whose step is not the one the key and the
+// bar give the note above or below (HumdrumFileContent::
+// analyzeKernAccidentals()).  (Every trill was written T and every mordent
+// M or W, a whole tone, whatever the key: a trill on E in C read back with
+// an F sharp over it, and a delayed turn's second sign is read as a step.)
+enum OrnamentKind {
+	ORNAMENT_TRILL = 1,
+	ORNAMENT_MORDENT_UPPER,
+	ORNAMENT_MORDENT_UPPER_LONG,
+	ORNAMENT_MORDENT_LOWER,
+	ORNAMENT_MORDENT_LOWER_LONG,
+	ORNAMENT_TURN,
+	ORNAMENT_TURN_INVERTED,
+	ORNAMENT_TURN_DELAYED,
+	ORNAMENT_TURN_DELAYED_INVERTED
+};
+
+// none named: the step the key and the bar give
+static const int ORNAMENT_NO_ACCIDENTAL = -4;
+
+// An ornament accidental's alteration (MEI's @accidupper, @accidlower), or
+// ORNAMENT_NO_ACCIDENTAL: none, or one no step letter says (a quarter tone).
+static int ornamentAccidental(const char* value) {
+	static const map<string, int> counts = {{"n", 0}, {"s", 1}, {"f", -1}, {"ss", 2}, {"x", 2}, {"ff", -2},
+			{"xs", 3}, {"sx", 3}, {"ts", 3}, {"tf", -3}, {"ns", 1}, {"nf", -1}};
+	auto found = counts.find(value);
+	return (found == counts.end()) ? ORNAMENT_NO_ACCIDENTAL : found->second;
+}
+
+// The mark of the ornament [ornament] of the kind [kind]: ORNAMENT_MARK,
+// the kind (0x0E to 0x16), then the alteration it names for the note above
+// and for the note below (0x10 for none, 0x11 to 0x17 for -3 to +3).  Each
+// byte a control character that is no white space, which would split its
+// token or its line, and no letter, which a reader takes for a pitch or a
+// mark.  (The kind was its number: a delayed inverted turn's, 9, is a tab,
+// and its line was cut in two.)
+static const int ORNAMENT_KIND_BASE = 0x0D;
+static string ornamentMark(OrnamentKind kind, xml_node ornament) {
+	string mark(1, ORNAMENT_MARK);
+	mark += (char)(ORNAMENT_KIND_BASE + kind);
+	for (const char* name : {"accidupper", "accidlower"}) {
+		mark += (char)(0x14 + ornamentAccidental(ornament.attribute(name).value()));
+	}
+	return mark;
+}
+
+// Each ornament mark of [outfile] as the letters of its steps: the
+// accidental its own notes name, or the one the key and the bar give the
+// step above and below its note there, as the Humdrum reader works it out
+// (analyzeKernAccidentals(), on the file read again as a reader reads it).
+// A step of neither a whole nor a half tone (an augmented second) is
+// written as the nearer.
+static void writeOrnamentSteps(HumdrumFile& outfile) {
+	stringstream text;
+	text << outfile;
+	if (text.str().find(ORNAMENT_MARK) == string::npos) {
+		return;
+	}
+	HumdrumFile read;
+	if (read.readString(text.str())) {
+		read.analyzeKernTies();
+		read.analyzeKernAccidentals();
+	} else {
+		// no step is worked out, and each is written as a whole tone, as every one was
+		cerr << "Warning: the steps of the ornaments are not worked out, as the file is not read: each is written "
+		     << "as a whole tone" << endl;
+	}
+	for (int i=0; i<read.getLineCount(); i++) {
+		bool changed = false;
+		for (int j=0; j<read[i].getFieldCount(); j++) {
+			HTp token = read.token(i, j);
+			if (token->find(ORNAMENT_MARK) == string::npos) {
+				continue;
+			}
+			string written;
+			int count = token->getSubtokenCount();
+			for (int k=0; k<count; k++) {
+				string subtok = token->getSubtoken(k);
+				int b40 = Convert::kernToBase40(subtok);
+				size_t at;
+				while ((at = subtok.find(ORNAMENT_MARK)) != string::npos) {
+					if (at + 4 > subtok.size()) {
+						subtok.erase(at);
+						break;
+					}
+					int kind = subtok[at + 1] - ORNAMENT_KIND_BASE;
+					int own[2] = {subtok[at + 2] - 0x14, subtok[at + 3] - 0x14};
+					// the step above (0) or below (1) the note: 6 a whole tone, 5 a half tone
+					auto step = [&](int side) {
+						int accid = own[side];
+						if (accid == ORNAMENT_NO_ACCIDENTAL) {
+							string state = token->getValue("auto", to_string(k), side ? "stepBelowAccidental" : "stepAboveAccidental");
+							if (state.empty()) {
+								// a note the reader gives no ornament accidental (a tie's): a whole tone, as before
+								return 6;
+							}
+							accid = Convert::readInt(state);
+							if (accid < -500) {
+								// a state a tie or an ornament before set (-1000 and its accidental)
+								accid += 1000;
+							}
+						}
+						int other = Convert::base7ToBase40(Convert::base40ToDiatonic(b40 + (side ? -6 : 6))) + accid;
+						return side ? b40 - other : other - b40;
+					};
+					auto sign = [](int interval, char whole, char half) { return string(1, (interval >= 6) ? whole : half); };
+					string letters;
+					switch (kind) {
+						case ORNAMENT_TRILL: letters = sign(step(0), 'T', 't'); break;
+						case ORNAMENT_MORDENT_UPPER: letters = sign(step(0), 'M', 'm'); break;
+						case ORNAMENT_MORDENT_UPPER_LONG: letters = sign(step(0), 'M', 'm'); letters += letters; break;
+						case ORNAMENT_MORDENT_LOWER: letters = sign(step(1), 'W', 'w'); break;
+						case ORNAMENT_MORDENT_LOWER_LONG: letters = sign(step(1), 'W', 'w'); letters += letters; break;
+						// a turn: its kind's signs, then its steps in the order the reader reads them
+						case ORNAMENT_TURN: letters = "sS" + sign(step(0), 'S', 's') + sign(step(1), 'S', 's'); break;
+						case ORNAMENT_TURN_INVERTED: letters = "s$" + sign(step(1), 'S', 's') + sign(step(0), 'S', 's'); break;
+						case ORNAMENT_TURN_DELAYED: letters = "S" + sign(step(0), 'S', 's') + sign(step(1), 'S', 's'); break;
+						case ORNAMENT_TURN_DELAYED_INVERTED: letters = "$" + sign(step(1), 'S', 's') + sign(step(0), 'S', 's'); break;
+						default: break;
+					}
+					subtok.replace(at, 4, letters);
+				}
+				written += (k ? " " : "") + subtok;
+			}
+			token->setText(written);
+			changed = true;
+		}
+		if (changed) {
+			read[i].createLineFromTokens();
+		}
+	}
+	stringstream fixed;
+	fixed << read;
+	outfile.readString(fixed.str());
+}
+
+
+
 bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
 	initialize();
 	m_tremoloMarkup.clear();
@@ -102000,6 +102155,8 @@ bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
 	writeGroupNames(outfile, groupStaves, groupNames);
 	// MuseNote patch 131 (RC167): the tempo a score that names none plays at, where a reader would give another
 	writeTempoReadOtherwise(outfile);
+	// MuseNote RC342: each ornament's letters, by its steps, once the file is made
+	writeOrnamentSteps(outfile);
 	out << outfile;
 
 	return status;
@@ -106821,19 +106978,33 @@ void Tool_mei2hum::processNodeStartLinks(string& output, xml_node node,
 				cerr << "Warning: a breath mark after a rest is not converted" << CURRLOC << endl;
 			}
 		} else if (nodename == "mordent") {
-			// M an upper mordent, W any other, as the engine draws them,
-			// doubled for a long one: as the Humdrum reader reads them.  (No
-			// mordent was written.  MuseNote RC316.)
-			string mark = (string(nodelist[i].attribute("form").value()) == "upper") ? "M" : "W";
-			output += (string(nodelist[i].attribute("long").value()) == "true") ? mark + mark : mark;
+			// M or m an upper mordent, W or w any other, as the engine draws
+			// them, doubled for a long one: as the Humdrum reader reads them.
+			// (No mordent was written.  MuseNote RC316.)  The letter by its
+			// step (MuseNote RC342: writeOrnamentSteps()).
+			bool upper = (string(nodelist[i].attribute("form").value()) == "upper");
+			bool longQ = (string(nodelist[i].attribute("long").value()) == "true");
+			output += ornamentMark(upper ? (longQ ? ORNAMENT_MORDENT_UPPER_LONG : ORNAMENT_MORDENT_UPPER)
+					: (longQ ? ORNAMENT_MORDENT_LOWER_LONG : ORNAMENT_MORDENT_LOWER), nodelist[i]);
 		} else if (nodename == "turn") {
-			// s$ a lower turn, sS any other, as the engine draws them; $S
-			// and SS a delayed one: as the Humdrum reader reads them (one
-			// sign alone it draws red).  (No turn was written.  MuseNote
-			// RC316.)
+			// s$ a lower turn, sS any other, as the engine draws them; $ and
+			// S a delayed one: as the Humdrum reader reads them (one sign
+			// alone it draws red).  (No turn was written.  MuseNote RC316.)
+			// A turn that is not delayed and names no accidental is written
+			// with no steps, which the reader works out; any other with the
+			// letters of its steps after its signs, which a delayed one needs
+			// and the reader reads as steps (MuseNote RC342:
+			// writeOrnamentSteps()).
 			bool lower = (string(nodelist[i].attribute("form").value()) == "lower");
 			bool delayed = (string(nodelist[i].attribute("delayed").value()) == "true");
-			output += delayed ? (lower ? "$S" : "SS") : (lower ? "s$" : "sS");
+			bool named = (ornamentAccidental(nodelist[i].attribute("accidupper").value()) != ORNAMENT_NO_ACCIDENTAL)
+					|| (ornamentAccidental(nodelist[i].attribute("accidlower").value()) != ORNAMENT_NO_ACCIDENTAL);
+			if (!delayed && !named) {
+				output += lower ? "s$" : "sS";
+			} else {
+				output += ornamentMark(delayed ? (lower ? ORNAMENT_TURN_DELAYED_INVERTED : ORNAMENT_TURN_DELAYED)
+						: (lower ? ORNAMENT_TURN_INVERTED : ORNAMENT_TURN), nodelist[i]);
+			}
 		} else if (nodename == "tupletSpan") {
 			// handled in processNodeStartLinks2
 		} else if ((nodename == "dir") || (nodename == "repeatMark")) {
@@ -107130,19 +107301,22 @@ void Tool_mei2hum::parseTieStart(string& output, xml_node node, xml_node tie) {
 void Tool_mei2hum::parseTrill(string& output, xml_node node, xml_node trill) {
 	NODE_VERIFY(trill, )
 
+	// its letter, T or t, by its step (MuseNote RC342: writeOrnamentSteps())
+	string mark = ornamentMark(ORNAMENT_TRILL, trill);
+
 	auto loc = output.find(";");
 	if (loc != string::npos) {
-		output.insert(loc, "T");
+		output.insert(loc, mark);
 		return;
 	}
 
 	loc = output.find(")");
 	if (loc != string::npos) {
-		output.insert(loc, "T");
+		output.insert(loc, mark);
 		return;
 	}
 
-	output += "T";
+	output += mark;
 
 	// Deal with endid attribute on trills later.
 }
