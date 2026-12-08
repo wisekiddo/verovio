@@ -9667,6 +9667,10 @@ void HumdrumInput::setTransposition(StaffDef *staffDef, const std::string &trans
         // Transposition is not formatted correctly
         return;
     }
+    if (!hum::Convert::isPitchInterval(diatonic, chromatic)) {
+        // Past the range of pitches, as one not formatted correctly: its negation overflowed (MuseNote patch 230, RC331)
+        return;
+    }
     staffDef->SetTransDiat(-diatonic);
     staffDef->SetTransSemi(-chromatic);
 }
@@ -9682,6 +9686,10 @@ void HumdrumInput::setDynamicTransposition(int staffindex, StaffDef *staff, cons
     int diatonic = 0;
     if (hum::Convert::scanInts(itranspose.c_str(), "*ITrd%dc%dd", &diatonic, &chromatic) != 2) {
         // Transposition is not formatted correctly
+        return;
+    }
+    if (!hum::Convert::isPitchInterval(diatonic, chromatic)) {
+        // Past the range of pitches, as one not formatted correctly: its negation overflowed (MuseNote patch 230, RC331)
         return;
     }
     staff->SetTransDiat(-diatonic);

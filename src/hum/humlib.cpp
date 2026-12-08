@@ -3611,6 +3611,10 @@ int Convert::transToBase40(const string& input) {
 			}
 		}
 	}
+	if (!Convert::isPitchInterval(dval, cval)) {
+		// past the range of pitches: none, as an interval this cannot read (MuseNote patch 230, RC331)
+		return 0;
+	}
 
 	int dsign = 1;
 	// int csign = 1;
@@ -3704,6 +3708,25 @@ int Convert::transToBase40(const string& input) {
 	base += 40 * doctave * dsign;
 
 	return base;
+}
+
+
+
+//////////////////////////////
+//
+// Convert::isPitchInterval -- Whether an interval moves a pitch base40ToKern names (octaves -9 to 16) to another
+//    one: less than 26 octaves, in base-40 steps, or in diatonic steps and semitones. A transposition a file gives
+//    (a *Tr or *ITr, a <transpose>, transpose's -d, -c, -o and --base40) was used in int arithmetic with no bound:
+//    an octave count past about 53 million overflowed, and a nearer one each pitch it was added to (MuseNote patch
+//    230, RC331).
+//
+
+bool Convert::isPitchInterval(long long base40) {
+	return (base40 > -40 * 26) && (base40 < 40 * 26);
+}
+
+bool Convert::isPitchInterval(long long diatonic, long long chromatic) {
+	return (diatonic > -7 * 26) && (diatonic < 7 * 26) && (chromatic > -12 * 26) && (chromatic < 12 * 26);
 }
 
 
@@ -120737,6 +120760,12 @@ xml_node Tool_musicxml2hum::convertTranspositionToHumdrum(xml_node transpose,
 	}
 
 
+	if (!Convert::isPitchInterval(diatonic, chromatic)) {
+		// past the range of pitches: none, as a <transpose> with no numbers (MuseNote patch 230, RC331)
+		diatonic = 0;
+		chromatic = 0;
+	}
+
 	// Switching to sounding viewpoint: transposition to get written pitch:
 	diatonic = -diatonic;
 	chromatic = -chromatic;
@@ -142927,7 +142956,7 @@ bool Tool_transpose::run(HumdrumFile& infile) {
 
 	if (ssettonicQ) {
 		transval = calculateTranspositionFromKey(ssettonic, infile);
-		transval = transval + octave * 40;
+		transval = addOctaves(transval, octave);
 		if (debugQ) {
 			m_humdrum_text << "!!Key TRANSVAL = " << transval;
 		}
@@ -144428,6 +144457,9 @@ void Tool_transpose::initialize(HumdrumFile& infile) {
 			break;
 		case 2:
 			{
+				if (!Convert::isPitchInterval(getInt("d"), getInt("c"))) {
+					throw HumlibExit(1, "transpose: an interval past the range of pitches");
+				}
 				char buffer[128] = {0};
 				snprintf(buffer, 128, "d%dc%d", getInt("d"), getInt("c"));
 				transval = Convert::transToBase40(buffer);
@@ -144441,7 +144473,24 @@ void Tool_transpose::initialize(HumdrumFile& infile) {
 		transval = getBase40ValueFromInterval(getString("transpose").c_str());
 	}
 
-	transval += 40 * octave;
+	transval = addOctaves(transval, octave);
+}
+
+
+
+//////////////////////////////
+//
+// Tool_transpose::addOctaves -- An interval in base-40 steps with its octaves added, refused past the range of
+//    pitches: added with no check, an octave count past about 53 million overflowed an int, and a nearer one each
+//    pitch it was added to (MuseNote patch 230, RC331).
+//
+
+int Tool_transpose::addOctaves(int base40, int octaves) {
+	long long interval = (long long)base40 + 40LL * octaves;
+	if (!Convert::isPitchInterval(interval)) {
+		throw HumlibExit(1, "transpose: an interval past the range of pitches");
+	}
+	return (int)interval;
 }
 
 

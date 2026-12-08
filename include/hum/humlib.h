@@ -4153,6 +4153,9 @@ class Convert {
 		static int     kernClefToBaseline   (HTp input);
 		static std::string  base40ToTrans   (int base40);
 		static int     transToBase40        (const std::string& input);
+		// MuseNote patch 230 (RC331): whether an interval moves a pitch base40ToKern names to another one
+		static bool    isPitchInterval      (long long base40);
+		static bool    isPitchInterval      (long long diatonic, long long chromatic);
 		static int     base40IntervalToLineOfFifths(int trans);
 		static std::string  keyNumberToKern (int number);
       static int     kernKeyToNumber      (const std::string& aKernString);
@@ -12100,6 +12103,7 @@ class Tool_transpose : public HumTool {
 		                                 int transval);
 		int      checkForDeletedLine    (HumdrumFile& infile, int line);
 		int      getBase40ValueFromInterval(const std::string& string);
+		int      addOctaves             (int base40, int octaves);
 		void     example                (void);
 		void     usage                  (const std::string& command);
 		void     printHumdrumDataRecord (HumdrumLine& record,
