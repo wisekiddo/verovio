@@ -109044,11 +109044,32 @@ string Tool_mei2hum::tempoText(xml_node tempo) {
 
 //////////////////////////////
 //
+// backOverLayouts -- The place [at] in the measure [gm], moved back over the
+//    layout and comment lines right before it, which belong to the tokens
+//    after them (a layout comment is given to the next token of its voice
+//    that is not null, and an interpretation is such a token:
+//    processLocalParametersForStrand()): a line put before them would take
+//    them for its own.
+//
+
+static GridMeasure::iterator backOverLayouts(GridMeasure* gm, GridMeasure::iterator at) {
+	while ((at != gm->begin()) && (((*std::prev(at))->getType() == SliceType::Layouts)
+			|| ((*std::prev(at))->getType() == SliceType::LocalComments))) {
+		at--;
+	}
+	return at;
+}
+
+
+
+//////////////////////////////
+//
 // Tool_mei2hum::insertTempoLine -- A line of the tempo [token] over every
 //    staff, at [timestamp] in the measure [gm]: when [atLine], before
 //    whatever stands at that time (the line of the notes that start there,
 //    and words over it); otherwise at the measure's start, after its
-//    meter.
+//    meter.  Either way before the layout lines of the line it goes before
+//    (backOverLayouts()).
 //
 
 void Tool_mei2hum::insertTempoLine(GridMeasure* gm, HumNum timestamp, const string& token, bool atLine) {
@@ -109066,15 +109087,18 @@ void Tool_mei2hum::insertTempoLine(GridMeasure* gm, HumNum timestamp, const stri
 		while ((it != gm->end()) && ((*it)->getTimestamp() < timestamp)) {
 			it++;
 		}
-		gm->insert(it, gs);
+		gm->insert(backOverLayouts(gm, it), gs);
 		return;
 	}
 
 	// insert after time signature at same timestamp if possible
+	// (Before the notes that start the measure, it went after the words
+	// over them, which a reader then gave to the tempo: a second tempo at
+	// the time of the first took the first one's text.  MuseNote RC346.)
 	bool inserted = false;
 	for (auto it = gm->begin(); it != gm->end(); it++) {
 		if ((*it)->getTimestamp() > timestamp) {
-			gm->insert(it, gs);
+			gm->insert(backOverLayouts(gm, it), gs);
 			inserted = true;
 			break;
 		} else if ((*it)->isTimeSigSlice()) {
@@ -109084,7 +109108,7 @@ void Tool_mei2hum::insertTempoLine(GridMeasure* gm, HumNum timestamp, const stri
 			break;
 		} else if (((*it)->getTimestamp() == timestamp) && ((*it)->isNoteSlice()
 				|| (*it)->isGraceSlice())) {
-			gm->insert(it, gs);
+			gm->insert(backOverLayouts(gm, it), gs);
 			inserted = true;
 			break;
 		}
@@ -109169,12 +109193,7 @@ void Tool_mei2hum::parseHarm(xml_node harm, HumNum starttime) {
 //
 
 static GridMeasure::iterator beforeLineOf(GridMeasure* gm, GridSlice* slice) {
-	auto at = std::find(gm->begin(), gm->end(), slice);
-	while ((at != gm->begin()) && (((*std::prev(at))->getType() == SliceType::Layouts)
-			|| ((*std::prev(at))->getType() == SliceType::LocalComments))) {
-		at--;
-	}
-	return at;
+	return backOverLayouts(gm, std::find(gm->begin(), gm->end(), slice));
 }
 
 
