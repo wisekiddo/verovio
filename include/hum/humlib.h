@@ -9341,7 +9341,7 @@ class Tool_mei2hum : public HumTool {
 		void   parseReh             (xml_node reh, HumNum starttime);
 		HumNum parseLayer           (xml_node layer, HumNum starttime, vector<bool>& layerPresent);
 		HumNum parseLayer_mensural  (xml_node layer, HumNum starttime, vector<bool>& layerPresent);
-		void   fillMensural         (HumNum from, HumNum length, int layerindex);
+		void   fillMensural         (HumNum from, HumNum length, int staffindex, int layerindex);
 		void   parseMensur_mensural (xml_node mensur, HumNum starttime);
 		string getMensurationSign   (xml_node mensur);
 		string makeHumdrumMensuration(const mei_staffDef& staff);

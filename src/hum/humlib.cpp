@@ -104211,7 +104211,15 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 				cerr << "Warning: a staff the score does not have is left out" << CURRLOC << endl;
 				continue;
 			}
-			durations.push_back(parseStaff(children[i], starttime) - starttime);
+			// A mensural staff is read as one wherever it stands, inside a
+			// <measure> too.  (Only one straight in a <section> was: one in
+			// a measure went the common way, "Unknown note@dur: brevis",
+			// and its notes' times were lost.  MuseNote RC332.)
+			int index = (int)((number < 1) ? m_currentStaff + 1 : number) - 1;
+			bool mensural = (index >= 0) && (index < (int)m_scoreDef.staves.size())
+					&& m_scoreDef.staves[index].mensural;
+			durations.push_back((mensural ? parseStaff_mensural(children[i], starttime)
+					: parseStaff(children[i], starttime)) - starttime);
 		} else if (nodename == "fermata") {
 			// handled in process processNodeStartLinks()
 		} else if (nodename == "slur") {
@@ -104316,18 +104324,24 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 			string spacer = Convert::durationToRecip(difference QUARTER_CONVERT);
 			auto untimed = m_untimedRests.find(std::make_pair(i, 0));
 			spacer += (untimed != m_untimedRests.end()) ? untimed->second : string("ryy");
+			// A mensural staff is filled with its own rests (MuseNote RC332)
+			bool mensural = (i < (int)m_scoreDef.staves.size()) && m_scoreDef.staves[i].mensural;
 
 			std::ostringstream message;
 			message << "Error: measure " << m_currentMeasure;
 			message << ", staff " << i+1 << " is underfilled: ";
-			message << "adding token " << spacer;
+			message << "adding " << (mensural ? string("rests not seen") : "token " + spacer);
 			message << " at end of measure to complete its duration.";
 			cerr << message.str() << endl;
 
 			// Add an invisible rest to fill in the problem spot.
 			// staff with multiple layers will have to be addressed as well...
-			m_outdata.back()->addDataToken(spacer, starttime QUARTER_CONVERT +
-					durations[i] QUARTER_CONVERT, i, 0, 0, m_staffcount);
+			if (mensural) {
+				fillMensural(starttime + durations[i], difference, i, 0);
+			} else {
+				m_outdata.back()->addDataToken(spacer, starttime QUARTER_CONVERT +
+						durations[i] QUARTER_CONVERT, i, 0, 0, m_staffcount);
+			}
 
 			// put an error message at the start of the measure warning about being underfilled
 			m_outdata.back()->addGlobalComment("!!" + message.str(), starttime QUARTER_CONVERT);
@@ -104696,13 +104710,13 @@ HumNum Tool_mei2hum::parseStaff_mensural(xml_node staff, HumNum starttime) {
 	// (MuseNote RC276)
 	for (int i=0; i<(int)durations.size(); i++) {
 		if ((layerNumbers[i] >= 1) && (durations[i] < staffdur)) {
-			fillMensural(starttime + durations[i], staffdur - durations[i], layerNumbers[i] - 1);
+			fillMensural(starttime + durations[i], staffdur - durations[i], m_currentStaff - 1, layerNumbers[i] - 1);
 		}
 	}
 	if (staffdur > 0) {
 		for (int j=0; j<(int)layerPresent.size(); j++) {
 			if (!layerPresent[j]) {
-				fillMensural(starttime, staffdur, j);
+				fillMensural(starttime, staffdur, m_currentStaff - 1, j);
 			}
 		}
 	}
@@ -104732,19 +104746,19 @@ HumNum Tool_mei2hum::parseStaff_mensural(xml_node staff, HumNum starttime) {
 
 //////////////////////////////
 //
-// Tool_mei2hum::fillMensural -- Fill [length] of the current staff's layer [layerindex], from [from], with rests
+// Tool_mei2hum::fillMensural -- Fill [length] of staff [staffindex]'s layer [layerindex], from [from], with rests
 //    not seen: minims, then semiminims, fusae and semifusae, whose values no mensuration changes (a longer rest's
 //    value is its mensuration's, which a layer can change inside the staff).  Times are this converter's mensural
 //    ones, a minim's 2 (Convert::mensToDuration()).  A length they do not add up to is warned of.  (MuseNote RC276)
 //
 
-void Tool_mei2hum::fillMensural(HumNum from, HumNum length, int layerindex) {
+void Tool_mei2hum::fillMensural(HumNum from, HumNum length, int staffindex, int layerindex) {
 	static const vector<pair<HumNum, string>> rests = {
 		{ HumNum(2), "Mryy" }, { HumNum(1), "mryy" }, { HumNum(1, 2), "Uryy" }, { HumNum(1, 4), "uryy" }
 	};
 	for (const auto& rest : rests) {
 		while (length >= rest.first) {
-			m_outdata.back()->addDataToken(rest.second, from QUARTER_CONVERT, m_currentStaff-1, 0, layerindex,
+			m_outdata.back()->addDataToken(rest.second, from QUARTER_CONVERT, staffindex, 0, layerindex,
 					m_staffcount, rest.first QUARTER_CONVERT);
 			from += rest.first;
 			length -= rest.first;
@@ -104752,7 +104766,7 @@ void Tool_mei2hum::fillMensural(HumNum from, HumNum length, int layerindex) {
 	}
 	if (length > 0) {
 		cerr << "Warning: the last " << length << " of layer " << (layerindex + 1) << " (a minim is 2) is not filled,"
-		     << " in staff " << m_currentStaff << endl;
+		     << " in staff " << (staffindex + 1) << endl;
 	}
 }
 
