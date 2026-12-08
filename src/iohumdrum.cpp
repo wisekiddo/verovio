@@ -33280,6 +33280,14 @@ void HumdrumInput::insertGlissandos(std::vector<hum::HTp> &tokens)
                 current = current->getNextToken();
                 continue;
             }
+            // A token no note is made of, as fillContentsOfLayer() reads them: one suppressed (a stroke of a tremolo
+            // that the tremolo's note stands for), and a tremolo's beam end that starts no beam. A glissando from a
+            // tremolo was joined to the tremolo's next stroke, which ends none, and was lost. (MuseNote RC347.)
+            if (current->getValueInt("auto", "suppress")
+                || (current->getValueBool("auto", "tremoloBeam") && (current->find('L') == std::string::npos))) {
+                current = current->getNextToken();
+                continue;
+            }
             nexttok = current;
             break;
         }
