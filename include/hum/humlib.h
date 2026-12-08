@@ -9267,6 +9267,13 @@ class Tool_mei2hum : public HumTool {
 		Options getOptionDefinitions (void);
 
 	protected:
+		// A staff group's name and abbreviation, and its staves (MuseNote RC311)
+		struct GroupName {
+			vector<int> staves;
+			string      name;
+			string      abbr;
+		};
+
 		void   initialize           (void);
 		HumNum parseScore           (xml_node score, HumNum starttime);
 		void   getChildrenVector    (vector<xml_node>& children, xml_node parent);
@@ -9370,8 +9377,8 @@ class Tool_mei2hum : public HumTool {
 		void   writeHarmsAtEnds      (void);
 		void   writeHarm             (GridSlice* target, int staffnum, const string& text);
 		void   processGraceNotes     (HumNum timestamp);
-		string prepareSystemDecoration(xml_node scoreDef);
-		void   getRecursiveSDString  (string& output, xml_node current);
+		string prepareSystemDecoration(xml_node scoreDef, vector<GroupName>& names);
+		void   getRecursiveSDString  (string& output, xml_node current, vector<GroupName>& names);
 		void   parseBareSyl          (xml_node syl, GridStaff* staff);
 		string getChildAccidGes      (vector<xml_node>& children);
 		string getChildAccidVis      (vector<xml_node>& children);
@@ -9431,6 +9438,7 @@ class Tool_mei2hum : public HumTool {
 		bool           m_editorialAccidentalQ = false;
 		string         m_appLabel;
 		string         m_systemDecoration;
+		vector<GroupName> m_groupNames;   // the named groups of the decoration (MuseNote RC311)
 
 		vector<int>    m_maxverse;
 		vector<HumNum> m_measureDuration;

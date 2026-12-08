@@ -101230,7 +101230,12 @@ bool Tool_mei2hum::convert(ostream& out, const char* input) {
 // does a staff on program 0 that the file gives no name (*I"): MIDI plays
 // program 0 where none is said, and the reader names a staff with no name
 // after its code (HumdrumInput::getLabelFromInstrumentCode, "Piano"), a name
-// the score does not show.
+// the score does not show.  A staff on another program with no name is
+// named after its code: an empty name (*I") is no way to say it has none,
+// as the reader takes one for an indent (HumdrumInput::hasIndent), and
+// draws a name of spaces, which a group whose staves all have it takes
+// as a name of its own (MuseNote RC343: the format's, as the engine reads
+// it).
 static void writeInstrumentCodes(HumdrumFile& outfile, const map<int, int>& programs) {
 	if (programs.empty()) {
 		return;
@@ -101282,6 +101287,88 @@ static void writeInstrumentCodes(HumdrumFile& outfile, const map<int, int>& prog
 		if (any) {
 			outfile.insertLine(i + 1, codes);
 		}
+		return;
+	}
+}
+
+
+
+// MuseNote RC311: each named staff group of the decoration [groups] (its
+// staves by number), as a reader of the decoration reads it
+// (HumdrumInput::processStaffDecoration): the group's number on each of its
+// staves (*group1), and its name and abbreviation on its first staff (*I""
+// and *I''), on lines after the file's *staff line, in the **kern or **mens
+// spines.  A staff in two named groups is the inner one's.  (A group's name
+// was dropped.)
+static void writeGroupNames(HumdrumFile& outfile, const vector<vector<int>>& staves,
+		const vector<pair<string, string>>& names) {
+	if (names.empty()) {
+		return;
+	}
+	map<int, int> groupOf;  // by staff number, the first group that names it
+	for (int g=0; g<(int)staves.size(); g++) {
+		for (int staff : staves[g]) {
+			groupOf.emplace(staff, g);
+		}
+	}
+	// read again, for its spines, as a reader reads it
+	stringstream text;
+	text << outfile;
+	HumdrumFile read;
+	read.readString(text.str());
+	for (int i=0; i<read.getLineCount(); i++) {
+		HumdrumLine& line = read[i];
+		if (line.isData()) {
+			return;
+		}
+		if (!line.isInterpretation() || (line.token(0)->compare(0, 6, "*staff") != 0)) {
+			continue;
+		}
+		string numbers;
+		string named;
+		string abbreviated;
+		set<int> first;  // the groups whose first staff is written
+		bool anyname = false;
+		bool anyabbr = false;
+		// the spines run from the bottom staff to the top: a group's first
+		// staff is its last spine
+		vector<string> name(line.getFieldCount(), "*");
+		vector<string> abbr(line.getFieldCount(), "*");
+		vector<string> number(line.getFieldCount(), "*");
+		for (int j=line.getFieldCount()-1; j>=0; j--) {
+			HTp token = line.token(j);
+			const string type = token->getDataType();
+			if ((token->compare(0, 6, "*staff") != 0) || ((type != "**kern") && (type != "**mens"))) {
+				continue;
+			}
+			auto group = groupOf.find(atoi(token->c_str() + 6));
+			if (group == groupOf.end()) {
+				continue;
+			}
+			number[j] = "*group" + to_string(group->second + 1);
+			if (first.insert(group->second).second) {
+				if (!names[group->second].first.empty()) {
+					name[j] = "*I\"\"" + names[group->second].first;
+					anyname = true;
+				}
+				if (!names[group->second].second.empty()) {
+					abbr[j] = "*I''" + names[group->second].second;
+					anyabbr = true;
+				}
+			}
+		}
+		for (int j=0; j<line.getFieldCount(); j++) {
+			numbers += (j ? "\t" : "") + number[j];
+			named += (j ? "\t" : "") + name[j];
+			abbreviated += (j ? "\t" : "") + abbr[j];
+		}
+		if (anyabbr) {
+			outfile.insertLine(i + 1, abbreviated);
+		}
+		if (anyname) {
+			outfile.insertLine(i + 1, named);
+		}
+		outfile.insertLine(i + 1, numbers);
 		return;
 	}
 }
@@ -101535,6 +101622,14 @@ bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
 	}
 	// MuseNote patch 137 (RC176): each staff's instrument code
 	writeInstrumentCodes(outfile, m_staffPrograms);
+	// MuseNote RC311: each named staff group's number, name and abbreviation
+	vector<vector<int>> groupStaves;
+	vector<pair<string, string>> groupNames;
+	for (const GroupName& group : m_groupNames) {
+		groupStaves.push_back(group.staves);
+		groupNames.emplace_back(group.name, group.abbr);
+	}
+	writeGroupNames(outfile, groupStaves, groupNames);
 	// MuseNote patch 131 (RC167): the tempo a score that names none plays at, where a reader would give another
 	writeTempoReadOtherwise(outfile);
 	out << outfile;
@@ -102304,15 +102399,19 @@ void Tool_mei2hum::parseScoreDef(xml_node scoreDef, HumNum starttime) {
 		   processPgFoot(item, starttime);
 		} else if (nodename == "keySig") { // drizo
 			processKeySig(m_scoreDef.global, item, starttime); // drizo
+		} else if (nodename == "meterSig") {
+			// read with the scoreDef's own (fillWithStaffDefAttributes())
 		} else {
 			cerr << DKHTP << scoreDef.name() << "/" << nodename << CURRLOC << endl;
 		}
 	}
 
 	if (!children.empty()) {
-		string deco = prepareSystemDecoration(scoreDef);
+		vector<GroupName> names;
+		string deco = prepareSystemDecoration(scoreDef, names);
 		if (!deco.empty()) {
-			m_systemDecoration = prepareSystemDecoration(scoreDef);
+			m_systemDecoration = deco;
+			m_groupNames = names;
 		}
 	}
 }
@@ -102324,7 +102423,7 @@ void Tool_mei2hum::parseScoreDef(xml_node scoreDef, HumNum starttime) {
 // Tool_mei2hum::prepareSystemDecoration --
 //
 
-string Tool_mei2hum::prepareSystemDecoration(xml_node scoreDef) {
+string Tool_mei2hum::prepareSystemDecoration(xml_node scoreDef, vector<GroupName>& names) {
 	NODE_VERIFY(scoreDef, "")
 	MAKE_CHILD_LIST(children, scoreDef);
 
@@ -102334,24 +102433,35 @@ string Tool_mei2hum::prepareSystemDecoration(xml_node scoreDef) {
 
 	string output;
 	for (int i=0; i<(int)children.size(); i++) {
-		getRecursiveSDString(output, children[i]);
+		getRecursiveSDString(output, children[i], names);
 	}
+	// A comma between two staves or groups, and every staff counted.
+	// Written for a score of two staves or more, and for one staff in a
+	// group with a symbol.  (A comma was put between two staves only:
+	// a staff before a group was not counted, and a score of a staff and
+	// a group of two was given no decoration.  And one of two staves was
+	// given none: a reader draws a brace over two staves that are given
+	// none, a bracket over more.  MuseNote RC311.)
 	string newoutput;
-	int counter = 0;
+	int staves = 0;
 	for (int i=0; i<(int)output.size(); i++) {
-		newoutput += output[i];
+		char c = output[i];
+		staves += (c == 's') ? 1 : 0;
+		newoutput += c;
 		if (i < (int)output.size() - 1) {
-			if (std::isdigit(output[i]) && (output[i+1] == 's')) {
+			char next = output[i+1];
+			bool ends = std::isdigit((unsigned char)c) || (c == ')') || (c == ']') || (c == '}');
+			bool starts = (next == 's') || (next == '(') || (next == '[') || (next == '{');
+			if (ends && starts) {
 				newoutput += ',';
-				counter++;
 			}
 		}
 	}
-	if (counter <= 1) {
-		return "";
-	} else {
+	bool symbol = (output.find_first_of("[{") != string::npos);
+	if ((staves >= 2) || ((staves == 1) && symbol)) {
 		return newoutput;
 	}
+	return "";
 }
 
 
@@ -102367,7 +102477,7 @@ string Tool_mei2hum::prepareSystemDecoration(xml_node scoreDef) {
 //    </scoreDef>
 //
 
-void Tool_mei2hum::getRecursiveSDString(string& output, xml_node current) {
+void Tool_mei2hum::getRecursiveSDString(string& output, xml_node current, vector<GroupName>& names) {
 	string name = current.name();
 
 	if (name == "staffDef") {
@@ -102391,41 +102501,64 @@ void Tool_mei2hum::getRecursiveSDString(string& output, xml_node current) {
 			return;
 		}
 
-		bool barthru = true;
-		xml_attribute barthruatt = current.attribute("barthru");
-		if (barthruatt) {
-			string value = barthruatt.value();
-			if (value == "false")  {
-				barthru = false;
-			}
+		// Its barlines through: MEI 4's and 5's @bar.thru, MEI 3's @barthru;
+		// a group that does not say is not through, as the engine draws it.
+		// Its symbol: MEI 4's and 5's <grpSym>, MEI 3's @symbol (a "line"
+		// Humdrum has no way to say).  (Only MEI 3's were read, and a group
+		// that did not say was taken as through: a score as the engine
+		// writes it lost its braces and brackets, and each group's barlines
+		// were drawn through.  MuseNote RC311.)
+		string thru = current.attribute("bar.thru").value();
+		if (thru.empty()) {
+			thru = current.attribute("barthru").value();
+		}
+		bool barthru = (thru == "true");
+		string value = current.child("grpSym").attribute("symbol").value();
+		if (value.empty()) {
+			value = current.attribute("symbol").value();
 		}
 		string prestring = "";
 		string poststring = "";
-		xml_attribute symbolattr = current.attribute("symbol");
-		if (symbolattr) {
-			string value = symbolattr.value();
-			if (value == "bracket") {
-				prestring = "[";
-				poststring = "]";
-			} else if (value == "brace") {
-				prestring = "{";
-				poststring = "}";
-			}
+		if (value == "bracket") {
+			prestring = "[";
+			poststring = "]";
+		} else if (value == "brace") {
+			prestring = "{";
+			poststring = "}";
 		}
 		if (barthru) {
 			prestring += "(";
 			poststring.insert(0, ")");
 		}
+		size_t start = output.size();
 		output += prestring;
 		for (int i=0; i<(int)children.size(); i++) {
-			getRecursiveSDString(output, children[i]);
+			getRecursiveSDString(output, children[i], names);
 		}
 		output += poststring;
+		// Its name and abbreviation, for its staves (writeGroupNames()).
+		// (They were dropped.  MuseNote RC311.)
+		GroupName named;
+		named.name = cleanWhiteSpace(current.child("label").child_value());
+		named.abbr = cleanWhiteSpace(current.child("labelAbbr").child_value());
+		if (!named.name.empty() || !named.abbr.empty()) {
+			for (size_t at = output.find('s', start); at != string::npos; at = output.find('s', at + 1)) {
+				named.staves.push_back(atoi(output.c_str() + at + 1));
+			}
+			names.push_back(named);
+		}
 	} else if (name == "pgHead") {
 		return;
 	} else if (name == "pgFoot") {
 		return;
 	} else if (name == "keySig") { // drizo
+		return;
+	} else if ((name == "grpSym") || (name == "label") || (name == "labelAbbr")) {
+		// read with its group, above
+		return;
+	} else if ((name == "meterSig") || (name == "instrDef")) {
+		// read with the scoreDef's own (fillWithStaffDefAttributes()), and
+		// with each staff of the group (parseStaffDef())
 		return;
 	} else {
 		cerr << "Unknown element in scoreDef descendant: " << name << endl;
@@ -102519,6 +102652,11 @@ void Tool_mei2hum::parseStaffGrp(xml_node staffGrp, HumNum starttime) {
 		    parseStaffGrp(item, starttime);
 		} else if (nodename == "staffDef") {
 		    parseStaffDef(item, starttime);
+		} else if ((nodename == "grpSym") || (nodename == "label") || (nodename == "labelAbbr")) {
+			// the group's symbol, name and abbreviation: its decoration
+			// (getRecursiveSDString())
+		} else if (nodename == "instrDef") {
+			// the instrument of each staff of the group: parseStaffDef()
 		} else {
 			cerr << DKHTP << staffGrp.name() << "/" << nodename << CURRLOC << endl;
 		}
@@ -102901,8 +103039,10 @@ void Tool_mei2hum::fillWithStaffDefAttributes(mei_staffDef& staffinfo, xml_node 
 		}
 	}
 
-	// staffDef/label
-	xml_node labelNode = element.select_node(".//label").node();
+	// staffDef/label: its own.  (Any descendant's was read: a scoreDef took
+	// the first staff's or a group's name, and gave it to every staff the
+	// file names none for.  MuseNote RC178.)
+	xml_node labelNode = element.child("label");
 	if (labelNode) {
 		string testlabel = labelNode.child_value();
 		if (!testlabel.empty()) {
@@ -102910,8 +103050,8 @@ void Tool_mei2hum::fillWithStaffDefAttributes(mei_staffDef& staffinfo, xml_node 
 		}
 	}
 
-	// staffDef/labelAbbr
-	xml_node labelAbbrNode = element.select_node(".//labelAbbr").node();
+	// staffDef/labelAbbr: its own (as its name, above)
+	xml_node labelAbbrNode = element.child("labelAbbr");
 	if (labelAbbrNode) {
 		string testlabelabbr = labelAbbrNode.child_value();
 		if (!testlabelabbr.empty()) {
