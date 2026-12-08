@@ -103677,6 +103677,7 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 	// it had read was then written with no label at all, because the
 	// list named one that was not there.)
 	vector<pair<xml_node, GridMeasure*>> written;
+	HumNum stavesStart = starttime; // where the staves read now start (MuseNote RC333)
 
 	for (int i=0; i<(int)children.size(); i++) {
 		string nodename = children[i].name();
@@ -103753,6 +103754,14 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 		} else if (nodename == "staffDef") {   // will this have any useful info?
 		   // ignore for now
 		} else if (nodename == "staff") {
+			// The staves straight in a section sound together: each starts
+			// where the first of them did, and what follows them starts
+			// where the longest ends.  (Their end was dropped, so the time
+			// stood still: a second section was written over the first.
+			// MuseNote RC333.)
+			if ((i == 0) || (strcmp(children[i-1].name(), "staff") != 0)) {
+				stavesStart = starttime;
+			}
 			// section/staff is possible in mensural music.
 			// (One the score does not have is left out, as in
 			// parseMeasure().)
@@ -103768,7 +103777,10 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 			if (m_outdata.empty()) {
 				m_outdata.addMeasureToBack();
 			}
-			parseStaff_mensural(children[i], starttime);
+			HumNum end = parseStaff_mensural(children[i], stavesStart);
+			if (end > starttime) {
+				starttime = end;
+			}
 			// Music with no measures has no barline: the measure that holds
 			// it closes with one not seen.  (It closed with a plain one, which
 			// a reader draws at the music's end.  MuseNote RC328.)
