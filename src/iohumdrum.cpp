@@ -31283,7 +31283,9 @@ int HumdrumInput::getMeasureNumber(int startline, int endline)
 
     int number;
     if (infile[startline].isBarline()) {
-        if (hum::Convert::scanInts(infile[startline].getTokenString(0).c_str(), "=%d", &number) == 1) {
+        // (the number after all of its equals signs: "==12" is a numbered final barline, as humlib writes one.
+        // That bar was given no number: MuseNote RC349.)
+        if (hum::Convert::scanBarNumber(infile[startline].getTokenString(0), &number) == 1) {
             return number;
         }
         else {
@@ -31313,7 +31315,7 @@ int HumdrumInput::getMeasureNumber(int startline, int endline)
             }
         }
         if (found) {
-            if (hum::Convert::scanInts(infile[linenum].getTokenString(0).c_str(), "=%d", &number) == 1) {
+            if (hum::Convert::scanBarNumber(infile[linenum].getTokenString(0), &number) == 1) {
                 return number;
             }
             else {

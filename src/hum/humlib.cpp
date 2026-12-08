@@ -5673,6 +5673,24 @@ int Convert::scanInts(const char* text, const char* format, int* first, int* sec
 
 //////////////////////////////
 //
+// Convert::scanBarNumber -- Read the number of a barline [token] as
+//     scanInts(token, "=%d") reads it, after all of the token's equals
+//     signs: "=12", and "==12", a numbered final barline as
+//     HumGrid::createBarToken() writes one (the MEI and MusicXML
+//     converters).  Returns what scanInts() returns.  (A bar after a
+//     "==12" barline was given no number: MuseNote RC349.)
+//
+
+int Convert::scanBarNumber(const string& token, int* number) {
+	size_t equals = token.find_first_not_of('=');
+	size_t from = ((equals != string::npos) && (equals > 1)) ? equals - 1 : 0;
+	return scanInts(token.c_str() + from, "=%d", number);
+}
+
+
+
+//////////////////////////////
+//
 // Convert::startsWith --
 //
 
@@ -35174,8 +35192,10 @@ int HumdrumLine::getBarNumber(void) {
 		if (tok->size() < 2) {
 			return -1;
 		}
-		if (isdigit(tok->at(1))) {
-			Convert::scanInts(tok->c_str(), "=%d", &output);
+		// a digit after the token's equals signs ("==12" too: MuseNote RC349)
+		size_t at = tok->find_first_not_of('=');
+		if ((at != string::npos) && isdigit(tok->at(at))) {
+			Convert::scanBarNumber(*tok, &output);
 			if (output >= 0) {
 				return output;
 			}
@@ -122524,7 +122544,7 @@ void Tool_myank::myank(HumdrumFile& infile, vector<MeasureInfo>& outmeasures) {
 				measurestart = 0;
 				if ((bartextcount++ == 0) && infile[i].isBarline()) {
 					int barline = 0;
-					Convert::scanInts(infile.token(i, 0)->c_str(), "=%d", &barline);
+					Convert::scanBarNumber(*infile.token(i, 0), &barline);
 					if (m_barnumtextQ && (barline > 0)) {
 						m_humdrum_text << "!!LO:TX:Z=20:X=-90:t=" << barline << endl;
 					}
@@ -122539,7 +122559,7 @@ void Tool_myank::myank(HumdrumFile& infile, vector<MeasureInfo>& outmeasures) {
 				printDataLine(infile.getLine(i), startLineHandled, lastLineResolvedTokenLineIndex, lastLineDurationsFromNoteStart);
 				if (m_barnumtextQ && (bartextcount++ == 0) && infile[i].isBarline()) {
 					int barline = 0;
-					Convert::scanInts(infile.token(i, 0)->c_str(), "=%d", &barline);
+					Convert::scanBarNumber(*infile.token(i, 0), &barline);
 					if (barline > 0) {
 						m_humdrum_text << "!!LO:TX:Z=20:X=-25:t=" << barline << endl;
 					}
@@ -123239,7 +123259,7 @@ void Tool_myank::printMeasureStart(HumdrumFile& infile, int line, const string& 
 
 	if (m_barnumtextQ) {
 		int barline = 0;
-		Convert::scanInts(infile.token(line, 0)->c_str(), "=%d", &barline);
+		Convert::scanBarNumber(*infile.token(line, 0), &barline);
 		if (barline > 0) {
 			m_humdrum_text << "!!LO:TX:Z=20:X=-25:t=" << barline << endl;
 		}
@@ -123276,7 +123296,7 @@ void Tool_myank::printDoubleBarline(HumdrumFile& infile, int line) {
 
 	if (m_barnumtextQ) {
 		int barline = 0;
-		Convert::scanInts(infile.token(line, 0)->c_str(), "=%d", &barline);
+		Convert::scanBarNumber(*infile.token(line, 0), &barline);
 		if (barline > 0) {
 			m_humdrum_text << "!!LO:TX:Z=20:X=-25:t=" << barline << endl;
 		}
@@ -123692,7 +123712,7 @@ void Tool_myank::getMeasureStartStop(vector<MeasureInfo>& measurelist, HumdrumFi
 		//   continue;
 		//}
 		//barnum1 = stoi(hre.getMatch(1));
-		if (!Convert::scanInts(infile.token(i, 0)->c_str(), "=%d", &barnum1)) {
+		if (!Convert::scanBarNumber(*infile.token(i, 0), &barnum1)) {
 			continue;
 		}
 		current.clear();

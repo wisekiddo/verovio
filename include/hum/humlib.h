@@ -4264,6 +4264,7 @@ class Convert {
 		static int     scanInts                  (const char* text, const char* format,
 		                                          int* first, int* second = NULL,
 		                                          int* third = NULL);
+		static int     scanBarNumber             (const std::string& token, int* number);
 		static std::string  generateRandomId     (int length);
 		static bool    startsWith                (const std::string& input,
 		                                          const std::string& searchstring);
