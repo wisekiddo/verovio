@@ -4846,6 +4846,10 @@ class GridMeasure : public std::list<GridSlice*> {
 		void         setRepeatBackwardStyle(void) { setStyle(MeasureStyle::RepeatBackward); }
 		void         setMeasureNumber(int value);
 		int          getMeasureNumber(void);
+		// MuseNote RC309: global layout lines that belong to the barline that
+		// opens the measure (a rehearsal mark), written right before it
+		void         addBarlineComment(const std::string& comment) { m_barlineComments.push_back(comment); }
+		const std::vector<std::string>& getBarlineComments(void) { return m_barlineComments; }
 
 		bool         isDouble(void)
 		                  {return m_style == MeasureStyle::Double;}
@@ -4884,6 +4888,7 @@ class GridMeasure : public std::list<GridSlice*> {
 		MeasureStyle m_style;
 		std::string  m_kernBar;
 		int          m_barnum = -1;
+		std::vector<std::string> m_barlineComments;
 };
 
 std::ostream& operator<<(std::ostream& output, GridMeasure& measure);

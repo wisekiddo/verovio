@@ -30588,6 +30588,10 @@ void HumdrumInput::checkForGlobalRehearsal(int line)
         std::string enclosure = getDefaultLayoutParameter("REH", "enc");
         std::string color = getDefaultLayoutParameter("REH", "color");
         std::string enclosureColor = getDefaultLayoutParameter("REH", "encc");
+        // MuseNote RC309: its place (a, b) and its weight (B), as a text direction's (LO:TX) are read; a mark was
+        // drawn above in plain type whatever it said
+        std::string place;
+        bool bold = false;
 
         int pcount = hps->getCount();
         for (int j = 0; j < pcount; ++j) {
@@ -30595,6 +30599,15 @@ void HumdrumInput::checkForGlobalRehearsal(int line)
             std::string value = hps->getParameterValue(j);
             if (key == "t") {
                 tvalue = value;
+            }
+            if (key == "a") {
+                place = "above";
+            }
+            if (key == "b") {
+                place = "below";
+            }
+            if (key == "B") {
+                bold = true;
             }
             if (key == "absys") {
                 if ((value == "0") || (value == "false")) {
@@ -30652,6 +30665,12 @@ void HumdrumInput::checkForGlobalRehearsal(int line)
         }
         addChildMeasureOrSection(reh);
         setStaff(reh, 1);
+        if (!place.empty()) {
+            setPlaceRelStaff(reh, place, false);
+        }
+        if (bold) {
+            rend->SetFontweight(FONTWEIGHT_bold);
+        }
         if (!qoffset.empty()) {
             setTstamp(reh, qoffset);
         }

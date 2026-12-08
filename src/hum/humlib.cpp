@@ -9413,6 +9413,13 @@ void GridMeasure::appendInitialBarline(HumdrumFile& infile, int startbarline) {
 	// probably best not to start with an invisible barline since
 	// a plain barline would not be shown before the first measure anyway.
 	// tstring += "-";
+	// The global layout lines of the barline, right before it (MuseNote
+	// RC309: a rehearsal mark in the first measure).
+	for (const string& comment : getBarlineComments()) {
+		HLp commentline = new HumdrumLine;
+		commentline->appendToken(new HumdrumToken(comment));
+		infile.push_back(commentline);
+	}
 	HTp token;
 	for (int i=0; i<fieldcount; i++) {
 		token = new HumdrumToken(tstring);
@@ -13634,13 +13641,22 @@ void HumGrid::addMeasureLines(void) {
 		// lasts nothing (a change of clef and nothing to play), those after
 		// it up to the first that lasts, since no barline is written after
 		// a measure that lasts nothing (above).  The barline takes the
-		// number of the one that lasts (below).  (It took the number of the
-		// measure that lasts nothing.  MuseNote RC307.)
+		// number of the one that lasts (below), and the global layout lines
+		// of each stand right before it (a rehearsal mark).  (It took the
+		// number of the measure that lasts nothing, and the rehearsal mark
+		// of the measure after that one was lost.  MuseNote RC307, RC309.)
 		vector<GridMeasure*> opened(1, nextmeasure);
 		for (int k=m+2; (opened.back()->getDuration() == 0) && (k < (int)this->size()); k++) {
 			opened.push_back(this->at(k));
 		}
 		GridMeasure* numbered = (opened.back()->getDuration() > 0) ? opened.back() : nextmeasure;
+		for (GridMeasure* gm : opened) {
+			for (const string& comment : gm->getBarlineComments()) {
+				GridSlice* commentslice = new GridSlice(measure, timestamp, SliceType::GlobalComments, 1);
+				commentslice->addToken(comment, 0, 0, 0);
+				measure->push_back(commentslice);
+			}
+		}
 		measure->push_back(mslice); // this has to come after the previous line
 		partcount = (int)firstspined->size();
 		mslice->resize(partcount);
@@ -104080,22 +104096,77 @@ void Tool_mei2hum::parseHairpin(xml_node hairpin, HumNum starttime) {
 
 //////////////////////////////
 //
-// Tool_mei2hum::parseReh -- Rehearsal markings (ignored for now)
+// Tool_mei2hum::parseReh -- A rehearsal mark, at the start of its measure.
 //
 
 void Tool_mei2hum::parseReh(xml_node reh, HumNum starttime) {
 	NODE_VERIFY(reh, );
-	MAKE_CHILD_LIST(children, reh);
+	(void)starttime;
 
-	for (int i=0; i<(int)children.size(); i++) {
-		string nodename = children[i].name();
-		if (nodename == "rend") {
-			// deal with reh/rend here.
-		} else {
+	// A rehearsal mark, as Humdrum writes one: a global layout line right
+	// before the barline that opens its measure (!!LO:REH:t=A), which a
+	// reader puts at the measure's start, boxed.  Its place, its frame (of
+	// its <rend>), its weight and its size are written as they are; one of
+	// no size, at the size the score draws it (a reader's own is "large").
+	// (It was read and dropped, "ignored for now": no rehearsal mark came
+	// back.  MuseNote RC309.)
+	string text;
+	string frame = "none";
+	bool bold = false;
+	string fontsize;
+	for (xml_node child : reh.children()) {
+		if (child.type() == pugi::node_pcdata) {
+			text += child.value();
+			continue;
+		}
+		string nodename = child.name();
+		if (nodename != "rend") {
 			cerr << DKHTP << reh.name() << "/" << nodename << CURRLOC << endl;
+			continue;
+		}
+		if (child.attribute("rend")) {
+			frame = child.attribute("rend").value();
+		}
+		if (strcmp(child.attribute("fontweight").value(), "bold") == 0) {
+			bold = true;
+		}
+		if (child.attribute("fontsize")) {
+			fontsize = child.attribute("fontsize").value();
+		}
+		for (xml_node part : child.children()) {
+			if (part.type() == pugi::node_pcdata) {
+				text += part.value();
+			} else {
+				cerr << DKHTP << reh.name() << "/rend/" << part.name() << CURRLOC << endl;
+			}
 		}
 	}
+	text = cleanDirText(text);
+	if (text.empty()) {
+		return;
+	}
+	double beat = 0.0;
+	if ((readNumber(reh.attribute("tstamp").value(), beat) && (beat > 1.0)) || reh.attribute("startid")) {
+		cerr << "Warning: a rehearsal mark inside its measure is written at the measure's start: " << text
+		     << CURRLOC << endl;
+	}
 
+	string line = "!!LO:REH:";
+	string place = reh.attribute("place").value();
+	if (place == "above") {
+		line += "a:";
+	} else if (place == "below") {
+		line += "b:";
+	}
+	if (bold) {
+		line += "B:";
+	}
+	if (frame != "box") {
+		line += "enc=" + frame + ":";
+	}
+	line += "fs=" + (fontsize.empty() ? string("100%") : fontsize) + ":";
+	line += "t=" + text;
+	m_outdata.back()->addBarlineComment(line);
 }
 
 
