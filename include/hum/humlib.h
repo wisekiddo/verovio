@@ -9317,6 +9317,7 @@ class Tool_mei2hum : public HumTool {
 		void   parseDynam           (xml_node dynam, HumNum starttime);
 		void   parseHarm            (xml_node harm, HumNum starttime);
 		void   parseTempo           (xml_node tempo, HumNum starttime);
+		string tempoText            (xml_node tempo);
 		void   parseDir             (xml_node dir, HumNum starttime);
 		HumNum getDuration          (xml_node element);
 		HumNum getDuration_mensural (xml_node element, int& dotcount);
@@ -9389,6 +9390,7 @@ class Tool_mei2hum : public HumTool {
 		void       addHiddenVoices   (void);
 		vector<pair<HumNum, HumNum>> hiddenRests(const vector<HumNum>& times);
 		void       insertTempoLine   (GridMeasure* gm, HumNum timestamp, const string& token, bool atLine);
+		bool       insertLayoutBefore(GridMeasure* gm, GridSlice* anchor, int staffnum, const string& message);
 
 		// static functions
 		static string accidToKern(const string& accid);
@@ -9422,6 +9424,9 @@ class Tool_mei2hum : public HumTool {
 		map<int, vector<pair<string, string>>> m_pendingStaffDefs;
 		// A tempo said at the end of a measure (or after it), for the measure read next to start with (MuseNote RC198)
 		string         m_pendingTempo;
+		// ...and its text (a layout line), on its staff (MuseNote RC308)
+		string         m_pendingTempoText;
+		int            m_pendingTempoStaff = 1;
 		string         m_beamPrefix;
 		string         m_beamPostfix;
 		string         m_tremoloMarkup;      // Tool_tremolo's markup for the next note or chord written (MuseNote RC132)

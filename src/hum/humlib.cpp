@@ -103857,9 +103857,12 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 	m_pendingStaffDefs.clear();
 	// A tempo said at the end of the measure before: from this one's start
 	// (see parseTempo()).
+	string pendingTempoText;
+	int pendingTempoStaff = m_pendingTempoStaff;
 	if (!m_pendingTempo.empty()) {
 		insertTempoLine(gm, starttime QUARTER_CONVERT, m_pendingTempo, false);
 		m_pendingTempo.clear();
+		pendingTempoText.swap(m_pendingTempoText);
 	}
 
 	vector<HumNum> durations;
@@ -103870,6 +103873,13 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 	// placed as it was read.)
 	vector<xml_node> marks;
 	auto placeMarks = [&]() {
+		// that tempo's text, before the notes that start the measure (MuseNote RC308)
+		if (!pendingTempoText.empty()) {
+			GridSlice* line = sliceAtTime(gm, pendingTempoStaff - 1, 0);
+			if ((line == NULL) || !insertLayoutBefore(gm, line, pendingTempoStaff, pendingTempoText)) {
+				cerr << "Warning: the text of a tempo with no line to stand on is not converted" << CURRLOC << endl;
+			}
+		}
 		for (xml_node mark : marks) {
 			string name = mark.name();
 			if (name == "dynam") {
@@ -107342,6 +107352,24 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 		}
 	}
 
+	if (!insertLayoutBefore(gm, anchor, staffnum, message)) {
+		cerr << "Warning: dir elements not occuring at note/rest times are not yet supported" << endl;
+	}
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::insertLayoutBefore -- The layout parameter [message] of the
+//    staff [staffnum], on a layout line right before the line [anchor] of
+//    the measure [gm]: the layout line before it, where that staff's place
+//    in it is free, or a line of its own.  False when [anchor] is not one of
+//    the measure's lines.  (It was parseDir()'s own: a tempo's text needs it
+//    too, MuseNote RC308.)
+//
+
+bool Tool_mei2hum::insertLayoutBefore(GridMeasure* gm, GridSlice* anchor, int staffnum, const string& message) {
 	for (auto gsit = gm->begin(); gsit != gm->end(); gsit++) {
 		if (*gsit != anchor) {
 			continue;
@@ -107361,10 +107389,10 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 			HTp tok = voice->getToken();
 			if (tok == NULL) {
 				voice->setToken(message);
-				return;
+				return true;
 			} else if (tok->isNull()) {
 				tok->setText(message);
-				return;
+				return true;
 			}
 		}
 
@@ -107376,9 +107404,9 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 		GridSlice* ngs = new GridSlice(gm, anchor->getTimestamp(), SliceType::Layouts, m_staffcount);
 		ngs->addToken(message, staffnum - 1, 0, 0);
 		gm->insert(gsit, ngs);
-		return;
+		return true;
 	}
-	cerr << "Warning: dir elements not occuring at note/rest times are not yet supported" << endl;
+	return false;
 }
 
 
@@ -107647,8 +107675,55 @@ void Tool_mei2hum::parseTempo(xml_node tempo, HumNum starttime) {
 
 	// also deal with tempo designiations such as "Allegro"...
 
+	// What it says, words and metronome mark, as a layout line of the
+	// staff's: right after its *MM, which a reader gives the text to, and
+	// before its notes.  (Only the *MM was written: no tempo mark was drawn
+	// in a Humdrum export, neither its words nor its metronome mark.
+	// MuseNote RC308.)
+	string message;
+	string text = tempoText(tempo);
+	if (!text.empty()) {
+		message = "!LO:TX:";
+		string place = tempo.attribute("place").value();
+		if (place == "above") {
+			message += "a:";
+		} else if (place == "below") {
+			message += "b:";
+		}
+		// The words' style, "i" italic and "B" bold, which a reader sets the
+		// tempo's words in: as the first rend that holds words gives it (not
+		// the metronome note's glyph, nor a rend of spaces only), since a
+		// layout line holds one style.  A tempo's words are drawn bold where
+		// nothing says otherwise, so normal weight cannot be said.  (No style
+		// was written: italic words came back upright.  MuseNote RC308.)
+		for (pugi::xpath_node found : tempo.select_nodes(".//rend")) {
+			xml_node rend = found.node();
+			if (strcmp(rend.attribute("glyph.auth").value(), "smufl") == 0) {
+				continue;
+			}
+			if (string(rend.child_value()).find_first_not_of(" \t\r\n") == string::npos) {
+				continue;
+			}
+			string font;
+			if (strcmp(rend.attribute("fontstyle").value(), "italic") == 0) {
+				font += "i";
+			}
+			if (strcmp(rend.attribute("fontweight").value(), "bold") == 0) {
+				font += "B";
+			}
+			if (!font.empty()) {
+				message += font + ":";
+			}
+			break;
+		}
+		message += "tempo:t=" + text;
+	}
+
 	if (!found) {
 		// no tempo to set
+		if (!message.empty()) {
+			cerr << "Warning: the words of a tempo with no speed are not converted: " << text << CURRLOC << endl;
+		}
 		return;
 	}
 
@@ -107678,20 +107753,114 @@ void Tool_mei2hum::parseTempo(xml_node tempo, HumNum starttime) {
 			offset = anchor->getTimestamp() - gm->getTimestamp();
 		}
 	}
+	GridSlice* line = NULL;
 	if (offset > 0) {
-		GridSlice* line = sliceAtTime(gm, staffnum - 1, offset);
+		line = sliceAtTime(gm, staffnum - 1, offset);
 		if (line == NULL) {
 			m_pendingTempo = token;
+			m_pendingTempoText = message;
+			m_pendingTempoStaff = staffnum;
 			return;
 		}
 		insertTempoLine(gm, line->getTimestamp(), token, true);
-		return;
+	} else {
+		// In the grid's time, as every other token is.  (The measure's own
+		// start was used unconverted: a tempo mark anywhere but at the very
+		// start of the score was filed a long way before its measure, and the
+		// notes around it were overwritten.)
+		insertTempoLine(gm, starttime QUARTER_CONVERT, token, false);
+		line = sliceAtTime(gm, staffnum - 1, 0);
 	}
-	// In the grid's time, as every other token is.  (The measure's own
-	// start was used unconverted: a tempo mark anywhere but at the very
-	// start of the score was filed a long way before its measure, and the
-	// notes around it were overwritten.)
-	insertTempoLine(gm, starttime QUARTER_CONVERT, token, false);
+	if (!message.empty() && ((line == NULL) || !insertLayoutBefore(gm, line, staffnum, message))) {
+		cerr << "Warning: the text of a tempo with no line to stand on is not converted: " << text << CURRLOC << endl;
+	}
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::tempoText -- What a <tempo> says, as Humdrum writes it in a
+//    layout line: its words, and its metronome note by Humdrum's name for it
+//    in brackets ("Moderately bright [quarter|100%] = 100"), which a reader
+//    draws as the same glyph, at the size the score draws it (a reader's
+//    own size for a note in text is 70%).  The note is a SMuFL glyph in a <rend
+//    glyph.auth="smufl">, as the MusicXML reader writes it, its augmentation
+//    dot a glyph after it.  A glyph Humdrum has no name for is passed over,
+//    with a warning.  Empty when it says nothing.  (MuseNote RC308.)
+//
+
+string Tool_mei2hum::tempoText(xml_node tempo) {
+	string text;
+	// (its pieces as they are: the spaces between them are trimmed once, at the end)
+	std::function<void(xml_node)> append = [&](xml_node element) {
+		for (xml_node child : element.children()) {
+			if (child.type() == pugi::node_pcdata) {
+				text += child.value();
+				continue;
+			}
+			string name = child.name();
+			if (name != "rend") {
+				cerr << DKHTP << tempo.name() << "/" << name << CURRLOC << endl;
+				continue;
+			}
+			if (strcmp(child.attribute("glyph.auth").value(), "smufl") != 0) {
+				append(child);
+				continue;
+			}
+			// Humdrum's names of the metronome notes (iohumdrum's
+			// convertMusicSymbolNameToSmuflName(); "breve" is drawn as a square
+			// one, so the round double whole is named by its glyph)
+			static const map<unsigned int, string> notes = {
+				{0xECA0, "smufl=metNoteDoubleWhole"}, {0xECA2, "whole"}, {0xECA3, "half"},
+				{0xECA5, "quarter"}, {0xECA7, "eighth"}, {0xECA9, "sixteenth"}, {0xECAB, "32nd"},
+				{0xECAD, "64th"}, {0xECAF, "128th"}, {0xECB1, "256th"}, {0xECB3, "512th"},
+				{0xECB5, "1024th"}
+			};
+			const unsigned int dot = 0xECB7;
+			string glyphs = child.child_value();
+			string note;     // the note read last, its dots not yet written
+			auto endNote = [&]() {
+				if (!note.empty()) {
+					text += "[" + note + "|100%]";
+					note.clear();
+				}
+			};
+			for (int i=0; i<(int)glyphs.size(); ) {
+				unsigned char c = glyphs[i];
+				int length = (c < 0x80) ? 1 : (c < 0xE0) ? 2 : (c < 0xF0) ? 3 : 4;
+				if (i + length > (int)glyphs.size()) {
+					cerr << "Warning: a tempo's glyphs end inside a character" << CURRLOC << endl;
+					break;
+				}
+				unsigned int point = (length == 1) ? c : (length == 2) ? (c & 0x1F) : (length == 3) ? (c & 0x0F) : (c & 0x07);
+				for (int k=1; k<length; k++) {
+					point = (point << 6) | (glyphs[i + k] & 0x3F);
+				}
+				i += length;
+				auto found = notes.find(point);
+				if (found != notes.end()) {
+					endNote();
+					note = found->second;
+				} else if ((point == dot) && !note.empty() && (note.compare(0, 6, "smufl=") != 0)) {
+					note += "-dot";
+				} else if ((point == dot) && !note.empty()) {
+					// (a reader puts the dots of a "[smufl=" name before it)
+					endNote();
+					text += "[smufl=metAugmentationDot|100%]";
+				} else if ((point < 0x80) && std::isspace((int)point)) {
+					// how far apart the glyphs stand: a reader spaces them
+				} else {
+					endNote();
+					cerr << "Warning: a tempo's glyph that Humdrum has no name for is not converted: U+"
+					     << std::hex << point << std::dec << CURRLOC << endl;
+				}
+			}
+			endNote();
+		}
+	};
+	append(tempo);
+	return cleanDirText(text);
 }
 
 

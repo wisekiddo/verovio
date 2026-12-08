@@ -10051,7 +10051,7 @@ void HumdrumInput::checkForOmd(int startline, int endline)
             setLocationId(tempo, token);
         }
         addChildBackMeasureOrSection(tempo);
-        setTempoContent(tempo, value);
+        setTempoContent(tempo, value, false, false);
         tempo->SetTstamp(1.0);
         setStaff(tempo, 1);
         m_omd = infile[index].getDurationFromStart();
@@ -18479,7 +18479,7 @@ bool HumdrumInput::addTempoDirection(const std::string &text, const std::string 
 
     // deal with rj and cj justification here
 
-    bool status = setTempoContent(tempo, text);
+    bool status = setTempoContent(tempo, text, bold, italic);
     if (status) {
         addChildMeasureOrSection(tempo);
         return true;
@@ -18578,14 +18578,22 @@ void HumdrumInput::insertTextWithNewlines(Label *label, const std::string &text)
 // HumdrumInput::setTempoContent --
 //
 
-bool HumdrumInput::setTempoContent(Tempo *tempo, const std::string &text)
+bool HumdrumInput::setTempoContent(Tempo *tempo, const std::string &text, bool bold, bool italic)
 {
 
     Rend *rend = NULL;
     hum::HumRegex hre;
-    if (hre.search(text, "\\\\n")) {
-        // Insert text into <rend> if an <lb> will be added
+    if (hre.search(text, "\\\\n") || bold || italic) {
+        // Insert text into <rend> if an <lb> will be added, or to set the text's style
         rend = new Rend();
+        // MuseNote RC308: in the style its layout line names, as a text with no metronome is (the style was taken
+        // and not used: italic or bold words before a metronome mark came back plain)
+        if (italic) {
+            rend->SetFontstyle(FONTSTYLE_italic);
+        }
+        if (bold) {
+            rend->SetFontweight(FONTWEIGHT_bold);
+        }
         tempo->AddChild(rend);
     }
 
@@ -18649,7 +18657,10 @@ bool HumdrumInput::setTempoContent(Tempo *tempo, const std::string &text)
 
         Symbol *symbol = new Symbol();
         setSmuflContent(symbol, name);
-        setFontsize(symbol, name, "");
+        // MuseNote RC308: at the size its brackets name ("[quarter|100%]"), as addMusicSymbol() reads it in any other
+        // text; else at the reader's size for a note in text (the size was not read here: a tempo's metronome note
+        // was drawn at 70% whatever the file said)
+        setFontsize(symbol, name, second);
         if (rend) {
             rend->AddChild(symbol);
         }
