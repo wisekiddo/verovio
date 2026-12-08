@@ -50581,6 +50581,17 @@ bool MxmlEvent::parseEvent(xml_node el, xml_node nextel, HumNum starttime) {
 
 		case mevent_attributes:
 			setQTicks(getIntValue("./divisions"));
+			// The part has every staff its <staves> declares, one its notes never
+			// name too: the last is reported as a staff with no voice.  (Only the
+			// staves its notes named were counted: a declared staff that held no
+			// note had no spine, and its clef was written past the part's staves,
+			// which ended the process.)  A count is taken as the engine's MusicXML
+			// reader takes one, from 1 to SHRT_MAX: each slice keeps a place for
+			// every staff of its part, and a count of millions took gigabytes.
+			// MuseNote patch 251, RC362.
+			if ((getIntValue("./staves") > 0) && (getIntValue("./staves") <= SHRT_MAX)) {
+				reportStaffNumberToOwner((int)getIntValue("./staves"), -1);
+			}
 			timesigdur = getTimeSigDur();
 			if (timesigdur > 0) {
 				reportTimeSigDurToOwner(timesigdur);
