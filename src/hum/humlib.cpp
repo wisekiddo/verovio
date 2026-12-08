@@ -9286,10 +9286,16 @@ GridSlice* GridMeasure::addGlobalComment(const string& tok, HumNum timestamp) {
 //
 // GridMeasure::transferTokens --
 //    default value: startbarnum = 0
+//    default value: opening = NULL
+//
+//    The opening barline ([addbar]) says the number and carries the layout
+//    lines of the measure [opening], when it is given, and of this measure
+//    otherwise (MuseNote RC307: see HumGrid::transferTokens()).
 //
 
 bool GridMeasure::transferTokens(HumdrumFile& outfile, bool recip,
-		bool addbar, int startbarnum) {
+		bool addbar, int startbarnum, GridMeasure* opening) {
+	GridMeasure* numbered = (opening != NULL) ? opening : this;
 
 	// If the last data slice duration is zero, then calculate
 	// the true duration from the duration of the measure.
@@ -9341,13 +9347,13 @@ bool GridMeasure::transferTokens(HumdrumFile& outfile, bool recip,
 			founddata = true;
 		}
 		if (founddata && addbar && !addedbar) {
-			if (getDuration() == 0) {
+			if (numbered->getDuration() == 0) {
 				// do nothing
 			} else {
 				if (startbarnum) {
-					appendInitialBarline(outfile, startbarnum);
+					numbered->appendInitialBarline(outfile, startbarnum);
 				} else {
-					appendInitialBarline(outfile);
+					numbered->appendInitialBarline(outfile);
 				}
 				addedbar = true;
 			}
@@ -9374,7 +9380,23 @@ void GridMeasure::appendInitialBarline(HumdrumFile& infile, int startbarline) {
 	if (getMeasureNumber() > 0) {
 		startbarline = getMeasureNumber();
 	}
-	int fieldcount = infile.back()->getFieldCount();
+	// As many fields as the spines have: the last line that has spines, a
+	// global line being one token that starts with "!!" (read from its
+	// tokens: a line made of tokens has no text yet).  (The last line's
+	// were taken: a global line before the barline, a system break or a
+	// comment, gave it one field, and the file was refused when it was
+	// read.  MuseNote RC307.)
+	int fieldcount = 0;
+	for (int i=infile.getLineCount()-1; i>=0; i--) {
+		int count = infile[i].getFieldCount();
+		if ((count == 1) && (infile[i].token(0)->compare(0, 2, "!!") == 0)) {
+			continue;
+		}
+		if (count > 0) {
+			fieldcount = count;
+			break;
+		}
+	}
 	HLp line = new HumdrumLine;
 	string tstring = "=";
 //	if (startbarline) {
@@ -9382,6 +9404,12 @@ void GridMeasure::appendInitialBarline(HumdrumFile& infile, int startbarline) {
 //	} else {
 //		tstring += "1";
 //	}
+	// The measure's own number, where a converter gives it one (MuseNote
+	// RC307: the MEI converter; the start number other converters pass is
+	// left unwritten, as before).
+	if (getMeasureNumber() > 0) {
+		tstring += to_string(getMeasureNumber());
+	}
 	// probably best not to start with an invisible barline since
 	// a plain barline would not be shown before the first measure anyway.
 	// tstring += "-";
@@ -12677,9 +12705,37 @@ bool HumGrid::transferTokens(HumdrumFile& outfile, int startbarnum, const string
 	insertPartIndications(outfile);
 	insertExclusiveInterpretationLine(outfile, interp);
 	bool addstartbar = (!hasPickup()) && (!m_musicxmlbarlines);
+	// The opening barline is the first measure's that lasts: its number and
+	// the layout lines of its barline.  It stands before the first line of
+	// data, of layout or of spine manipulation, in whichever measure holds
+	// it.  (It was the first measure's, which a converter may make of no
+	// length to hold the score's opening clef, key and meter, as the MEI
+	// converter does: no opening barline was written, and with it went the
+	// first bar's number and the layout lines of its barline.  That
+	// measure also holds the split of a spine that the first bar starts
+	// with, which the barline stands before.  MuseNote RC307, RC309.)
+	int startm = 0;
+	while ((startm < (int)this->size() - 1) && (this->at(startm)->getDuration() == 0)) {
+		startm++;
+	}
+	int barm = startm;
+	for (int m=0; m<startm; m++) {
+		bool opens = false;
+		for (GridSlice* slice : *this->at(m)) {
+			if (!slice->isInvalidSlice() && (slice->isDataSlice() || slice->isLayoutSlice()
+					|| slice->isManipulatorSlice())) {
+				opens = true;
+				break;
+			}
+		}
+		if (opens) {
+			barm = m;
+			break;
+		}
+	}
 	for (int m=0; m<(int)this->size(); m++) {
-		if (addstartbar && m == 0) {
-			status &= at(m)->transferTokens(outfile, m_recip, addstartbar, startbarnum);
+		if (addstartbar && m == barm) {
+			status &= at(m)->transferTokens(outfile, m_recip, addstartbar, startbarnum, this->at(startm));
 		} else {
 			status &= at(m)->transferTokens(outfile, m_recip, false);
 		}
@@ -13574,6 +13630,17 @@ void HumGrid::addMeasureLines(void) {
 		mslice = new GridSlice(measure, timestamp, SliceType::Measures);
 		// what to do when endslice is NULL?
 		endslice = measure->getLastSpinedSlice(); // this has to come before next line
+		// The measures the barline opens: the next, and, while that one
+		// lasts nothing (a change of clef and nothing to play), those after
+		// it up to the first that lasts, since no barline is written after
+		// a measure that lasts nothing (above).  The barline takes the
+		// number of the one that lasts (below).  (It took the number of the
+		// measure that lasts nothing.  MuseNote RC307.)
+		vector<GridMeasure*> opened(1, nextmeasure);
+		for (int k=m+2; (opened.back()->getDuration() == 0) && (k < (int)this->size()); k++) {
+			opened.push_back(this->at(k));
+		}
+		GridMeasure* numbered = (opened.back()->getDuration() > 0) ? opened.back() : nextmeasure;
 		measure->push_back(mslice); // this has to come after the previous line
 		partcount = (int)firstspined->size();
 		mslice->resize(partcount);
@@ -13604,7 +13671,12 @@ void HumGrid::addMeasureLines(void) {
 					lcount = 1;
 				}
 				for (int v=0; v<lcount; v++) {
-					int num = measure->getMeasureNumber();
+					// The number of the measure the barline starts (the one
+					// that lasts, of those it opens), as the metric numbers
+					// below give it (barnums[m+1]).  (The measure it ends was
+					// asked: every barline numbered one too low.  No converter
+					// numbered a measure until MuseNote RC307.)
+					int num = numbered->getMeasureNumber();
 					if (m < (int)barnums.size() - 1) {
 						num = barnums[m+1];
 					}
@@ -103346,8 +103418,18 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 						: (starts ? MeasureStyle::RepeatForward : MeasureStyle::RepeatBackward));
 			}
 			bool first = true;
+			int number = 0;
 			do {
 				starttime = parseMeasure(children[i], starttime);
+				// The measures it is written out as are numbered on from the
+				// first, which takes the rest's own number (as the measure
+				// after the rest is numbered).  (Each took that number: a
+				// reader numbered them all alike.  MuseNote RC307.)
+				if (first) {
+					number = m_outdata.back()->getMeasureNumber();
+				} else if ((number > 0) && (number < INT_MAX)) {
+					m_outdata.back()->setMeasureNumber(++number);
+				}
 				// Its chord symbols, now that its notes and its length are
 				// known (parseMeasure() has just made the measure they are
 				// written into, the last of m_outdata).  Those of a
@@ -103713,6 +103795,20 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 	gm->setTimestamp(starttime QUARTER_CONVERT);
 	m_untimedRests.clear();
 
+	// The number its barline is written with, which a reader numbers the
+	// measure by (@n) and draws: the measure's own number, when it is a
+	// whole number; or what its <mNum> says to draw, a blank (an implicit
+	// bar, MusicXML's "X1" or a pickup: none) or a number.  (No barline was
+	// numbered: a score read back had no bar numbers.  MuseNote RC307.)
+	string drawn = n;
+	xml_node mnum = measure.child("mNum");
+	if (mnum) {
+		drawn = cleanWhiteSpace(mnum.child_value());
+	}
+	if (!drawn.empty() && (drawn.find_first_not_of("0123456789") == string::npos)) {
+		gm->setMeasureNumber((int)strtol(drawn.c_str(), NULL, 10));
+	}
+
 	// A change of key or of meter that this measure starts with: written
 	// in it, after the barline of the measure before.  (Written before
 	// that barline, a new meter is taken for the measure that has just
@@ -103827,6 +103923,8 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 			marks.push_back(children[i]);
 		} else if (nodename == "reh") {
 			parseReh(children[i], starttime);
+		} else if (nodename == "mNum") {
+			// its barline's number: above
 		} else {
 			cerr << DKHTP << measure.name() << "/" << nodename << CURRLOC << endl;
 		}

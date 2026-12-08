@@ -4825,7 +4825,8 @@ class GridMeasure : public std::list<GridSlice*> {
 		GridSlice*   addGlobalComment(const std::string& tok, HumNum timestamp);
 		GridSlice*   appendGlobalLayout(const std::string& tok, HumNum timestamp);
 		bool         transferTokens (HumdrumFile& outfile, bool recip,
-		                             bool addbar, int startbarnum = 0);
+		                             bool addbar, int startbarnum = 0,
+		                             GridMeasure* opening = NULL);
 		HumGrid*     getOwner       (void);
 		void         setOwner       (HumGrid* owner);
 		HumNum       getDuration    (void);
