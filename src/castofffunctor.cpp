@@ -6,6 +6,8 @@
 /////////////////////////////////////////////////////////////////////////////
 
 #include "castofffunctor.h"
+#include "beam.h"
+#include "ftrem.h"
 
 //----------------------------------------------------------------------------
 
@@ -23,6 +25,7 @@
 #include "ending.h"
 #include "keysig.h"
 #include "metersig.h"
+#include "ossia.h"
 #include "page.h"
 #include "pageelement.h"
 #include "pagemilestone.h"
@@ -498,11 +501,9 @@ int CastOffSystemsFunctor::CalcHarmRight(const System *system, bool held, const 
 int CastOffSystemsFunctor::CalcHarmEndWidth(int harmRight, const Measure *measure) const
 {
     // As AdjustHarmGrpsSpacingFunctor::VisitSystemEnd: the furthest a harm reaches, against the line's last barline,
-    // where the one-line layout put it (the cache restores no alignment)
+    // where the one-line layout put it (the cache restores it with the layout)
     if ((harmRight == VRV_UNSET) || !measure) return 0;
-    const int rightBarLineXRel = measure->HasCachedHorizontalLayout() ? measure->GetCachedRightBarLineXRel()
-                                                                       : measure->GetRightBarLineXRel();
-    return std::max(0, harmRight - (measure->GetDrawingXRel() + rightBarLineXRel));
+    return std::max(0, harmRight - (measure->GetDrawingXRel() + measure->GetRightBarLineXRel()));
 }
 
 int CastOffSystemsFunctor::CalcSylRoom(const System *system, bool held, const Measure *measure) const
@@ -1121,6 +1122,22 @@ UnCastOffFunctor::UnCastOffFunctor(Page *page) : Functor()
     m_resetCache = true;
 }
 
+FunctorCode UnCastOffFunctor::VisitBeam(Beam *beam)
+{
+    // The overlap margin is set by AdjustBeamsFunctor when casting off and applied when laying out the pages.
+    // Clear it so that the next cast-off starts as it does after loading
+    for (BeamElementCoord *coord : beam->m_beamElementCoords) coord->m_overlapMargin = 0;
+
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode UnCastOffFunctor::VisitFTrem(FTrem *fTrem)
+{
+    for (BeamElementCoord *coord : fTrem->m_beamElementCoords) coord->m_overlapMargin = 0;
+
+    return FUNCTOR_CONTINUE;
+}
+
 FunctorCode UnCastOffFunctor::VisitFloatingObject(FloatingObject *floatingObject)
 {
     floatingObject->SetCurrentFloatingPositioner(NULL);
@@ -1130,11 +1147,20 @@ FunctorCode UnCastOffFunctor::VisitFloatingObject(FloatingObject *floatingObject
 
 FunctorCode UnCastOffFunctor::VisitMeasure(Measure *measure)
 {
-    if (m_resetCache) {
-        measure->ResetCachedXRel();
-        measure->ResetCachedWidth();
-        measure->ResetCachedOverflow();
-    }
+    if (m_resetCache) measure->ResetCachedLayout();
+
+    // A bounding box is updated only when its object is drawn. Clear the ones of the barlines so that one that is
+    // not drawn in the next layout does not keep its previous one, and the cast-off starts as it does after loading
+    measure->GetLeftBarLine()->ResetBoundingBox();
+    measure->GetRightBarLine()->ResetBoundingBox();
+
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode UnCastOffFunctor::VisitOssia(Ossia *ossia)
+{
+    // See UnCastOffFunctor::VisitMeasure
+    ossia->GetDrawingLeftBarLine()->ResetBoundingBox();
 
     return FUNCTOR_CONTINUE;
 }

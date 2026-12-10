@@ -59,10 +59,10 @@ void Harm::Reset()
     this->ResetNNumberLike();
 
     m_drawingXRel = 0;
-    m_cachedXRel = VRV_UNSET;
+    this->ResetCachedLayout();
 }
 
-void Harm::CacheXRel(bool restore)
+void Harm::CacheLayout(bool restore)
 {
     if (!restore) {
         m_cachedXRel = m_drawingXRel;
@@ -71,6 +71,12 @@ void Harm::CacheXRel(bool restore)
     else if (m_cachedXRel != VRV_UNSET) {
         m_drawingXRel = m_cachedXRel;
     }
+}
+
+void Harm::ResetCachedLayout()
+{
+    ControlElement::ResetCachedLayout();
+    m_cachedXRel = VRV_UNSET;
 }
 
 bool Harm::IsSupportedChild(ClassId classId)

@@ -346,6 +346,8 @@ FunctorCode ResetDataFunctor::VisitNc(Nc *nc)
 
 FunctorCode ResetDataFunctor::VisitObject(Object *object)
 {
+    object->ResetCachedLayout();
+
     if (object->HasInterface(INTERFACE_ALT_SYM)) {
         AltSymInterface *interface = object->GetAltSymInterface();
         assert(interface);
@@ -467,6 +469,17 @@ FunctorCode ResetDataFunctor::VisitStaff(Staff *staff)
     return FUNCTOR_CONTINUE;
 }
 
+FunctorCode ResetDataFunctor::VisitStaffAlignment(StaffAlignment *staffAlignment)
+{
+    this->VisitObject(staffAlignment);
+
+    for (FloatingPositioner *positioner : staffAlignment->GetFloatingPositioners()) {
+        positioner->ResetCachedLayout();
+    }
+
+    return FUNCTOR_CONTINUE;
+}
+
 FunctorCode ResetDataFunctor::VisitStaffDef(StaffDef *staffDef)
 {
     // Call parent one too
@@ -504,6 +517,9 @@ FunctorCode ResetDataFunctor::VisitSystem(System *system)
     this->VisitObject(system);
     // Drawing interface functor to be called explicitly
     system->DrawingListInterface::InterfaceResetData(*this);
+
+    // The aligner owns the positioners and is outside the object tree.
+    system->m_systemAligner.Process(*this);
 
     return FUNCTOR_CONTINUE;
 }

@@ -397,8 +397,11 @@ public:
      * Functor interface
      */
     ///@{
+    FunctorCode VisitBeam(Beam *beam) override;
     FunctorCode VisitFloatingObject(FloatingObject *floatingObject) override;
+    FunctorCode VisitFTrem(FTrem *fTrem) override;
     FunctorCode VisitMeasure(Measure *measure) override;
+    FunctorCode VisitOssia(Ossia *ossia) override;
     FunctorCode VisitPageElement(PageElement *pageElement) override;
     FunctorCode VisitPageMilestone(PageMilestoneEnd *pageMilestoneEnd) override;
     FunctorCode VisitScore(Score *score) override;

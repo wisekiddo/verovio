@@ -118,6 +118,14 @@ public:
     bool HasCachedHorizontalLayout() const { return (m_cachedWidth != VRV_UNSET); }
 
     /**
+     * @name Save, restore, or clear the cached layout of the measure and its barlines
+     */
+    ///@{
+    void CacheLayout(bool restore = false);
+    void ResetCachedLayout() override;
+    ///@}
+
+    /**
      * Get the X drawing position
      */
     int GetDrawingX() const override;
@@ -133,9 +141,7 @@ public:
     ///@{
     int GetDrawingXRel() const { return m_drawingXRel; }
     void SetDrawingXRel(int drawingXRel);
-    void CacheXRel(bool restore = false);
     int GetCachedXRel() const { return m_cachedXRel; }
-    void ResetCachedXRel() { m_cachedXRel = VRV_UNSET; }
     ///@}
 
     /**
@@ -239,24 +245,31 @@ public:
     int GetInnerWidth() const;
 
     /**
+     * Cache or restore the labels widths of the system the measure is the first of.
+     * They are kept on the measure because the system is created again for each layout.
+     */
+    void CacheSystemLabelsWidths(System *system, bool restore = false);
+
+    /**
+     * Cache or restore the positions of the alignments of the measure.
+     * Return false if they cannot be restored because the alignments are not the same.
+     */
+    bool CacheAlignmentXRels(bool restore = false);
+
+    /**
      * Return the center x of the inner of the measure
      */
     int GetInnerCenterX() const;
 
     /**
-     * Return and reset the cached width / overflow, and return the cached reach of the harms and right barline
-     * (MuseNote RC231)
+     * Return the cached width / overflow, and return the cached reach of the harms and right barline (MuseNote RC231)
      */
     ///@{
     int GetCachedWidth() const { return m_cachedWidth; }
     int GetCachedOverflow() const { return m_cachedOverflow; }
     int GetCachedHarmReach() const { return m_cachedHarmReach; }
     int GetCachedOverflowRoom() const { return m_cachedOverflowRoom; }
-    int GetCachedRightBarLineXRel() const { return m_cachedRightBarLineXRel; }
-    int GetCachedLeftBarLineXRel() const { return m_cachedLeftBarLineXRel; }
     const std::map<std::tuple<int, bool, int>, int> &GetCachedSylMoveBacks() const { return m_cachedSylMoveBacks; }
-    void ResetCachedWidth() { m_cachedWidth = VRV_UNSET; }
-    void ResetCachedOverflow() { m_cachedOverflow = VRV_UNSET; }
     ///@}
 
     /**
@@ -467,18 +480,10 @@ protected:
     ///@}
 
     /**
-     * The cached reach of the harms (GetDrawingHarmReach), and where the right barline stands, which a line ending
-     * with the measure is given room for them past: the cache has no positioners to measure, and restores no alignment
-     * (MuseNote RC231)
+     * The cached reach of the harms (GetDrawingHarmReach), which a line ending with the measure is given room for past
+     * its right barline: the cache has no positioners to measure (MuseNote RC231)
      */
     int m_cachedHarmReach;
-    int m_cachedRightBarLineXRel;
-
-    /**
-     * Where the left barline stands, cached: with the right one, the justifiable width the line breaker counted, which
-     * the spacing estimate reads (MuseNote RC244)
-     */
-    int m_cachedLeftBarLineXRel;
 
     /**
      * The cached room of its control events where the measure ends a line (GetDrawingOverflowRoom): the cache has no
@@ -492,6 +497,19 @@ protected:
      */
     std::map<std::tuple<int, bool, int>, int> m_drawingSylMoveBacks;
     std::map<std::tuple<int, bool, int>, int> m_cachedSylMoveBacks;
+
+    /**
+     * @name Cached labels widths of the system for caching the horizontal layout
+     */
+    ///@{
+    int m_cachedLabelsWidth;
+    int m_cachedAbbrLabelsWidth;
+    ///@}
+
+    /**
+     * The cached positions of the alignments (and of their grace alignments) in order
+     */
+    std::vector<int> m_cachedAlignmentXRels;
 
 private:
     /**
