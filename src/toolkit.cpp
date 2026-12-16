@@ -1763,10 +1763,14 @@ void Toolkit::RedoLayout(const std::string &jsonOptions)
         m_doc.UnCastOffDoc(resetCache);
     }
 
-    if (m_options->m_breaks.GetValue() == BREAKS_line) {
+    // As when loading, a <pb> or a <sb> is the indication that we have encoded layout information: with none, the score
+    // is broken as with breaks auto (upstream 507f513b1 for the encoded breaks, which asked for a <pb>; the line breaks
+    // alike, which put such a score on one line: MuseNote RC472)
+    const auto hasEncodedBreaks = [this]() { return m_doc.FindDescendantByType(PB) || m_doc.FindDescendantByType(SB); };
+    if (m_options->m_breaks.GetValue() == BREAKS_line && hasEncodedBreaks()) {
         m_doc.CastOffLineDoc();
     }
-    else if (m_options->m_breaks.GetValue() == BREAKS_encoded && m_doc.FindDescendantByType(PB)) {
+    else if (m_options->m_breaks.GetValue() == BREAKS_encoded && hasEncodedBreaks()) {
         m_doc.CastOffEncodingDoc();
     }
     else if (m_options->m_breaks.GetValue() == BREAKS_smart) {
