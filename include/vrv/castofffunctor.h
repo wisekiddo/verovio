@@ -245,6 +245,9 @@ private:
     // A line a smart break or a text division ended, counted as ended when the next line's first measure comes, which
     // the change before it is known by, as a line the line breaker ends there is (MuseNote RC452, RC454)
     System *m_endedLine;
+    // The current line takes no more measures: a smart break or a text division ended it, or it is a division's. The
+    // next line is made where its first measure comes (MuseNote RC455)
+    bool m_currentLineEnded;
     // Indicates to smartly use encoded system breaks
     bool m_smart;
     // The leftover system (last system with only one measure)

@@ -61,6 +61,16 @@ int StaffNotationSize(const StaffDef *staffDef, int staffSize)
     return IsTablatureType(staffDef->GetNotationtype()) ? std::round(staffSize / TABLATURE_STAFF_RATIO) : staffSize;
 }
 
+// A line of the encoded layout: a system holding a measure or a text division, or, where the encoded page breaks make
+// the pages, a page break, which begins a page as the encoding asks, blank where nothing comes on it (upstream's). A
+// system a system break began that holds none of these is no line: a line is made where its first measure comes
+// (MuseNote RC455, W394)
+bool IsEncodedLine(const System *system, bool usePages)
+{
+    return (system->GetChildCount(MEASURE) > 0) || (system->GetChildCount(DIV) > 0)
+        || (usePages && (system->GetChildCount(PB) > 0));
+}
+
 } // namespace
 
 //----------------------------------------------------------------------------
@@ -80,9 +90,10 @@ FunctorCode CastOffSystemsFunctor::VisitDiv(Div *div)
 
     div->MoveItselfTo(m_currentSystem);
 
-    // Always add a System after an Div
-    m_currentSystem = new System();
-    m_page->AddChild(m_currentSystem);
+    // The division's line takes no measure: the next line is made where its first measure comes (VisitMeasure). Made
+    // here, after every division, it held nothing where none came: below a division at the score's end (MuseNote
+    // RC455, W394)
+    m_currentLineEnded = true;
 
     return FUNCTOR_SIBLINGS;
 }
@@ -101,6 +112,7 @@ CastOffSystemsFunctor::CastOffSystemsFunctor(Page *page, Doc *doc, bool smart) :
     m_heldCautionaryWidth = 0;
     m_waitingSbSystem = NULL;
     m_endedLine = NULL;
+    m_currentLineEnded = false;
     m_smart = smart;
 }
 
@@ -158,6 +170,13 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
     // W386)
     const bool firstMeasure = (m_contentSystem->GetPrevious(measure, MEASURE) == NULL);
     if (firstMeasure) {
+        // A text division before it stands on a line of its own: the first line is made here, where its first measure
+        // comes (MuseNote RC455)
+        if (m_currentLineEnded) {
+            m_currentSystem = new System();
+            m_page->AddChild(m_currentSystem);
+            m_currentLineEnded = false;
+        }
         // The score's first measure begins the first line as a measure begins every line: the line is counted from
         // it, with what it draws before it, its labels, as its start; its clefs, keys and meter are laid out in the
         // measure, whose width holds them (MuseNote RC216). Counted from before its labels (upstream's shift of
@@ -190,11 +209,12 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
         // The change a line ending before this measure ends with (MuseNote RC216)
         const int cautionaryWidth
             = this->CalcChangeWidth(m_upcomingScoreDef, vrv_cast<const Measure *>(m_currentSystem->GetLast(MEASURE)));
-        // A line holding no measure yet (only what begins it: a system break, the smart break's or one waiting there, a
-        // text division's line after it, an end milestone; never the score's first measure's, above) is begun by this
-        // measure, whether it fits or not, as the line breaker begins a line it breaks: never closed, to be drawn blank
-        // (MuseNote RC448, W386), nor counted from the line before it with that line's start, its own not recorded
-        // (MuseNote RC452, RC454, W390, W392)
+        // A line is made where its first measure comes (MuseNote RC455, W394): the line a smart break or a text
+        // division ended, or a division's own, takes no more, and this measure makes the next line and begins it,
+        // whether it fits or not, as the line breaker begins a line it breaks; never closed holding no measure, to be
+        // drawn blank (MuseNote RC448, W386), nor counted from the line before it with that line's start, its own not
+        // recorded (MuseNote RC452, RC454, W390, W392)
+        const bool lineEnded = m_currentLineEnded;
         const bool lineHoldsMeasure = (m_currentSystem->GetChildCount(MEASURE) > 0);
         // The measures held and this one must fit a line together, the line beginning with them (MuseNote RC214),
         // whether this one is held too or not (MuseNote RC214, W218)
@@ -233,18 +253,21 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
         // with them (MuseNote RC231), and its control events (MuseNote RC240), and the line holds the room its first
         // syllables take (MuseNote RC239); and where this measure, held, could not begin a line with the measures held
         // before it (MuseNote RC214, W218)
-        else if (!lineHoldsMeasure || (held && !heldFit)
+        else if (lineEnded || !lineHoldsMeasure || (held && !heldFit)
             || (drawingXRel + width + m_currentScoreDefWidth - m_shift + this->CalcCautionaryWidth(measure)
                     + this->CalcHarmEndWidth(this->CalcHarmRight(m_currentSystem, true, measure), measure)
                     + this->CalcOverflowRoom(this->CalcHarmRight(m_currentSystem, true, measure), measure, VRV_UNSET)
                     + this->CalcSylRoom(m_currentSystem, true, measure)
                 > m_systemWidth)) {
-            if (lineHoldsMeasure) {
-                // The line closing here ends with the change before the next line's first measure, cautionary
-                // (MuseNote RC216), the first measure held's where one is
+            // The line closing here ends with the change before the next line's first measure, cautionary (MuseNote
+            // RC216), the first measure held's where one is; a line a break or a division ended is counted so above
+            if (lineHoldsMeasure && !lineEnded) {
                 this->CountLineEnd(m_currentSystem, (firstHeld >= 0) ? m_heldCautionaryWidth : cautionaryWidth);
+            }
+            if (lineHoldsMeasure || lineEnded) {
                 m_currentSystem = new System();
                 m_page->AddChild(m_currentSystem);
+                m_currentLineEnded = false;
             }
             // A line beginning with the first measure held draws that measure's start (MuseNote RC214, RC216)
             m_currentScoreDefWidth = (firstHeld >= 0) ? m_heldLineStartWidth : m_nextScoreDefWidth;
@@ -253,7 +276,7 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
             // If last measure requires separate system - mark that system as leftover for the future CastOffPages call:
             // where the line closed here leaves it alone, not where a break of the score's own did (a smart break, a
             // text division), which a page break is not to undo (MuseNote RC452, RC454)
-            if (isLeftoverMeasure && lineHoldsMeasure) {
+            if (isLeftoverMeasure && lineHoldsMeasure && !lineEnded) {
                 m_leftoverSystem = m_currentSystem;
             }
             // The line begins with the first measure held
@@ -337,12 +360,11 @@ FunctorCode CastOffSystemsFunctor::VisitSb(Sb *sb)
             double smartSbThresh = m_doc->GetOptions()->m_breaksSmartSb.GetValue();
             if (lineWidth > m_systemWidth * smartSbThresh) {
                 // Use this system break: the line ends here, counted as ended when the next line's first measure comes,
-                // which begins the next line as the line breaker begins a line (VisitMeasure, MuseNote RC452, W390)
+                // which makes the next line and begins it as the line breaker does (VisitMeasure, MuseNote RC452,
+                // W390). Made here, the next line held nothing where no measure came: below the score's last line
+                // (MuseNote RC455, W394)
                 m_endedLine = m_currentSystem;
-                m_currentSystem = new System();
-                m_currentScoreDefWidth = m_nextScoreDefWidth;
-                m_currentSystem->m_castOffScoreDefWidth = m_currentScoreDefWidth;
-                m_page->AddChild(m_currentSystem);
+                m_currentLineEnded = true;
             }
         }
     }
@@ -351,7 +373,8 @@ FunctorCode CastOffSystemsFunctor::VisitSb(Sb *sb)
     // section's start, an expansion, a page break), it waits after them and joins the line they join, as an end
     // milestone does (VisitSystemMilestone). Moved into the current system at once, it stood before them: getMEI wrote
     // it bars early, or before the section it begins (MuseNote RC444, W381). The lines are cast off as they were: the
-    // line it is read in is read as holding it (VisitMeasure, and the smart break above)
+    // line it is read in is read as holding it (VisitMeasure, and the smart break above). Nothing waiting, it goes to
+    // the current line: the line it ends where it is taken (MuseNote RC455)
     if (m_pendingElements.empty()) {
         sb->MoveItselfTo(m_currentSystem);
     }
@@ -407,6 +430,7 @@ FunctorCode CastOffSystemsFunctor::VisitSystem(System *system)
     // there (MuseNote RC216)
     m_shift = 0;
     m_currentScoreDefWidth = 0;
+    m_currentLineEnded = false;
     const Page *contentPage = vrv_cast<const Page *>(system->GetFirstAncestor(PAGE));
     assert(contentPage);
     if (contentPage) m_upcomingScoreDef = contentPage->m_drawingScoreDef;
@@ -865,6 +889,7 @@ FunctorCode CastOffSystemsFunctor::VisitSystemEnd(System *system)
     // it (MuseNote RC240)
     this->CountOverflowRoom(lastLine);
     m_endedLine = NULL;
+    m_currentLineEnded = false;
 
     return FUNCTOR_CONTINUE;
 }
@@ -1045,7 +1070,19 @@ CastOffEncodingFunctor::CastOffEncodingFunctor(Doc *doc, Page *currentPage, bool
 FunctorCode CastOffEncodingFunctor::VisitDiv(Div *div)
 {
     assert(m_currentSystem);
+    // A text division takes a line of its own, as the line breaker gives it one (CastOffSystemsFunctor::VisitDiv): the
+    // line being filled ends before it, as at a system break, where it holds a measure or a division, and what follows
+    // the division begins the next line, made where its first measure comes (MuseNote RC455). Put into the line being
+    // filled (upstream's), the division was drawn over that line's staves (MuseNote RC458, W398)
+    if ((m_currentSystem->GetChildCount(MEASURE) > 0) || (m_currentSystem->GetChildCount(DIV) > 0)) {
+        m_currentPage->AddChild(m_currentSystem);
+        m_currentSystem = new System();
+        m_currentSystem->m_castOffScoreDefWidth = m_scoreDefWidth;
+    }
     div->MoveItselfTo(m_currentSystem);
+    m_currentPage->AddChild(m_currentSystem);
+    m_currentSystem = new System();
+    m_currentSystem->m_castOffScoreDefWidth = m_scoreDefWidth;
 
     return FUNCTOR_SIBLINGS;
 }
@@ -1089,9 +1126,17 @@ FunctorCode CastOffEncodingFunctor::VisitPageMilestone(PageMilestoneEnd *pageMil
 {
     if (pageMilestoneEnd->GetStart() && pageMilestoneEnd->GetStart()->Is(SCORE)) {
         // This is the end of a score, which means that the current system has to be added
-        // to the current page
+        // to the current page: where it is a line. The line a system break after the score's last measure began holds
+        // no measure, and is none: what it holds ends the line before it, the page's last (MuseNote RC455, W394)
         assert(m_currentSystem);
-        m_currentPage->AddChild(m_currentSystem);
+        Object *lastLine = m_currentPage->GetLast();
+        if (!IsEncodedLine(m_currentSystem, m_usePages) && lastLine && lastLine->Is(SYSTEM)) {
+            lastLine->MoveChildrenFrom(m_currentSystem);
+            delete m_currentSystem;
+        }
+        else {
+            m_currentPage->AddChild(m_currentSystem);
+        }
         m_currentSystem = NULL;
     }
 
@@ -1109,9 +1154,13 @@ FunctorCode CastOffEncodingFunctor::VisitPb(Pb *pb)
     // we cannot force)
     if ((m_currentSystem->GetChildCount(PB) > 0) || (m_currentSystem->GetChildCount(MEASURE) > 0)
         || (m_currentPage->GetChildCount(SYSTEM) > 0)) {
-        m_currentPage->AddChild(m_currentSystem);
-        m_currentSystem = new System();
-        m_currentSystem->m_castOffScoreDefWidth = m_scoreDefWidth;
+        // The line a system break before this page break began, holding no measure, is no line of this page: what it
+        // holds begins the next line, on the next page (MuseNote RC455, W394)
+        if (IsEncodedLine(m_currentSystem, m_usePages)) {
+            m_currentPage->AddChild(m_currentSystem);
+            m_currentSystem = new System();
+            m_currentSystem->m_castOffScoreDefWidth = m_scoreDefWidth;
+        }
         if (m_usePages) {
             m_currentPage = new Page();
             assert(m_doc->GetPages());
