@@ -1995,6 +1995,10 @@ void MusicXmlInput::ReadMusicXmlTitle(pugi::xml_node root)
     pugi::xpath_node_set dateSet = root.select_nodes("/score-partwise/identification/encoding/encoding-date");
     for (pugi::xpath_node_set::const_iterator it = dateSet.begin(); it != dateSet.end(); ++it) {
         pugi::xpath_node encodingDate = *it;
+        // An encoding date the file leaves empty is no date: none is written, as MEI's @isodate takes a date and no
+        // empty value (MuseNote RC424)
+        const std::string dateText = encodingDate.node().text().as_string();
+        if (dateText.find_first_not_of(" \t\r\n") == std::string::npos) continue;
         pugi::xml_node date = pubStmt.append_child("date");
         date.text().set(encodingDate.node().text().as_string());
         date.append_attribute("isodate").set_value(encodingDate.node().text().as_string());
