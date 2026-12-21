@@ -1450,9 +1450,13 @@ namespace {
     // where it differs from the number ("1.", "Fine", the "2" of a second ending its exporter numbers "1"): MEI's
     // @label, which the engine draws before @n (upstream 57f56d0da). (Upstream's reader writes the text as @n, and the
     // passes are then read from what is printed: an ending "Fine" names none, and "1." is no MusicXML number.)
+    //
+    // A number of spaces alone is MusicXML's blank number, "used when software knows that an ending is present, but
+    // cannot determine the type of the ending": it names no pass, as an empty one, and gives no @n, which MEI's @n
+    // (a word, no spaces) would not allow (MuseNote RC417).
     void NameEnding(Ending *ending, const musicxml::EndingInfo &info)
     {
-        ending->SetN(info.m_number);
+        if (info.m_number.find_first_not_of(' ') != std::string::npos) ending->SetN(info.m_number);
         if (!info.m_text.empty() && (info.m_text != info.m_number)) ending->SetLabel(info.m_text);
     }
 
