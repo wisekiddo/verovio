@@ -1251,7 +1251,14 @@ void MusicXmlInput::TextRendition(const pugi::xpath_node_set words, ControlEleme
             element->AddChild(rend);
             textParent = rend;
         }
-        else if (soundNode && !(soundNode.attribute("dynamics") || soundNode.attribute("tempo"))) {
+        // The words of a jump whose sound says it (a D.C., a D.S., a To Coda, a Fine: as ReadMusicXmlSound reads
+        // them) are drawn right-aligned, ending where the jump is; a jump's words that stand at their bar's end (after
+        // all of its music, or after its last note or rest has begun) are so drawn whatever their sound, once every
+        // part is read (AlignJumpWordsAtBarEnd). (Any words with a sound but a
+        // dynamics or a tempo were: a coda's heading where the coda starts (a sound coda), and words whose sound says
+        // no jump (an empty one, or one that only says where they take effect, as MuseNote's MusicXML export writes
+        // for words drawn away from it) were drawn ending at their place, over the bar before. MuseNote RC426.)
+        else if (SoundSaysJump(soundNode)) {
             Rend *rend = new Rend();
             rend->SetHalign(HORIZONTALALIGNMENT_right);
             element->AddChild(rend);
@@ -1763,6 +1770,9 @@ bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
         }
     }
     // here we could check that there is only one staffGrp left in m_staffGrpStack
+
+    // (the jump instructions at their bars' ends, once every part is read: MuseNote RC426, W379)
+    this->AlignJumpWordsAtBarEnd();
 
     // (the staves' own key and meter changes, once every part is read)
     this->ResolveStaffChanges(section, staffOffset);
@@ -2500,6 +2510,7 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
 
     // reset measure time
     m_durTotal = 0;
+    m_lastOnsetOfBar = -1;
     m_forwardReach = 0;
     m_forwardReachNode = pugi::xml_node();
     m_forwardReachLayer = NULL;
@@ -2620,6 +2631,9 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
     }
     // where the parts of the order of play that its segnos and codas begin start (MuseNote RC281)
     this->StartPartsAtTargets(node, barTime);
+    // its jump instructions, its time and its last onset, for those that stand at its end, drawn ending at its
+    // barline once every part is read (MuseNote RC426, W379)
+    this->NoteJumpWordsOfBar(index, barTime);
 
     this->MatchTies(measure);
     // A tie whose voice went on without it, and that no other voice ended, is left out (it ties nothing: it was
@@ -3113,18 +3127,18 @@ void MusicXmlInput::ReadMusicXmlDirection(
             for (const pugi::xml_attribute attribute : soundNode.attributes()) {
                 soundSays = soundSays || ofTheOrder.contains(attribute.name());
             }
+            std::string text;
+            for (const pugi::xpath_node &w : node.select_nodes("direction-type/words")) {
+                text += w.node().text().as_string();
+            }
+            const auto jump = JumpOfWords(text);
             if (!soundSays) {
-                std::string text;
-                for (const pugi::xpath_node &w : node.select_nodes("direction-type/words")) {
-                    text += w.node().text().as_string();
-                }
                 // (where a sound of the score gives a jump of that kind, the sound is its playback, and these
                 // words its print: a Fine written beside the final bar whose sound ends the play is no second Fine.
                 // Words that name a coda or segno whose sign the measure holds are the sign's name, its print: they
                 // were a second target beside it, "coda" written by the coda sign of Livin' La Vida Loca: MuseNote W76.
                 // Words that name one in the measure of a jump are that jump's print, as its sign is there ("D.S.",
                 // "al", "Coda" written apart: the coda was a target in the bar the D.S. leaves, MuseNote RC282)
-                const auto jump = JumpOfWords(text);
                 if (jump && !SoundOfScoreGives(node, jump->kind) && !IsTailOfJump(node, text)
                     && !MeasureHoldsSign(node.parent(), jump->kind) && !IsPrintOfJump(node.parent(), jump->kind)) {
                     kind = jump->kind;
@@ -3154,6 +3168,18 @@ void MusicXmlInput::ReadMusicXmlDirection(
             }
 
             this->TextRendition(words, dir);
+            // A jump instruction (its sound says the jump, or its words name one, as a jump written as its words alone
+            // is read: also where they are the print of a jump that a sound elsewhere plays) that stands at its bar's
+            // end is drawn ending at that barline, where the jump is played: engraving sets a jump's instruction
+            // against its bar's closing barline. Its end: after all of the bar's music, or after its last note or rest
+            // has begun, with nothing starting between them and the barline (W379), in any part, so known once every
+            // part is read (AlignJumpWordsAtBarEnd). (They were right-aligned by a sound alone: a jump's words with no
+            // sound, or a sound that says no jump, standing at their bar's end were drawn from its barline over the
+            // next bar. MuseNote RC426)
+            if (SoundSaysJump(soundNode) || (jump && (jump->kind != "coda") && (jump->kind != "segno"))) {
+                m_jumpWordsOfBar.push_back(
+                    { dir, m_durTotal + (words.first().node().attribute("default-x") ? 0 : offset) });
+            }
             if (defaultY) {
                 defaultY = (defaultY < 0) ? std::abs(defaultY) : defaultY + 2000;
                 dir->SetVgrp(defaultY);
@@ -4728,6 +4754,13 @@ void MusicXmlInput::ReadMusicXmlNote(
         caesura->SetTstamp((double)(m_durTotal + duration) * (double)m_meterUnit / (double)(4 * m_ppq) + 0.9);
     }
 
+    // the bar's last onset: where its last note or rest that takes time starts, in any of its voices (a grace note
+    // takes none, and a rest not drawn is a gap, as a <forward> is), for its jump instructions after it
+    // (AlignJumpWordsAtBarEnd: MuseNote W379)
+    if ((duration > 0) && (!rest || !HasAttributeWithValue(node, "print-object", "no"))) {
+        m_lastOnsetOfBar = std::max(m_lastOnsetOfBar, m_durTotal);
+    }
+
     // add duration to measure time
     if (!nextIsChord) m_durTotal += duration;
 
@@ -5475,6 +5508,58 @@ void MusicXmlInput::StartPartsAtTargets(const pugi::xml_node node, int barTime)
     }
     m_targetsOfNextBar = std::move(atEnd);
     m_jumpTargets.clear();
+}
+
+void MusicXmlInput::NoteJumpWordsOfBar(int index, int barTime)
+{
+    // in quarter notes, which every part counts alike (each counts its divisions per quarter note: with none read, its
+    // durations are counted as written, as the bar's time is)
+    const int unit = (m_ppq > 0) ? m_ppq : 1;
+    auto &[end, lastOnset] = m_timesOfBars.try_emplace(index, Fraction(0), Fraction(-1)).first->second;
+    end = std::max(end, Fraction(barTime, unit));
+    if (m_lastOnsetOfBar >= 0) lastOnset = std::max(lastOnset, Fraction(m_lastOnsetOfBar, unit));
+    for (const auto &[dir, place] : m_jumpWordsOfBar) {
+        m_jumpWords.push_back({ dir, index, Fraction(place, unit) });
+    }
+    m_jumpWordsOfBar.clear();
+}
+
+void MusicXmlInput::AlignJumpWordsAtBarEnd()
+{
+    for (const auto &[dir, index, place] : m_jumpWords) {
+        if (!dir->GetChildCount()) continue;
+        // (their bar's times are noted with them)
+        const auto &[end, lastOnset] = m_timesOfBars.at(index);
+        // (a bar with no music has no end for them to stand at)
+        if (end <= Fraction(0)) continue;
+        // at its end, or after the start of its last note or rest, in any part: nothing starts between them and its
+        // barline (W379: Dolet for Sibelius writes them 3 divisions before it)
+        const bool atEnd = !(place < end);
+        const bool afterItsMusic = (lastOnset >= Fraction(0)) && (lastOnset < place);
+        if (!atEnd && !afterItsMusic) continue;
+        // the alignment its drawing takes (ControlElement::GetChildRendAlignment), given by the file or by its sound
+        Rend *first = vrv_cast<Rend *>(dir->FindDescendantByType(REND));
+        if (first && first->HasHalign()) continue;
+        // its words in a rend of the file's attributes (a font, an enclosure): aligned there, as the file's halign is
+        if ((dir->GetChildCount() == 1) && (dir->GetChild(0) == first)) {
+            first->SetHalign(HORIZONTALALIGNMENT_right);
+            continue;
+        }
+        Rend *rend = new Rend();
+        rend->SetHalign(HORIZONTALALIGNMENT_right);
+        rend->MoveChildrenFrom(dir, -1, true);
+        dir->ClearRelinquishedChildren();
+        dir->AddChild(rend);
+    }
+    m_jumpWords.clear();
+    m_timesOfBars.clear();
+}
+
+bool MusicXmlInput::SoundSaysJump(const pugi::xml_node sound)
+{
+    return sound
+        && ((std::string(sound.attribute("dacapo").value()) == "yes") || sound.attribute("dalsegno")
+            || sound.attribute("tocoda") || sound.attribute("fine"));
 }
 
 bool MusicXmlInput::MeasureHoldsToCoda(const pugi::xml_node measure)

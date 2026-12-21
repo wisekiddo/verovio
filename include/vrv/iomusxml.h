@@ -401,6 +401,24 @@ private:
      */
     void StartPartsAtTargets(const pugi::xml_node node, int barTime);
     /**
+     * The jump instructions read in the bar being read (m_jumpWordsOfBar), the bar's time ([barTime], its longest
+     * voice's) and the start of its last note or rest that takes time (m_lastOnsetOfBar), in quarter notes, kept for
+     * the bar of the score that bar [index] of each part goes into (m_jumpWords, m_timesOfBars): where they stand is
+     * known once every part is read (AlignJumpWordsAtBarEnd). (MuseNote RC426, W379)
+     */
+    void NoteJumpWordsOfBar(int index, int barTime);
+    /**
+     * The jump instructions (m_jumpWords) that stand after all of their bar's music, or after the start of its last
+     * note or rest, with nothing starting between them and its barline, in any part, are drawn ending at their place,
+     * by its barline, where the jump is played: right-aligned, unless the file aligns them (halign) or their sound did
+     * (TextRendition). Once every part is read: a bar's music is all of its parts'.
+     * (MuseNote RC426; W379: those written just before the barline, as Dolet for Sibelius writes them, were drawn from
+     * there over the next bar)
+     */
+    void AlignJumpWordsAtBarEnd();
+    /** Whether [sound] says a jump: a D.C., a D.S., a To Coda or a Fine, as ReadMusicXmlSound reads them (RC426) */
+    static bool SoundSaysJump(const pugi::xml_node sound);
+    /**
      * Whether a <sound> anywhere in the score of [node] gives a jump or sign of [kind] (a measure's own, or a
      * direction's): then the score gives that kind's playback, and its words and signs of the kind are its print
      */
@@ -783,6 +801,9 @@ private:
     int m_ppq = -1;
     /* measure time */
     int m_durTotal = 0;
+    /* where the last note or rest of the measure being read that takes time starts (a grace note takes none, and a
+     * rest not drawn is a gap): -1 while it has none (NoteJumpWordsOfBar: MuseNote W379) */
+    int m_lastOnsetOfBar = -1;
     // The furthest the cursor reaches in the measure by a <forward>, the forward that took it there and the layer
     // current then (MuseNote RC3)
     int m_forwardReach = 0;
@@ -861,6 +882,15 @@ private:
     std::map<std::string, musicxml::JumpTarget> m_jumpTargets;
     /* Those the measure read last ended with, by kind: labels of the next measure's start (MuseNote RC281) */
     std::map<std::string, std::string> m_targetsOfNextBar;
+    /* The directions of the measure being read whose words are a jump instruction, each with the place it is drawn at
+     * in divisions from the measure's start (NoteJumpWordsOfBar: MuseNote RC426) */
+    std::vector<std::pair<Dir *, int>> m_jumpWordsOfBar;
+    /* Those of every bar read, each with the bar of the score its bar goes into (its count in its part) and its place
+     * in quarter notes from the bar's start; and by that count, the bar's time and the start of its last note or rest
+     * that takes time (-1 where it has none), in quarter notes, the latest of every part read (AlignJumpWordsAtBarEnd:
+     * MuseNote RC426, W379) */
+    std::vector<std::tuple<Dir *, int, Fraction>> m_jumpWords;
+    std::map<int, std::pair<Fraction, Fraction>> m_timesOfBars;
     /* The jumps of the measure being read, each for its times: a barline can hold several (MuseNote RC36) */
     std::vector<musicxml::JumpInfo> m_jumps;
     std::optional<musicxml::FineInfo> m_fineInfo;
