@@ -341,7 +341,8 @@ private:
         pugi::xml_node, Measure *measure, const std::string &measureNum, const short int staffOffset, Section *section);
     void ReadMusicXmlFigures(pugi::xml_node, Measure *measure, const std::string &measureNum);
     void ReadMusicXmlForward(pugi::xml_node, Measure *measure, const std::string &measureNum);
-    void ReadMusicXmlHarmony(pugi::xml_node, Measure *measure, const std::string &measureNum);
+    void ReadMusicXmlHarmony(pugi::xml_node, Measure *measure, const std::string &measureNum, const short int nbStaves,
+        const short int staffOffset);
     void ReadMusicXmlNote(
         pugi::xml_node, Measure *measure, const std::string &measureNum, const short int staffOffset, Section *section);
     void ReadMusicXmlPrint(pugi::xml_node, Section *section);
@@ -356,7 +357,7 @@ private:
      * read into [measure], the rest's (a start at its start, a jump at its end, as its barlines are its last bar's)
      */
     void ReadMultiRestMarks(pugi::xml_node from, pugi::xml_node bar, int bars, Measure *measure,
-        const std::string &measureNum, const short int staffOffset, Section *section);
+        const std::string &measureNum, const short int nbStaves, const short int staffOffset, Section *section);
     /**
      * What [sound] says of the jump or sign of [kind] that [mark] is, kept on the mark (MuseNote RC41): the label of
      * its coda or segno, or its own, where it is not the one the rule takes without one; the times it is taken, where
@@ -869,6 +870,7 @@ private:
     std::vector<Dir *> m_dirStack;
     std::vector<Dynam *> m_dynamStack;
     std::vector<Gliss *> m_glissStack;
+    // Figured bass waiting for the note it stands under, whose staff it takes (a chord symbol is its own staff's)
     std::vector<Harm *> m_harmStack;
     std::vector<Octave *> m_octaveStack;
     std::vector<Pedal *> m_pedalStack;

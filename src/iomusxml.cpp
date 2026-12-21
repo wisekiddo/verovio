@@ -2485,7 +2485,7 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
     // (a rest another part begins: this part's marks of the bars it stands for are read as that part's are)
     if (isMRestInOtherSystem) {
         this->ReadMultiRestMarks(node.first_child(), node, mrestPositonIter->second - mrestPositonIter->first + 1,
-            measure, measureNum, staffOffset, section);
+            measure, measureNum, nbStaves, staffOffset, section);
     }
 
     // read the content of the measure
@@ -2513,8 +2513,8 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
             // taken, and a tempo or words with them. MuseNote RC39)
             // (read already where another part began the rest)
             if (!isMRestInOtherSystem) {
-                this->ReadMultiRestMarks(
-                    child.next_sibling(), node, multiRestLength, measure, measureNum, staffOffset, section);
+                this->ReadMultiRestMarks(child.next_sibling(), node, multiRestLength, measure, measureNum, nbStaves,
+                    staffOffset, section);
             }
             break;
         }
@@ -2551,7 +2551,7 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
             this->ReadMusicXmlForward(child, measure, measureNum);
         }
         else if (IsElement(child, "harmony")) {
-            this->ReadMusicXmlHarmony(child, measure, measureNum);
+            this->ReadMusicXmlHarmony(child, measure, measureNum, nbStaves, staffOffset);
         }
         else if (IsElement(child, "note")) {
             this->ReadMusicXmlNote(child, measure, measureNum, staffOffset, section);
@@ -3705,7 +3705,8 @@ void MusicXmlInput::ReadMusicXmlForward(pugi::xml_node node, Measure *measure, c
     if (m_durTotal > reached) this->FillSpace(layer, m_durTotal - reached);
 }
 
-void MusicXmlInput::ReadMusicXmlHarmony(pugi::xml_node node, Measure *measure, const std::string &measureNum)
+void MusicXmlInput::ReadMusicXmlHarmony(pugi::xml_node node, Measure *measure, const std::string &measureNum,
+    const short int nbStaves, const short int staffOffset)
 {
     assert(node);
     assert(measure);
@@ -3751,8 +3752,14 @@ void MusicXmlInput::ReadMusicXmlHarmony(pugi::xml_node node, Measure *measure, c
     pugi::xml_node offset = node.child("offset");
     if (offset) durOffset = offset.text().as_int();
     harm->SetTstamp((double)(m_durTotal + durOffset) * (double)m_meterUnit / (double)(4 * m_ppq) + 1.0);
+    // A chord symbol is its own staff's: its <staff> (1 is the part's top staff), the part's first where it has none or
+    // names no staff of the part, as MuseScore reads it. It took the staff of the next note read: one written after the
+    // notes it stands over, before another staff's, was that staff's, and one after the part's last note had none, a
+    // chord line of its own (MuseNote RC408)
+    const int ownStaff = node.child("staff").text().as_int();
+    const int staffN = (((ownStaff >= 1) && (ownStaff <= nbStaves)) ? ownStaff : 1) + staffOffset;
+    harm->SetStaff(harm->AttStaffIdent::StrToXsdPositiveIntegerList(std::to_string(staffN)));
     m_controlElements.push_back({ measure, harm });
-    m_harmStack.push_back(harm);
 }
 
 void MusicXmlInput::ReadMusicXmlNote(
@@ -5480,7 +5487,7 @@ bool MusicXmlInput::SoundOfScoreGives(const pugi::xml_node node, const std::stri
 }
 
 void MusicXmlInput::ReadMultiRestMarks(pugi::xml_node from, pugi::xml_node bar, int bars, Measure *measure,
-    const std::string &measureNum, const short int staffOffset, Section *section)
+    const std::string &measureNum, const short int nbStaves, const short int staffOffset, Section *section)
 {
     for (int b = 0; (b < bars) && bar; ++b, bar = bar.next_sibling("measure")) {
         for (pugi::xml_node mark = (b == 0) ? from : bar.first_child(); mark; mark = mark.next_sibling()) {
@@ -5501,7 +5508,7 @@ void MusicXmlInput::ReadMultiRestMarks(pugi::xml_node from, pugi::xml_node bar, 
             // has no place in the rest's one measure (MuseNote RC110)
             else if (IsElement(mark, "harmony")) {
                 if (b == 0) {
-                    this->ReadMusicXmlHarmony(mark, measure, measureNum);
+                    this->ReadMusicXmlHarmony(mark, measure, measureNum, nbStaves, staffOffset);
                 }
                 else {
                     LogWarning("MusicXML import: a chord symbol in bar %s, inside a multi-bar rest, is left out",
