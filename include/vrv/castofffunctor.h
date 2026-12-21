@@ -99,9 +99,10 @@ protected:
     int CalcHarmEndWidth(int harmRight, const Measure *measure) const;
 
     /**
-     * The room a line's first syllables take on it, where they never move back (AdjustSylSpacingFunctor): for each
-     * line of verses, the move back its first verse on the line made on the one-line layout, the largest of them; the
-     * line held in [system], the measures among the elements [held] (where given), and [measure] (MuseNote RC239).
+     * The room a line's first syllables take on it, where they never move back (AdjustSylSpacingFunctor; MuseNote
+     * RC239): that of each measure's first verses (Measure::GetDrawingSylRooms), of the lines of verses beginning on
+     * the line in it, the largest of those in one place of the measure (MuseNote RC470); the line held in [system], the
+     * measures among the elements [held] (where given), and [measure].
      */
     int CalcSylRoom(const System *system, const ArrayOfObjects *held, const Measure *measure) const;
 

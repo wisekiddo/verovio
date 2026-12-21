@@ -407,7 +407,7 @@ void Page::ResetAligners()
     this->Process(calcSpanningBeamSpans);
 }
 
-void Page::LayOutHorizontally()
+void Page::LayOutHorizontally(bool countLines)
 {
     Doc *doc = vrv_cast<Doc *>(this->GetFirstAncestor(DOC));
     assert(doc);
@@ -484,7 +484,8 @@ void Page::LayOutHorizontally()
     InitProcessingListsFunctor initProcessingLists;
     this->Process(initProcessingLists);
 
-    this->AdjustSylSpacingByVerse(initProcessingLists.GetVerseTree(), doc);
+    const std::list<AdjustSylSpacingFunctor> sylSpacings
+        = this->AdjustSylSpacingByVerse(initProcessingLists.GetVerseTree(), doc, countLines);
 
     AdjustHarmGrpsSpacingFunctor adjustHarmGrpsSpacing(doc);
     this->Process(adjustHarmGrpsSpacing);
@@ -514,6 +515,12 @@ void Page::LayOutHorizontally()
     // Adjust measure X position
     AlignMeasuresFunctor alignMeasures(doc);
     this->Process(alignMeasures);
+
+    // The room each measure takes on a line for its first syllables, with all that the layout gave it (MuseNote RC239,
+    // RC470)
+    for (const AdjustSylSpacingFunctor &sylSpacing : sylSpacings) {
+        sylSpacing.RecordSylRooms();
+    }
 }
 
 bool Page::LayOutHorizontallyWithCache(bool restore)
@@ -998,9 +1005,10 @@ int Page::GetContentWidth() const
     return maxWidth;
 }
 
-void Page::AdjustSylSpacingByVerse(const IntTree &verseTree, Doc *doc)
+std::list<AdjustSylSpacingFunctor> Page::AdjustSylSpacingByVerse(const IntTree &verseTree, Doc *doc, bool countLines)
 {
-    if (verseTree.child.empty()) return;
+    std::list<AdjustSylSpacingFunctor> sylSpacings;
+    if (verseTree.child.empty()) return sylSpacings;
 
     // Same for the lyrics, but line by line since Syl are TimeSpanningInterface elements for handling connectors. A
     // line is a staff's side and verse number, every voice of the staff together: spaced voice by voice, the verses
@@ -1010,10 +1018,12 @@ void Page::AdjustSylSpacingByVerse(const IntTree &verseTree, Doc *doc)
     RecordSylSpacingFunctor recordSylSpacing;
     this->Process(recordSylSpacing);
     for (const RecordSylSpacingFunctor::Line &line : recordSylSpacing.GetLines()) {
-        AdjustSylSpacingFunctor adjustSylSpacing(doc);
+        AdjustSylSpacingFunctor &adjustSylSpacing = sylSpacings.emplace_back(doc);
         adjustSylSpacing.SetLine(line);
+        adjustSylSpacing.SetCountLines(countLines);
         recordSylSpacing.Replay(line, adjustSylSpacing);
     }
+    return sylSpacings;
 }
 
 //----------------------------------------------------------------------------

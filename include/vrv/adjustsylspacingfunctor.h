@@ -39,6 +39,21 @@ public:
     /** The line of verses the functor is replayed (RecordSylSpacingFunctor::Line; MuseNote RC239) */
     void SetLine(const std::tuple<int, bool, int> &line) { m_line = line; }
 
+    /**
+     * Whether the layout is the one the lines are counted on, drawn by none (Doc::LayOutHorizontallyForCastOff): its
+     * first verse is no line's first where it begins after the first measure, and what a line beginning with each
+     * measure takes is kept for RecordSylRooms (MuseNote RC470)
+     */
+    void SetCountLines(bool countLines) { m_countLines = countLines; }
+
+    /**
+     * Records in each measure the room it takes on a line where its first verse in this line of verses is the line's
+     * first, which a drawn line never moves back: the move back this layout gave the verse, less the room the layout
+     * has between it and the next verse. Called once the horizontal layout is done, with what the other lines of
+     * verses, the harms and the rest of the layout gave the measure too (MuseNote RC239, RC470)
+     */
+    void RecordSylRooms() const;
+
     /*
      * Abstract base implementation
      */
@@ -64,6 +79,12 @@ private:
     /** Moves the previous verse back into the free space, and the verses at its alignment with it */
     int AdjustPreviousVersePosition(int &overlap);
 
+    /**
+     * Keeps the previous verse for RecordSylRooms, where it is its measure's first and moved back, as spaced before
+     * [nextSyl] at [nextAlignment] (the end of the system where NULL) with [space] between them (MuseNote RC470)
+     */
+    void KeepFirstVerse(const Syl *nextSyl, const Alignment *nextAlignment, int space);
+
 public:
     //
 private:
@@ -78,10 +99,31 @@ private:
     // Every measure ended since the previous verse, its own first: the previous verse is compared with the next one
     // across the widths of them all (MuseNote RC239)
     std::vector<Measure *> m_previousMeasures;
-    // The line of verses replayed, and whether the previous verse is the first of its measure in it: the move back it
-    // makes is recorded in its measure, which a line beginning with the measure takes as room (MuseNote RC239)
+    // The line of verses replayed, whether the previous verse is the first of its measure in it, and how far it moved
+    // back: a line it is the first verse of takes room for it, where it does not move back (MuseNote RC239)
     std::tuple<int, bool, int> m_line;
     bool m_previousVerseFirst;
+    int m_previousVerseMoveBack;
+    // Whether the layout is the one the lines are counted on (MuseNote RC470)
+    bool m_countLines;
+    /** A measure's first verse that moved back, as spaced (MuseNote RC470) */
+    struct FirstVerse {
+        // Its measure
+        Measure *measure;
+        // Its alignment, and where its room ends: the next verse's, or its measure's right barline
+        const Alignment *start;
+        const Alignment *end;
+        // Its last syllable, and the next verse's first, NULL at the end of the system
+        const Syl *lastSyl;
+        const Syl *nextSyl;
+        // The measures ended between the two, its own first
+        std::vector<const Measure *> measures;
+        // The room kept between the two: the connector, and the next verse's label
+        int space;
+        // How far it moved back
+        int moveBack;
+    };
+    std::vector<FirstVerse> m_firstVerses;
     // The current LabelAbbr of each voice, by layer @n
     std::map<int, LabelAbbr *> m_currentLabelAbbrs;
     // The voices, by layer @n, with a verse already in the current system

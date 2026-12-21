@@ -36,6 +36,8 @@ AdjustSylSpacingFunctor::AdjustSylSpacingFunctor(Doc *doc) : DocFunctor(doc)
     m_lastSyl = NULL;
     m_line = std::make_tuple(0, false, 0);
     m_previousVerseFirst = false;
+    m_previousVerseMoveBack = 0;
+    m_countLines = false;
     m_freeSpace = 0;
     m_staffSize = 100;
 }
@@ -48,14 +50,49 @@ int AdjustSylSpacingFunctor::AdjustPreviousVersePosition(int &overlap)
     for (Verse *verse : m_simultaneousVerses) {
         verse->SetDrawingXRel(verse->GetDrawingXRel() + shift);
     }
-    // A measure's first verse moved back into the measures before it: a line beginning with the measure, where the
-    // first verse never moves back, takes that room (MuseNote RC239)
-    if (m_previousVerseFirst && (shift < 0)) {
-        Measure *measure = vrv_cast<Measure *>(m_previousVerse->GetFirstAncestor(MEASURE));
-        assert(measure);
-        measure->SetDrawingSylMoveBack(m_line, -shift);
-    }
+    m_previousVerseMoveBack = std::max(0, -shift);
     return nextFreeSpace;
+}
+
+void AdjustSylSpacingFunctor::KeepFirstVerse(const Syl *nextSyl, const Alignment *nextAlignment, int space)
+{
+    // A measure's first verse moved back into the measures before it: a line it is the first verse of, where it never
+    // moves back, may take room for it (MuseNote RC239)
+    if (!m_countLines || !m_previousVerseFirst || (m_previousVerseMoveBack == 0)) return;
+    Measure *measure = vrv_cast<Measure *>(m_previousVerse->GetFirstAncestor(MEASURE));
+    assert(measure);
+    // The room given it is in its own measure (AdjustVerse, VisitSystemEnd)
+    const Alignment *end = m_previousMeasures.empty() ? nextAlignment : measure->GetRightBarLine()->GetAlignment();
+    m_firstVerses.push_back({ measure, m_previousVerse->GetAlignment(), end, m_lastSyl, nextSyl,
+        std::vector<const Measure *>(m_previousMeasures.begin(), m_previousMeasures.end()), space,
+        m_previousVerseMoveBack });
+}
+
+void AdjustSylSpacingFunctor::RecordSylRooms() const
+{
+    for (const FirstVerse &first : m_firstVerses) {
+        // The last verse of the system, more than its own measure before its end, is given no room there, moved back or
+        // not (VisitSystemEnd)
+        if (!first.nextSyl && (first.measures.size() > 1)) continue;
+        // What the verse keeps clear of, from its own measure's start, as AdjustVerse and VisitSystemEnd measure it
+        int nextLeft = 0;
+        for (const Measure *measure : first.measures) {
+            nextLeft += measure->GetWidth();
+        }
+        if (first.nextSyl) {
+            const Measure *nextMeasure = vrv_cast<const Measure *>(first.nextSyl->GetFirstAncestor(MEASURE));
+            assert(nextMeasure);
+            nextLeft += first.nextSyl->GetContentLeft() - nextMeasure->GetDrawingX();
+        }
+        else {
+            const Measure *lastMeasure = first.measures.back();
+            nextLeft += lastMeasure->GetRightBarLine()->GetAlignment()->GetXRel() - lastMeasure->GetWidth();
+        }
+        const int overlap = first.lastSyl->GetContentRight() - first.measure->GetDrawingX() + first.space - nextLeft;
+        // Not moved back, the verse is that much further right: it takes what the layout has not
+        const int room = first.moveBack + overlap;
+        if (room > 0) first.measure->SetDrawingSylRoom(m_line, { first.start->GetXRel(), first.end->GetXRel(), room });
+    }
 }
 
 FunctorCode AdjustSylSpacingFunctor::VisitMeasureEnd(Measure *measure)
@@ -125,6 +162,7 @@ FunctorCode AdjustSylSpacingFunctor::VisitSystemEnd(System *system)
         int overlap
             = m_lastSyl->GetContentRight() - (xShift + lastMeasure->GetRightBarLine()->GetAlignment()->GetXRel());
         this->AdjustPreviousVersePosition(overlap);
+        this->KeepFirstVerse(NULL, NULL, 0);
 
         // If the previous verse was not in the previous measure (but before), ignore the overlap because it is
         // not likely to go over the whole following measure
@@ -220,8 +258,18 @@ void AdjustSylSpacingFunctor::AdjustVerse(Verse *verse)
 
         // No free space because we never move the first one back
         m_freeSpace = 0;
-        // The first verse of its measure, and of the line: a line beginning with the measure takes the room of the
-        // move back it makes on the one-line layout, where it has the measures before it (MuseNote RC239)
+        // On the layout the lines are counted on, a measure is counted as it stands within a line, and what a line's
+        // first verses take on it apart (RecordSylRooms). There the layout's first verse, beginning after its first
+        // measure, has the measures before it to move back into, as after a verse far before it: a measure is counted
+        // alike wherever the layout starts, at the score's beginning or at a window's. Not moved back, it widened its
+        // measure in the one and not in the other (MuseNote RC470)
+        if (m_countLines) {
+            for (const Measure *measure : m_previousMeasures) {
+                m_freeSpace += measure->GetWidth();
+            }
+            m_freeSpace = std::min(m_freeSpace, Verse::GetMaxMoveBack(m_doc));
+        }
+        // The first verse of its measure, and of the line (MuseNote RC239)
         m_previousVerseFirst = true;
         Measure *measure = vrv_cast<Measure *>(verse->GetFirstAncestor(MEASURE));
         assert(measure);
@@ -255,17 +303,19 @@ void AdjustSylSpacingFunctor::AdjustVerse(Verse *verse)
         xShift += measure->GetWidth();
     }
 
-    // Use the syl because the content bounding box of the verse might be invalid at this stage
-    int overlap = m_lastSyl->GetContentRight() - (firstSyl->GetContentLeft() + xShift);
-    overlap += m_lastSyl->CalcConnectorSpacing(m_doc, m_staffSize);
+    int space = m_lastSyl->CalcConnectorSpacing(m_doc, m_staffSize);
 
     // Check that we also include the space for the label if the verse has a new label
     Label *label = vrv_cast<Label *>(verse->FindDescendantByType(LABEL));
     if (label) {
-        overlap += (label->GetContentX2() - label->GetContentX1()) + m_doc->GetDrawingDoubleUnit(m_staffSize);
+        space += (label->GetContentX2() - label->GetContentX1()) + m_doc->GetDrawingDoubleUnit(m_staffSize);
     }
 
+    // Use the syl because the content bounding box of the verse might be invalid at this stage
+    int overlap = m_lastSyl->GetContentRight() - (firstSyl->GetContentLeft() + xShift) + space;
+
     int nextFreeSpace = this->AdjustPreviousVersePosition(overlap);
+    this->KeepFirstVerse(firstSyl, verse->GetAlignment(), space);
 
     if (overlap > 0) {
         // We are adjusting syl in two different measures - move only the right barline of the first measure: the
@@ -286,8 +336,7 @@ void AdjustSylSpacingFunctor::AdjustVerse(Verse *verse)
         }
     }
 
-    // The first verse of its measure (a measure ended since the previous verse): a line beginning with the measure
-    // takes the room of the move back it makes (MuseNote RC239)
+    // The first verse of its measure (a measure ended since the previous verse) (MuseNote RC239)
     m_previousVerseFirst = !m_previousMeasures.empty();
     if (m_previousVerseFirst) {
         Measure *measure = vrv_cast<Measure *>(verse->GetFirstAncestor(MEASURE));

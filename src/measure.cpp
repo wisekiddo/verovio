@@ -142,7 +142,7 @@ void Measure::Reset()
     m_drawingXRel = 0;
 
     this->ResetCachedLayout();
-    m_drawingSylMoveBacks.clear();
+    m_drawingSylRooms.clear();
 
     // by default, we have a single barLine on the right (none on the left)
     m_rightBarLine.SetForm(this->GetRight());
@@ -256,7 +256,7 @@ void Measure::CacheLayout(bool restore)
         m_cachedOverflow = this->GetDrawingOverflow();
         m_cachedHarmReach = this->GetDrawingHarmReach();
         m_cachedOverflowRoom = this->GetDrawingOverflowRoom();
-        m_cachedSylMoveBacks = m_drawingSylMoveBacks;
+        m_cachedSylRooms = m_drawingSylRooms;
         m_cachedXRel = m_drawingXRel;
     }
 
@@ -276,7 +276,7 @@ void Measure::ResetCachedLayout()
     // The fork's own, with upstream's (MuseNote RC231, RC239, RC240)
     m_cachedHarmReach = VRV_UNSET;
     m_cachedOverflowRoom = VRV_UNSET;
-    m_cachedSylMoveBacks.clear();
+    m_cachedSylRooms.clear();
 
     m_leftBarLine.ResetCachedLayout();
     m_rightBarLine.ResetCachedLayout();
@@ -489,12 +489,6 @@ int Measure::GetDrawingHarmReach()
         reach = std::max(reach, widest->GetContentRight() - this->GetDrawingX());
     }
     return reach;
-}
-
-void Measure::SetDrawingSylMoveBack(const std::tuple<int, bool, int> &line, int moveBack)
-{
-    int &recorded = m_drawingSylMoveBacks[line];
-    recorded = std::max(recorded, moveBack);
 }
 
 int Measure::GetSectionRestartShift(const Doc *doc) const

@@ -8,11 +8,16 @@
 #ifndef __VRV_PAGE_H__
 #define __VRV_PAGE_H__
 
+#include <list>
+
+//----------------------------------------------------------------------------
+
 #include "object.h"
 #include "scoredef.h"
 
 namespace vrv {
 
+class AdjustSylSpacingFunctor;
 class DeviceContext;
 class RunningElement;
 class Score;
@@ -95,9 +100,10 @@ public:
     void LayOutTranscription(bool force = false);
 
     /**
-     * Lay out the content of the page (measures and their content) horizontally
+     * Lay out the content of the page (measures and their content) horizontally.
+     * With [countLines], as the layout the lines are counted on (Doc::LayOutHorizontallyForCastOff; MuseNote RC470)
      */
-    void LayOutHorizontally();
+    void LayOutHorizontally(bool countLines = false);
 
     /**
      * Lay out the measures horizontally using the cached values.
@@ -170,9 +176,10 @@ public:
 
 private:
     /**
-     * Adjust the horizontal position of the syl processing verse by verse
+     * Adjust the horizontal position of the syl processing verse by verse.
+     * Return each line of verses' functor, for AdjustSylSpacingFunctor::RecordSylRooms (MuseNote RC470)
      */
-    void AdjustSylSpacingByVerse(const IntTree &verseTree, Doc *doc);
+    std::list<AdjustSylSpacingFunctor> AdjustSylSpacingByVerse(const IntTree &verseTree, Doc *doc, bool countLines);
 
     /**
      * Reduces the justifiable height based on the --justification-max-vertical option

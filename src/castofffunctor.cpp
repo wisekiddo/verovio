@@ -268,19 +268,34 @@ int CastOffLinesFunctor::CalcHarmEndWidth(int harmRight, const Measure *measure)
 int CastOffLinesFunctor::CalcSylRoom(const System *system, const ArrayOfObjects *held, const Measure *measure) const
 {
     // As AdjustSylSpacingFunctor lays the line out: each line of verses' first verse on the line keeps its place,
-    // where the one-line layout moved it back into the measures before it, and its measure takes that room
+    // where the one-line layout moved it back into the measures before it, and its measure takes that room, as far as
+    // the one-line layout has not given it already (MuseNote RC470)
     std::set<std::tuple<int, bool, int>> lines;
     int room = 0;
     const auto take = [&lines, &room](const Object *object) {
         if (!object->Is(MEASURE)) return;
         const Measure *current = vrv_cast<const Measure *>(object);
-        const std::map<std::tuple<int, bool, int>, int> &moveBacks = current->HasCachedHorizontalLayout()
-            ? current->GetCachedSylMoveBacks()
-            : current->GetDrawingSylMoveBacks();
-        for (const auto &[line, moveBack] : moveBacks) {
+        const std::map<std::tuple<int, bool, int>, Measure::SylRoom> &sylRooms
+            = current->HasCachedHorizontalLayout() ? current->GetCachedSylRooms() : current->GetDrawingSylRooms();
+        std::vector<Measure::SylRoom> firstRooms;
+        for (const auto &[line, sylRoom] : sylRooms) {
             // The first verse on the line in this line of verses: those after it keep the room before them
-            if (lines.insert(line).second) room = std::max(room, moveBack);
+            if (lines.insert(line).second && (sylRoom.room > 0)) firstRooms.push_back(sylRoom);
         }
+        std::sort(firstRooms.begin(), firstRooms.end(),
+            [](const Measure::SylRoom &room1, const Measure::SylRoom &room2) { return (room1.start < room2.start); });
+        // Verses beginning in one place of the measure share their room, the largest; in two, each takes its own
+        int shared = 0;
+        int sharedEnd = 0;
+        for (const Measure::SylRoom &firstRoom : firstRooms) {
+            if (firstRoom.start >= sharedEnd) {
+                room += shared;
+                shared = 0;
+            }
+            shared = std::max(shared, firstRoom.room);
+            sharedEnd = std::max(sharedEnd, firstRoom.end);
+        }
+        room += shared;
     };
     if (system) {
         for (const Object *child : system->GetChildren()) take(child);

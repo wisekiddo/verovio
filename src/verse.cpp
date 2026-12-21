@@ -73,6 +73,13 @@ bool Verse::IsSupportedChild(ClassId classId)
     }
 }
 
+int Verse::GetMaxMoveBack(const Doc *doc)
+{
+    assert(doc);
+
+    return 3 * doc->GetDrawingUnit(100);
+}
+
 int Verse::AdjustPosition(int &overlap, int freeSpace, const Doc *doc)
 {
     assert(doc);
@@ -93,7 +100,7 @@ int Verse::AdjustPosition(int &overlap, int freeSpace, const Doc *doc)
         }
     }
     else {
-        nextFreeSpace = std::min(-overlap, 3 * doc->GetDrawingUnit(100));
+        nextFreeSpace = std::min(-overlap, Verse::GetMaxMoveBack(doc));
     }
 
     return nextFreeSpace;

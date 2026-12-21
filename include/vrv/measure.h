@@ -262,6 +262,16 @@ public:
     int GetInnerCenterX() const;
 
     /**
+     * The room a measure takes on a line for its first verse in a line of verses (GetDrawingSylRooms): where it is
+     * given, from the verse's alignment to the next verse's, or to the right barline, as laid out; and how much
+     */
+    struct SylRoom {
+        int start = 0;
+        int end = 0;
+        int room = 0;
+    };
+
+    /**
      * Return the cached width / overflow, and return the cached reach of the harms and right barline (MuseNote RC231)
      */
     ///@{
@@ -269,7 +279,7 @@ public:
     int GetCachedOverflow() const { return m_cachedOverflow; }
     int GetCachedHarmReach() const { return m_cachedHarmReach; }
     int GetCachedOverflowRoom() const { return m_cachedOverflowRoom; }
-    const std::map<std::tuple<int, bool, int>, int> &GetCachedSylMoveBacks() const { return m_cachedSylMoveBacks; }
+    const std::map<std::tuple<int, bool, int>, SylRoom> &GetCachedSylRooms() const { return m_cachedSylRooms; }
     ///@}
 
     /**
@@ -293,16 +303,20 @@ public:
     int GetDrawingHarmReach();
 
     /**
-     * @name How far the first verse of the measure in each line of verses (RecordSylSpacingFunctor::Line) moved back,
-     * as AdjustSylSpacingFunctor laid the measure out: a line beginning with the measure, where the first verse never
-     * moves back, takes that room (MuseNote RC239). Each line of verses the measure holds has an entry, 0 where its
-     * first verse did not move; reset at each horizontal layout.
+     * @name The room the measure takes on a line for its first verse in each line of verses
+     * (RecordSylSpacingFunctor::Line), where that verse is the line's first and never moves back (MuseNote RC239):
+     * what the layout gave the measure does not hold it already (AdjustSylSpacingFunctor::RecordSylRooms, MuseNote
+     * RC470). Each line of verses the measure holds has an entry, 0 where its first verse takes none; reset at each
+     * horizontal layout.
      */
     ///@{
-    const std::map<std::tuple<int, bool, int>, int> &GetDrawingSylMoveBacks() const { return m_drawingSylMoveBacks; }
-    void AddDrawingSylLine(const std::tuple<int, bool, int> &line) { m_drawingSylMoveBacks.emplace(line, 0); }
-    void SetDrawingSylMoveBack(const std::tuple<int, bool, int> &line, int moveBack);
-    void ResetDrawingSylMoveBacks() { m_drawingSylMoveBacks.clear(); }
+    const std::map<std::tuple<int, bool, int>, SylRoom> &GetDrawingSylRooms() const { return m_drawingSylRooms; }
+    void AddDrawingSylLine(const std::tuple<int, bool, int> &line) { m_drawingSylRooms.emplace(line, SylRoom()); }
+    void SetDrawingSylRoom(const std::tuple<int, bool, int> &line, const SylRoom &room)
+    {
+        m_drawingSylRooms[line] = room;
+    }
+    void ResetDrawingSylRooms() { m_drawingSylRooms.clear(); }
     ///@}
 
     /**
@@ -492,11 +506,11 @@ protected:
     int m_cachedOverflowRoom;
 
     /**
-     * The move back of the measure's first verses, as laid out (GetDrawingSylMoveBacks), and as cached with the
+     * The room a line takes for the measure's first verses, as laid out (GetDrawingSylRooms), and as cached with the
      * measure's width: the cache lays no verse out (MuseNote RC239)
      */
-    std::map<std::tuple<int, bool, int>, int> m_drawingSylMoveBacks;
-    std::map<std::tuple<int, bool, int>, int> m_cachedSylMoveBacks;
+    std::map<std::tuple<int, bool, int>, SylRoom> m_drawingSylRooms;
+    std::map<std::tuple<int, bool, int>, SylRoom> m_cachedSylRooms;
 
     /**
      * @name Cached labels widths of the system for caching the horizontal layout

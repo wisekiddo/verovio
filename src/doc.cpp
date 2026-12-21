@@ -1268,7 +1268,7 @@ void Doc::LayOutHorizontallyForCastOff(Page *unCastOffPage)
     if (!firstMeasure || !firstMeasure->HasCachedHorizontalLayout()
         || !unCastOffPage->LayOutHorizontallyWithCache(true)) {
         // LogDebug("Performing the horizontal layout");
-        unCastOffPage->LayOutHorizontally();
+        unCastOffPage->LayOutHorizontally(true);
         unCastOffPage->LayOutHorizontallyWithCache();
     }
 }

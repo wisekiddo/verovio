@@ -61,6 +61,9 @@ public:
      */
     int AdjustPosition(int &overlap, int freeSpace, const Doc *doc);
 
+    /** The furthest a verse moves back into the free space before it */
+    static int GetMaxMoveBack(const Doc *doc);
+
     //----------//
     // Functors //
     //----------//
