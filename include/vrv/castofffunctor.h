@@ -159,6 +159,15 @@ private:
     void CountOverflowRoom(System *system);
 
     /**
+     * A line ending, as every line ends, where the line breaker breaks it, at a smart break or at a text division: with
+     * the change before the next line's first measure, cautionary, as given (MuseNote RC216), the room past its last
+     * barline that its harms take (MuseNote RC231), the room its first syllables take (MuseNote RC239) and its control
+     * events', as far as it has room (MuseNote RC240), counted with its widths for the spacing estimate (MuseNote
+     * RC452, RC454).
+     */
+    void CountLineEnd(System *line, int changeWidth);
+
+    /**
      * What a staff draws in the scoreDef alignments of a line's start (its clef and key, and a meter where its draw
      * flags set one), or of a change within a line or at its end (what its draw flags set) (MuseNote RC216).
      */
@@ -204,7 +213,8 @@ private:
     // The current system
     System *m_currentSystem;
     // The cumulated shift (m_drawingXRel of the first measure of the current system), the first line's too (MuseNote
-    // RC453: it was -labels, before the first line's labels, which its start counts)
+    // RC453: it was -labels, before the first line's labels, which its start counts), and a line's a smart break or a
+    // text division begins (MuseNote RC452, RC454: it was where the line before ended, or that line's shift)
     int m_shift;
     // The system width
     int m_systemWidth;
@@ -232,6 +242,9 @@ private:
     // line they join: the line is read as holding it, as it held it when the break was put in it at once (MuseNote
     // RC444)
     System *m_waitingSbSystem;
+    // A line a smart break or a text division ended, counted as ended when the next line's first measure comes, which
+    // the change before it is known by, as a line the line breaker ends there is (MuseNote RC452, RC454)
+    System *m_endedLine;
     // Indicates to smartly use encoded system breaks
     bool m_smart;
     // The leftover system (last system with only one measure)
