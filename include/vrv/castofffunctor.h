@@ -10,6 +10,7 @@
 
 #include <array>
 #include <map>
+#include <utility>
 
 #include "functor.h"
 #include "scoredef.h"
@@ -166,6 +167,36 @@ private:
      * RC452, RC454).
      */
     void CountLineEnd(System *line, int changeWidth);
+
+    /**
+     * The width of a line ending with [measure], as the line breaker counts it: its measures on the one-line layout
+     * from its first ([shift]) to [measure], with its start ([startWidth]), and what a line ending with [measure] ends
+     * with: the change after it, cautionary (MuseNote RC216), the room past its last barline that its harms take, the
+     * harms of the line held in [line] (none where NULL) and of the measures held included (MuseNote RC231), and its
+     * control events' (MuseNote RC240); and the room its first syllables take (MuseNote RC239). One count for every
+     * place a line ends: where the line breaker breaks it, where the measures held begin one, where the score breaks
+     * after them (MuseNote RC444).
+     */
+    int CalcLineWidth(const System *line, int startWidth, int shift, Measure *measure) const;
+
+    /**
+     * The first and the last of the measures held, as their places among the pending elements; -1 where none is held.
+     */
+    std::pair<int, int> FindHeld() const;
+
+    /**
+     * Whether the measures held, the last of them [lastHeld], fit the current line, ending it: a line taking more
+     * measures, and holding one (MuseNote RC444).
+     */
+    bool HeldFitLine(Measure *lastHeld) const;
+
+    /**
+     * The pending elements placed where the score breaks after them (a break the engine takes, a text division), in
+     * their order: on the current line where [fitLine]; else the measures held begin a line of their own, with what
+     * waits with them, as the line breaker begins a line with them. No measure comes after them on their side of the
+     * break for them to begin a line with (MuseNote RC444, W393, W395).
+     */
+    void PlacePendingAtBreak(bool fitLine);
 
     /**
      * What a staff draws in the scoreDef alignments of a line's start (its clef and key, and a meter where its draw

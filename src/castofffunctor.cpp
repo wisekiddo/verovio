@@ -79,6 +79,16 @@ bool IsEncodedLine(const System *system, bool usePages)
 
 FunctorCode CastOffSystemsFunctor::VisitDiv(Div *div)
 {
+    // What the score holds before the division is placed before it, in its order: measures held to begin a line with
+    // the next measure, which none follows before the division, end a line as the score's last measure ends one, the
+    // current line where they fit it, else their own, and what waits, with them or alone, goes with them. Left
+    // waiting, all were drawn and written after the division (MuseNote RC444, W393)
+    if (!m_pendingElements.empty()) {
+        const int lastHeld = this->FindHeld().second;
+        this->PlacePendingAtBreak(
+            (lastHeld < 0) || this->HeldFitLine(vrv_cast<Measure *>(m_pendingElements.at(lastHeld))));
+    }
+
     // If we have a previous a Measure or a Div in the System, add a new one
     if ((m_currentSystem->GetChildCount(MEASURE) > 0) || (m_currentSystem->GetChildCount(DIV)) > 0) {
         // A line holding a measure ends here, as a line ends at a system break: counted as ended when the next line's
@@ -153,7 +163,6 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
 {
     const bool hasCache = measure->HasCachedHorizontalLayout();
     int overflow = hasCache ? measure->GetCachedOverflow() : measure->GetDrawingOverflow();
-    int width = hasCache ? measure->GetCachedWidth() : measure->GetWidth();
     int drawingXRel = measure->GetDrawingXRel();
     // How far right the measure's harms reach on the one-line layout, for each line it is counted in (MuseNote RC231)
     const int harmReach = hasCache ? measure->GetCachedHarmReach() : measure->GetDrawingHarmReach();
@@ -189,13 +198,7 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
     }
     else {
         // The measures held so far, the first and the last of them
-        int firstHeld = -1;
-        int lastHeld = -1;
-        for (int i = 0; i < (int)m_pendingElements.size(); ++i) {
-            if (!m_pendingElements.at(i)->Is(MEASURE)) continue;
-            if (firstHeld < 0) firstHeld = i;
-            lastHeld = i;
-        }
+        const auto [firstHeld, lastHeld] = this->FindHeld();
         // A line a smart break or a text division ended, counted as ended now that the next line's first measure
         // comes, as a line ending before this measure is: with the change before it, before the first measure held
         // where one is (MuseNote RC452, RC454, W390, W392)
@@ -219,12 +222,8 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
         // The measures held and this one must fit a line together, the line beginning with them (MuseNote RC214),
         // whether this one is held too or not (MuseNote RC214, W218)
         const bool heldFit = (firstHeld < 0)
-            || (drawingXRel + width + m_heldLineStartWidth
-                    - vrv_cast<const Measure *>(m_pendingElements.at(firstHeld))->GetCachedXRel()
-                    + this->CalcCautionaryWidth(measure)
-                    + this->CalcHarmEndWidth(this->CalcHarmRight(NULL, true, measure), measure)
-                    + this->CalcOverflowRoom(this->CalcHarmRight(NULL, true, measure), measure, VRV_UNSET)
-                    + this->CalcSylRoom(NULL, true, measure)
+            || (this->CalcLineWidth(NULL, m_heldLineStartWidth,
+                    vrv_cast<const Measure *>(m_pendingElements.at(firstHeld))->GetCachedXRel(), measure)
                 <= m_systemWidth);
         // We have overflowing content (dir, dynam, tempo) larger than 5 units: it is held to begin a line with the
         // next measure, so it is not the content's last, which the one-line layout makes no room for (MuseNote RC240);
@@ -254,11 +253,7 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
         // syllables take (MuseNote RC239); and where this measure, held, could not begin a line with the measures held
         // before it (MuseNote RC214, W218)
         else if (lineEnded || !lineHoldsMeasure || (held && !heldFit)
-            || (drawingXRel + width + m_currentScoreDefWidth - m_shift + this->CalcCautionaryWidth(measure)
-                    + this->CalcHarmEndWidth(this->CalcHarmRight(m_currentSystem, true, measure), measure)
-                    + this->CalcOverflowRoom(this->CalcHarmRight(m_currentSystem, true, measure), measure, VRV_UNSET)
-                    + this->CalcSylRoom(m_currentSystem, true, measure)
-                > m_systemWidth)) {
+            || (this->CalcLineWidth(m_currentSystem, m_currentScoreDefWidth, m_shift, measure) > m_systemWidth)) {
             // The line closing here ends with the change before the next line's first measure, cautionary (MuseNote
             // RC216), the first measure held's where one is; a line a break or a division ended is counted so above
             if (lineHoldsMeasure && !lineEnded) {
@@ -344,25 +339,34 @@ FunctorCode CastOffSystemsFunctor::VisitPageMilestone(PageMilestoneEnd *pageMile
 
 FunctorCode CastOffSystemsFunctor::VisitSb(Sb *sb)
 {
-    if (m_smart) {
-        // Get the last measure of the currentSystem: none after a system break that waits there, its last element as it
-        // was when the break was put in it at once (MuseNote RC444)
-        Measure *measure = (m_waitingSbSystem == m_currentSystem)
-            ? NULL
+    // None is judged after a system break that waits in the current line: as it was when the break was put in it at
+    // once, the line's last element is no measure (MuseNote RC444)
+    if (m_smart && (m_waitingSbSystem != m_currentSystem)) {
+        // The line the break ends, measured as the line breaker counts it (VisitMeasure): its measures on the one-line
+        // layout from its first (m_shift), with its start, the first line's labels (MuseNote RC453), a later line's
+        // clefs, keys and abbreviated labels. It was measured from the measure's drawing x, which a line's x holds,
+        // against a shift on the one-line layout (MuseNote RC452). It ends with the current line's last element where
+        // that is a measure; with the measures held where some are, the score breaking after them: on the current line
+        // where they fit it, else on a line of their own, as at the score's end and at a text division (MuseNote RC444,
+        // W395). Measured without them, the line ended before them, and they began the next line
+        const auto [firstHeld, lastHeld] = this->FindHeld();
+        Measure *measure = (lastHeld >= 0)
+            ? vrv_cast<Measure *>(m_pendingElements.at(lastHeld))
             : dynamic_cast<Measure *>(m_currentSystem->GetChild(m_currentSystem->GetChildCount() - 1));
+        const bool heldFitLine = (lastHeld >= 0) && this->HeldFitLine(measure);
         if (measure != NULL) {
-            // The line measured as the line breaker counts it (VisitMeasure): its measures on the one-line layout from
-            // its first (m_shift), with its start, the first line's labels (MuseNote RC453), a later line's clefs, keys
-            // and abbreviated labels. It was measured from the measure's drawing x, which a line's x holds, against a
-            // shift on the one-line layout (MuseNote RC452)
             const int width = measure->HasCachedHorizontalLayout() ? measure->GetCachedWidth() : measure->GetWidth();
-            const int lineWidth = m_currentScoreDefWidth + measure->GetDrawingXRel() + width - m_shift;
+            const int lineWidth = ((lastHeld >= 0) && !heldFitLine)
+                ? m_heldLineStartWidth + measure->GetDrawingXRel() + width
+                    - vrv_cast<const Measure *>(m_pendingElements.at(firstHeld))->GetCachedXRel()
+                : m_currentScoreDefWidth + measure->GetDrawingXRel() + width - m_shift;
             double smartSbThresh = m_doc->GetOptions()->m_breaksSmartSb.GetValue();
             if (lineWidth > m_systemWidth * smartSbThresh) {
-                // Use this system break: the line ends here, counted as ended when the next line's first measure comes,
-                // which makes the next line and begins it as the line breaker does (VisitMeasure, MuseNote RC452,
-                // W390). Made here, the next line held nothing where no measure came: below the score's last line
-                // (MuseNote RC455, W394)
+                // Use this system break: the measures held, and what waits with them, end the line it ends
+                if (lastHeld >= 0) this->PlacePendingAtBreak(heldFitLine);
+                // The line ends here, counted as ended when the next line's first measure comes, which makes the next
+                // line and begins it as the line breaker does (VisitMeasure, MuseNote RC452, W390). Made here, the next
+                // line held nothing where no measure came: below the score's last line (MuseNote RC455, W394)
                 m_endedLine = m_currentSystem;
                 m_currentLineEnded = true;
             }
@@ -867,6 +871,57 @@ void CastOffSystemsFunctor::ApplyMeasure(ScoreDef &scoreDef, Measure *measure) c
     }
     // The change before the measure is drawn there, as ScoreDefSetCurrentFunctor::VisitMeasure clears it
     scoreDef.SetRedrawFlags(StaffDefRedrawFlags::FORCE_REDRAW);
+}
+
+int CastOffSystemsFunctor::CalcLineWidth(const System *line, int startWidth, int shift, Measure *measure) const
+{
+    const int width = measure->HasCachedHorizontalLayout() ? measure->GetCachedWidth() : measure->GetWidth();
+    const int harmRight = this->CalcHarmRight(line, true, measure);
+    return measure->GetDrawingXRel() + width + startWidth - shift + this->CalcCautionaryWidth(measure)
+        + this->CalcHarmEndWidth(harmRight, measure) + this->CalcOverflowRoom(harmRight, measure, VRV_UNSET)
+        + this->CalcSylRoom(line, true, measure);
+}
+
+std::pair<int, int> CastOffSystemsFunctor::FindHeld() const
+{
+    int firstHeld = -1;
+    int lastHeld = -1;
+    for (int i = 0; i < (int)m_pendingElements.size(); ++i) {
+        if (!m_pendingElements.at(i)->Is(MEASURE)) continue;
+        if (firstHeld < 0) firstHeld = i;
+        lastHeld = i;
+    }
+    return { firstHeld, lastHeld };
+}
+
+bool CastOffSystemsFunctor::HeldFitLine(Measure *lastHeld) const
+{
+    return !m_currentLineEnded && (m_currentSystem->GetChildCount(MEASURE) > 0)
+        && (this->CalcLineWidth(m_currentSystem, m_currentScoreDefWidth, m_shift, lastHeld) <= m_systemWidth);
+}
+
+void CastOffSystemsFunctor::PlacePendingAtBreak(bool fitLine)
+{
+    if (!fitLine) {
+        const int firstHeld = this->FindHeld().first;
+        assert(firstHeld >= 0);
+        // The line closing before them ends with the change before the first measure held, cautionary (MuseNote
+        // RC216); one a break or a division ended was counted when the first of them came (VisitMeasure)
+        if (!m_currentLineEnded && (m_currentSystem->GetChildCount(MEASURE) > 0)) {
+            this->CountLineEnd(m_currentSystem, m_heldCautionaryWidth);
+        }
+        m_currentSystem = new System();
+        m_currentScoreDefWidth = m_heldLineStartWidth;
+        m_currentSystem->m_castOffScoreDefWidth = m_currentScoreDefWidth;
+        m_page->AddChild(m_currentSystem);
+        m_shift = vrv_cast<const Measure *>(m_pendingElements.at(firstHeld))->GetCachedXRel();
+        m_currentLineEnded = false;
+    }
+    for (Object *pendingElement : m_pendingElements) {
+        m_currentSystem->AddChild(pendingElement);
+    }
+    m_pendingElements.clear();
+    m_waitingSbSystem = NULL;
 }
 
 FunctorCode CastOffSystemsFunctor::VisitSystemEnd(System *system)
