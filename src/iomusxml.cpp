@@ -1210,6 +1210,23 @@ std::string MusicXmlInput::GetWordsOrDynamicsText(const pugi::xml_node node) con
     return std::string();
 }
 
+namespace {
+    /**
+     * An element this reader builds where 6.2.0's built none: its id is [owner]'s with [name], and it takes no place in
+     * the sequence the other ids come from. MuseNote's marks and takes name notes by the ids of that sequence, and one
+     * element more would give every later note another's id (MuseNote RC473). One that is built no more leaves its id
+     * untaken (Object::GenerateHashID), for the same reason.
+     */
+    template <class T> T *NewBesideSequence(const Object *owner, const std::string &name)
+    {
+        const uint32_t counter = Object::GetIDCounter();
+        T *element = new T();
+        Object::SetIDCounter(counter);
+        element->SetID(owner->GetID() + "-" + name);
+        return element;
+    }
+} // namespace
+
 void MusicXmlInput::TextRendition(const pugi::xpath_node_set words, ControlElement *element) const
 {
     for (pugi::xpath_node_set::const_iterator it = words.begin(); it != words.end(); ++it) {
@@ -1235,11 +1252,19 @@ void MusicXmlInput::TextRendition(const pugi::xpath_node_set words, ControlEleme
             element->AddChild(symbol);
             continue;
         }
-        else if (textNode.attribute("xml:lang") || textNode.attribute("xml:space") || textNode.attribute("color")
-            || textNode.attribute("halign") || textNode.attribute("justify") || textNode.attribute("font-family")
-            || textNode.attribute("font-style") || textNode.attribute("font-weight")
-            || textNode.attribute("enclosure")) {
-            Rend *rend = new Rend();
+        // 6.2.0 built a rend for words with one of these attributes, or with any sound but a dynamics' or a tempo's:
+        // one built for other words takes no id of the sequence (MuseNote RC473)
+        const bool styled = textNode.attribute("xml:lang") || textNode.attribute("xml:space")
+            || textNode.attribute("color") || textNode.attribute("halign") || textNode.attribute("font-family")
+            || textNode.attribute("font-style") || textNode.attribute("font-weight") || textNode.attribute("enclosure");
+        const bool hadRend
+            = styled || (soundNode && !(soundNode.attribute("dynamics") || soundNode.attribute("tempo")));
+        const auto newRend = [element, hadRend]() {
+            return hadRend ? new Rend()
+                           : NewBesideSequence<Rend>(element, "words" + std::to_string(element->GetChildCount() + 1));
+        };
+        if (styled || textNode.attribute("justify")) {
+            Rend *rend = newRend();
             rend->SetLang(textNode.attribute("xml:lang").as_string());
             rend->SetColor(textColor);
             // (its halign, or its justify where it has none: the justify was not read, MuseNote RC439)
@@ -1260,10 +1285,13 @@ void MusicXmlInput::TextRendition(const pugi::xpath_node_set words, ControlEleme
         // no jump (an empty one, or one that only says where they take effect, as MuseNote's MusicXML export writes
         // for words drawn away from it) were drawn ending at their place, over the bar before. MuseNote RC426.)
         else if (SoundSaysJump(soundNode)) {
-            Rend *rend = new Rend();
+            Rend *rend = newRend();
             rend->SetHalign(HORIZONTALALIGNMENT_right);
             element->AddChild(rend);
             textParent = rend;
+        }
+        else if (hadRend) {
+            Object::GenerateHashID();
         }
         // Whitespace line breaks are significant in MusicXML => split into lines
         std::stringstream sstream(textStr);
@@ -5362,7 +5390,10 @@ void MusicXmlInput::MarkJumpsOfSound(
     for (const std::string kind : { "dacapo", "dalsegno", "tocoda", "fine", "segno", "coda" }) {
         if (!sound.attribute(kind.c_str()) || (kind == carried)) continue;
         if ((kind == "dacapo") && !HasAttributeWithValue(sound, "dacapo", "yes")) continue;
-        Dir *dir = new Dir();
+        // (a segno or coda of a sound alone is built since RC412: RC473)
+        const bool isTarget = (kind == "segno") || (kind == "coda");
+        Dir *dir = isTarget ? NewBesideSequence<Dir>(measure, kind + std::to_string(m_controlElements.size() + 1))
+                            : new Dir();
         dir->SetTstamp(tstamp);
         dir->SetType(kind);
         this->KeepWhatTheSoundSays(dir, sound, kind);
@@ -5553,7 +5584,7 @@ void MusicXmlInput::AlignJumpWordsAtBarEnd()
             first->SetHalign(HORIZONTALALIGNMENT_right);
             continue;
         }
-        Rend *rend = new Rend();
+        Rend *rend = NewBesideSequence<Rend>(dir, "words");
         rend->SetHalign(HORIZONTALALIGNMENT_right);
         rend->MoveChildrenFrom(dir, -1, true);
         dir->ClearRelinquishedChildren();
