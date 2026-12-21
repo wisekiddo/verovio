@@ -177,12 +177,18 @@ FunctorCode AdjustFloatingPositionersFunctor::VisitStaffAlignment(StaffAlignment
             if (m_classId == HAIRPIN) continue;
         }
 
-        // Find all the overflowing elements from the staff that overlap horizontally
-        for (BoundingBox *bbox : overflowBoxes) {
-            if ((m_classId == PEDAL) && IsChainedPedalLine(positioner, bbox)) continue;
-            if (positioner->HasHorizontalOverlapWith(bbox, drawingUnit)) {
-                // update the yRel accordingly
-                positioner->CalcDrawingYRel(m_doc, staffAlignment, bbox);
+        // Find all the overflowing elements from the staff that overlap horizontally. Moved past one, the positioner
+        // can land on one it was clear of before: again over all of them until it moves no more (it only moves away
+        // from the staff, past each, so this ends)
+        int stackedYRel = VRV_UNSET;
+        while (positioner->GetDrawingYRel() != stackedYRel) {
+            stackedYRel = positioner->GetDrawingYRel();
+            for (BoundingBox *bbox : overflowBoxes) {
+                if ((m_classId == PEDAL) && IsChainedPedalLine(positioner, bbox)) continue;
+                if (positioner->HasHorizontalOverlapWith(bbox, drawingUnit)) {
+                    // update the yRel accordingly
+                    positioner->CalcDrawingYRel(m_doc, staffAlignment, bbox);
+                }
             }
         }
 
