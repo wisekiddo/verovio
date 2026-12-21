@@ -69,6 +69,25 @@ private:
 };
 
 /**
+ * What an order of play is told as it is walked (ExpansionMap::Walk), in the order of play: each order (an
+ * <expansion>) as it begins and as it ends, an order named in another walked in its place, and each part it plays
+ */
+class OrderOfPlayVisitor {
+public:
+    virtual ~OrderOfPlayVisitor() = default;
+    /** [expansion] begins, its parts looked for in [scope]: false passes it over */
+    virtual bool Begin(Expansion *expansion, Object *scope) = 0;
+    /**
+     * [part] (a section, an ending, a measure or an editorial element), named by the order begun in [scope], is played
+     */
+    virtual void Play(Object *part, Object *scope) = 0;
+    /** [expansion], begun in [scope], ends */
+    virtual void End(Expansion *expansion, Object *scope) = 0;
+    /** Whether the walk goes on: nothing more is played once this is false (each order begun still ends) */
+    virtual bool GoesOn() const { return true; }
+};
+
+/**
  * What an order of play is worked out from: the score as a run of parts, each a plain section or an ending, with what
  * its barlines and marks say (where a repeat starts and how often it is played, an ending's number, a jump, a fine,
  * the labels a jump names). Every reader that works out an order gives it in this form to WriteOrderOfPlay.
@@ -211,9 +230,13 @@ typedef std::vector<std::pair<SectionInfo, std::vector<Measure *>>> Sections;
 
 /**
  * The order of play of [sections]: repeats, endings in the passes their numbers name, jumps (da capo, dal segno, to
- * coda) and fine. The one rule of the engine, for every format: each part's m_target is the element named in the
- * order. Counts its visits in the parts.
+ * coda) and fine. The one rule of the engine, for every format: each part by its place in [sections], as often as it
+ * is played, and no more of it than OrderOfPlay follows. Counts its visits in the parts. [says] logs a jump whose
+ * target is not found.
  */
+std::vector<size_t> OrderOfPlayOf(play::Sections &sections, bool says);
+
+/** The order of play of [sections] (OrderOfPlayOf), each part named by its m_target */
 xsdAnyURI_List WriteOrderOfPlay(play::Sections &sections);
 
 /**
@@ -226,6 +249,13 @@ xsdAnyURI_List WriteOrderOfPlay(play::Sections &sections);
  */
 void WriteOrderOfPlayFor(Score *score, const std::map<const Measure *, int> &repeatTimes,
     const std::vector<std::pair<const Measure *, const Measure *>> &playlist);
+
+/**
+ * The measures of [score] in the order the engine plays a score with no order of its own in (WriteOrderOfPlayFor with
+ * no repeat count and no playlist, as Doc::ExpandExpansions writes it before it plays one), written nowhere: none
+ * where nothing in it says more than "once through", or no order can be worked out (MuseNote RC306)
+ */
+std::vector<const Measure *> MeasuresInOrderOfPlay(Score *score);
 
 /** The numbers and ranges in a list like "1, 2", "1.2." or "1-3" (an ending's passes, the times a jump is taken) */
 std::list<int> parseInts(const std::string &str);
@@ -272,10 +302,34 @@ public:
     bool HasExpansionMap();
 
     /**
-     * Expand expansion recursively
+     * Expand expansion recursively: its order is walked (Walk), and each part it plays put in its place (MuseNote
+     * RC306)
      */
     Object *Expand(Expansion *expansion, std::set<std::string> &existingList, Object *prevSection,
         xsdAnyURI_List &deletionList, bool deleteList);
+
+    /**
+     * The measures [expansion] plays, in its order of play (each part's in score order), by the walk Expand follows:
+     * none where they are more than can be followed. The ids must be recorded (RecordWrittenIds). (MuseNote RC306)
+     */
+    std::vector<const Measure *> MeasuresPlayed(Expansion *expansion);
+
+    /**
+     * How a score drawn as written is played on from each of its measures (MuseNote RC306), by [plays], each an order
+     * of play's measures as played: each of [written]'s place in the score as written, and the furthest place the
+     * play goes on to from it, crossing every barline between as written, from the measure before it straight into
+     * the one after. Made anew each time; Reset clears it
+     */
+    void RecordPlayedOn(
+        const std::vector<const Measure *> &written, const std::vector<std::vector<const Measure *>> &plays);
+
+    /**
+     * Whether the play goes on from [from] to [to] through every measure written between them: each barline between
+     * them is one the play crosses (RecordPlayedOn. MuseNote RC306). True where nothing is recorded (a score with no
+     * order of its own, or one that is more than can be followed), where either is never played, and where [to] is
+     * not written after [from]
+     */
+    bool IsPlayedOnTo(const Measure *from, const Measure *to) const;
 
     /**
      * The objects of the document under [root] as written, by their ids, for Expand to find what an order names;
@@ -358,13 +412,25 @@ public:
     ///@}
 
 private:
+    /** What Expand does with each step of the walk */
+    class Copier;
+
+    /**
+     * Walks the order of play [expansion]: [visitor] is told it, and each part it plays, in the order of play. An
+     * order named in it is walked in its place. A reference that names nothing, or nothing played, an order that
+     * names itself or one it is in, and an order that names no part, are passed over; [says] logs them. The ids must
+     * be recorded (RecordWrittenIds). (Expand's own walk: the copy took each part as it went. MuseNote RC306)
+     */
+    void Walk(Expansion *expansion, OrderOfPlayVisitor &visitor, bool says);
+
     bool UpdateIDs(Object *object);
 
     void GetIDList(Object *object, std::vector<std::string> &idList);
 
     void GeneratePredictableIDs(Object *source, Object *target);
-    /** What parent->FindDescendantByID(id) finds, from the ids recorded where they say (MuseNote RC93) */
-    Object *FindWritten(Object *parent, const std::string &id);
+    /** What parent->FindDescendantByID(id) finds, from the ids recorded where they say (MuseNote RC93); [says] logs an
+     * id held twice */
+    Object *FindWritten(Object *parent, const std::string &id, bool says);
     /** [object] and what it holds, made by Expand, recorded with the document's ids while they are */
     void RecordMade(Object *object);
     /** Where [part] is placed after [previous], what of its own score definitions differs from those in effect there
@@ -401,6 +467,9 @@ private:
     bool m_isRefused = false;
     /** The expansions that Expand is in, outermost first, but for the one it expands now */
     std::vector<const Expansion *> m_expanding;
+    /** How the score as drawn is played on from each measure (RecordPlayedOn): by its id, its place in the score as
+     * written and the furthest place the play goes on to from it (-1: never played). MuseNote RC306 */
+    std::map<std::string, std::pair<int, int>> m_playedOn;
 };
 
 } // namespace vrv

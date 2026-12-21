@@ -1716,6 +1716,38 @@ static bool CountForOrder(const Expansion *expansion, uint64_t times,
     return true;
 }
 
+void Doc::RecordPlayedOn()
+{
+    // The orders ExpandExpansions follows: the one named, or each score's own, or, for a score with none, the one the
+    // rule writes for it (GenerateExpansionFor), worked out here and written nowhere: the score stays as it is read
+    std::vector<std::vector<const Measure *>> plays;
+    m_expansionMap.RecordWrittenIds(this);
+    const std::string expansionId = this->GetOptions()->m_expand.GetValue();
+    if (!expansionId.empty()) {
+        Expansion *named = dynamic_cast<Expansion *>(this->FindDescendantByID(expansionId));
+        if (named) plays.push_back(m_expansionMap.MeasuresPlayed(named));
+    }
+    else {
+        bool hasOrder = false;
+        for (Object *object : this->FindAllDescendantsByType(SCORE)) {
+            Score *score = vrv_cast<Score *>(object);
+            assert(score);
+            Expansion *own = dynamic_cast<Expansion *>(score->FindDescendantByType(EXPANSION));
+            plays.push_back(own ? m_expansionMap.MeasuresPlayed(own) : MeasuresInOrderOfPlay(score));
+            hasOrder = hasOrder || own || !plays.back().empty();
+        }
+        // (one that stands in no score: the first in the document, as ExpandExpansions follows it)
+        Expansion *first = hasOrder ? NULL : dynamic_cast<Expansion *>(this->FindDescendantByType(EXPANSION));
+        if (first) plays.push_back(m_expansionMap.MeasuresPlayed(first));
+    }
+    m_expansionMap.ClearWrittenIds();
+    std::vector<const Measure *> written;
+    for (const Object *measure : this->FindAllDescendantsByType(MEASURE)) {
+        written.push_back(vrv_cast<const Measure *>(measure));
+    }
+    m_expansionMap.RecordPlayedOn(written, plays);
+}
+
 void Doc::ExpandExpansions()
 {
     // Passing this argument does not do anything
@@ -1741,8 +1773,12 @@ void Doc::ExpandExpansions()
     static std::vector<FileFormat> valid = { MIDI, TIMEMAP, EXPANSIONMAP };
     bool expandInputFormat = (std::find(valid.begin(), valid.end(), m_options->GetOutputTo()) != valid.end());
 
-    // Nothing to expand if the input format does not requires it and it is not forced
-    if (!expandInputFormat && !this->GetOptions()->m_expandAlways.GetValue()) return;
+    // Nothing to expand if the input format does not requires it and it is not forced: the score is drawn as it is
+    // written, and how it is played on from each measure is recorded for the drawing (MuseNote RC306)
+    if (!expandInputFormat && !this->GetOptions()->m_expandAlways.GetValue()) {
+        this->RecordPlayedOn();
+        return;
+    }
 
     std::string expansionId = this->GetOptions()->m_expand.GetValue();
     bool expandSelected = (!expansionId.empty());

@@ -81,6 +81,7 @@ void ExpansionMap::Reset()
     m_groups.clear();
     m_isProcessed = false;
     m_isRefused = false;
+    m_playedOn.clear();
     this->ClearWrittenContexts();
 }
 
@@ -196,14 +197,14 @@ void ExpansionMap::RecordMade(Object *object)
     for (Object *child : object->GetChildren()) this->RecordMade(child);
 }
 
-Object *ExpansionMap::FindWritten(Object *parent, const std::string &id)
+Object *ExpansionMap::FindWritten(Object *parent, const std::string &id, bool says)
 {
     // No object has it: nothing is found (every object of the document is recorded, and every one Expand makes)
     const auto written = m_writtenIds.find(id);
     if (written == m_writtenIds.end()) return NULL;
     // One object has it, which a walk of what is shown met: found where it stands under [parent]. (An id held twice,
     // which no document should do, one under something hidden, or one Expand made: looked for as before)
-    if ((written->second.size() > 1) && m_idsHeldTwice.insert(id).second) {
+    if (says && (written->second.size() > 1) && m_idsHeldTwice.insert(id).second) {
         LogWarning("ExpansionMap::Expand: the id '%s' is held by %d elements", id.c_str(), (int)written->second.size());
     }
     const auto shown = m_shownIds.find(id);
@@ -333,41 +334,55 @@ void ExpansionMap::RestateWrittenContext(Object *previous, Object *part)
     }
 }
 
-Object *ExpansionMap::Expand(Expansion *expansion, std::set<std::string> &existingList, Object *prevSect,
-    xsdAnyURI_List &deletionList, bool deleteList = false)
+//----------------------------------------------------------------------------
+// ExpansionMap::Copier
+//----------------------------------------------------------------------------
+
+/**
+ * What Expand does with each step of the walk (Walk): where an order's scope was played already, a new container for
+ * what it plays, and each part it plays put in its place: the part itself, moved there, or a copy. Once the order it
+ * began with ends, what was not played is removed, where it is asked to be. (The walk and the copy were one function:
+ * MuseNote RC306)
+ */
+class ExpansionMap::Copier : public OrderOfPlayVisitor {
+public:
+    Copier(ExpansionMap &map, std::set<std::string> &existingList, Object *prevSect, xsdAnyURI_List &deletionList,
+        bool deleteList)
+        : m_prevSect(prevSect)
+        , m_map(map)
+        , m_existingList(existingList)
+        , m_deletionList(deletionList)
+        , m_deleteList(deleteList)
+    {
+    }
+
+    bool Begin(Expansion *expansion, Object *parent) override;
+    void Play(Object *currSect, Object *parent) override;
+    void End(Expansion *expansion, Object *parent) override;
+
+    /** What was played last */
+    Object *m_prevSect;
+
+private:
+    ExpansionMap &m_map;
+    /** The xml:id strings of elements already in the document */
+    std::set<std::string> &m_existingList;
+    /** The xml:id strings of elements not cloned, to be deleted at the end */
+    xsdAnyURI_List &m_deletionList;
+    const bool m_deleteList;
+    /** Where each order begun puts what it plays: the container made for it, or none (where it stands) */
+    std::vector<Object *> m_insertHere;
+};
+
+bool ExpansionMap::Copier::Begin(Expansion *expansion, Object *parent)
 {
-    assert(expansion);
-    Object *parent = expansion->GetParent();
-    assert(parent);
-
-    xsdAnyURI_List expansionPlist = expansion->GetPlist();
-    if (expansionPlist.empty()) {
-        LogWarning("ExpansionMap::Expand: Expansion element %s has empty @plist. Nothing expanded.",
-            expansion->GetID().c_str());
-        return prevSect;
-    }
-
-    // The order's scope: its parent, or, where that is an editorial element holding none of the parts it names (an
-    // <orig> or <reg> of a <choice> of orders: Humdrum's alternative lists), the nearest ancestor that holds them. (Its
-    // parts were looked for under the <orig>, and stand beside the <choice>: the order was not followed, and the score
-    // played its bars once. MuseNote RC98)
-    const auto holdsANamedPart = [this, &expansionPlist](Object *scope) {
-        for (const std::string &ref : expansionPlist) {
-            if (this->FindWritten(scope, (ref.rfind("#", 0) == 0) ? ref.substr(1) : ref)) return true;
-        }
-        return false;
-    };
-    while (parent->IsEditorialElement() && parent->GetParent() && !holdsANamedPart(parent)) {
-        parent = parent->GetParent();
-    }
-
-    assert(prevSect);
-    assert(prevSect->GetParent());
+    assert(m_prevSect);
+    assert(m_prevSect->GetParent());
 
     Object *insertHere = nullptr; // cloned parent container
 
     // If expansion parent already exists, create a new empty such element
-    if (existingList.contains(parent->GetID())) {
+    if (m_existingList.contains(parent->GetID())) {
         Object *newContainer;
         // check type of expansion parent
         if (parent->Is(SECTION)) {
@@ -385,49 +400,206 @@ Object *ExpansionMap::Expand(Expansion *expansion, std::set<std::string> &existi
         else {
             LogWarning(
                 "ExpansionMap::Expand: Expansion element %s has unsupported parent type.", expansion->GetID().c_str());
-            return prevSect;
+            return false;
         }
 
         assert(parent->GetParent());
         // The part of the parent's parent that prevSect stands in, by prevSect's ancestors. (GetDirectChild searched
         // all of the parent's parent first, which grows with every copy: MuseNote RC93)
-        Object *referenceChild = prevSect;
+        Object *referenceChild = m_prevSect;
         while (referenceChild && (referenceChild->GetParent() != parent->GetParent())) {
             referenceChild = referenceChild->GetParent();
         }
         assert(referenceChild);
         parent->GetParent()->InsertAfter(referenceChild, newContainer);
-        GeneratePredictableIDs(parent, newContainer);
+        m_map.GeneratePredictableIDs(parent, newContainer);
         // A copy of the container, recorded as each copy of a part is: the next is named after it, and it leads back
         // to the container as written. (Its name counted the copies recorded, which it was never one of: every new
         // container of a part was named the same, 30 sections "R-rend2" in an order four levels deep. MuseNote RC204)
-        this->AddExpandedIDToExpansionMap(parent->GetID(), newContainer->GetID());
-        this->RecordMade(newContainer);
+        m_map.AddExpandedIDToExpansionMap(parent->GetID(), newContainer->GetID());
+        m_map.RecordMade(newContainer);
         LogDebug("Creating new container <%s> for expansion element %s", newContainer->GetClassName().c_str(),
             newContainer->GetID().c_str());
 
         insertHere = newContainer;
     }
     else {
-        existingList.insert(parent->GetID());
+        m_existingList.insert(parent->GetID());
     }
 
     // find and add all relevant (and new) expansion sibling ids to deletionList
     for (Object *siblings : parent->GetChildren()) {
         if (siblings->Is({ SECTION, ENDING, LEM, RDG })
-            && std::count(deletionList.begin(), deletionList.end(), siblings->GetID()) == 0) {
-            deletionList.push_back(siblings->GetID());
+            && std::count(m_deletionList.begin(), m_deletionList.end(), siblings->GetID()) == 0) {
+            m_deletionList.push_back(siblings->GetID());
         }
     }
 
+    m_insertHere.push_back(insertHere);
+    return true;
+}
+
+void ExpansionMap::Copier::Play(Object *currSect, Object *parent)
+{
+    const std::string id = currSect->GetID();
+    Object *insertHere = m_insertHere.back();
+    // id already in existingList or currSect is not in expansion parent, clone object, update ids, insert it
+    if (m_existingList.contains(id) || (insertHere != NULL && currSect->GetParent() != insertHere)) {
+
+        // clone current section/ending/rdg/lem and rename it, adding -"rend2" for the first repetition etc.
+        Object *clonedObject = currSect->Clone();
+        clonedObject->CloneReset();
+        m_map.GeneratePredictableIDs(currSect, clonedObject);
+
+        // get IDs of old and new sections and add them to m_map
+        std::vector<std::string> oldIds;
+        oldIds.push_back(currSect->GetID());
+        m_map.GetIDList(currSect, oldIds);
+        std::vector<std::string> clonedIds;
+        clonedIds.push_back(clonedObject->GetID());
+        m_map.GetIDList(clonedObject, clonedIds);
+        for (int i = 0; (i < (int)oldIds.size()) && (i < (int)clonedIds.size()); ++i) {
+            m_map.AddExpandedIDToExpansionMap(oldIds.at(i), clonedIds.at(i));
+        }
+
+        // go through cloned objects, find TimePointing/SpanningInterface, PListInterface, LinkingInterface
+        m_map.UpdateIDs(clonedObject);
+        m_map.RecordMade(clonedObject);
+
+        LogDebug("Cloning element in @plist: %s", clonedObject->GetID().c_str());
+
+        if (insertHere != NULL) {
+            insertHere->AddChild(clonedObject); // add to new container, if it exists
+        }
+        else {
+            // after the previous part; where that stands inside an ending this copy is not of, after the
+            // ending (a part of an ending is a section inside it: MuseNote RC62)
+            Object *after = m_prevSect;
+            while (after->GetParent() && after->GetParent()->Is(ENDING)
+                && (after->GetParent() != currSect->GetParent())) {
+                after = after->GetParent();
+            }
+            after->GetParent()->InsertAfter(after, clonedObject); // or add after previous section
+        }
+        // played under its own score definitions (MuseNote RC58)
+        m_map.m_copyOf[clonedObject->GetID()] = currSect->GetID();
+        m_map.RestateWrittenContext(m_prevSect, clonedObject);
+
+        m_prevSect = clonedObject;
+        m_existingList.insert(clonedObject->GetID());
+    }
+    else { // add to existingList, remember previous element, re-order if necessary
+
+        bool moveCurrentElement = false;
+        int prevIdx = m_prevSect->GetIdx();
+        int childCount = m_prevSect->GetParent()->GetChildCount();
+        int currIdx = currSect->GetIdx();
+
+        // check re-order when within same parent
+        if (currSect->GetParent()->GetID() == m_prevSect->GetParent()->GetID()) {
+            // If prevSect has a next element and if it is different than the currSect or has no next element,
+            // move it to after the currSect. What plays nothing (a system or page break, a score definition)
+            // is looked past: the very next element was taken, and a break after prevSect left a
+            // part written ahead of its turn where it stands, played out of the order (MuseNote RC139)
+            Object *nextElement = NULL;
+            for (int i = prevIdx + 1; (i < childCount) && !nextElement; ++i) {
+                Object *child = m_prevSect->GetParent()->GetChild(i);
+                if (!child->Is({ SB, PB, SCOREDEF })) nextElement = child;
+            }
+            if (nextElement) {
+                if (nextElement->Is({ SECTION, ENDING, LEM, RDG }) && nextElement != currSect) {
+                    moveCurrentElement = true;
+                }
+            }
+            else {
+                moveCurrentElement = true;
+            }
+        }
+
+        // move prevSect to after currSect
+        if (moveCurrentElement && currIdx < prevIdx && prevIdx < childCount) {
+            LogDebug("Re-ordering element %s to after %s", currSect->GetID().c_str(), m_prevSect->GetID().c_str());
+            currSect->GetParent()->RotateChildren(currIdx, currIdx + 1, prevIdx + 1);
+        }
+        else {
+            LogDebug("Leaving existing element %s", currSect->GetID().c_str());
+        }
+        // played under its own score definitions (MuseNote RC58)
+        m_map.RestateWrittenContext(m_prevSect, currSect);
+
+        m_prevSect = currSect;
+        m_existingList.insert(id);
+        // An ending a part stands inside is played with it, not removed as unplayed (MuseNote RC62)
+        for (Object *up = currSect->GetParent(); up && (up != parent); up = up->GetParent()) {
+            m_existingList.insert(up->GetID());
+        }
+    }
+}
+
+void ExpansionMap::Copier::End(Expansion *, Object *parent)
+{
+    m_insertHere.pop_back();
+    // at the very end, remove unused sections from structure if not in existingList
+    if (!m_insertHere.empty() || !m_deleteList) return;
+    for (std::string del : m_deletionList) {
+        if (!m_existingList.contains(del)) {
+            Object *currSect = m_map.FindWritten(parent, del, true); // find section pointer for id string
+            // Removed already, with a section that holds it and was not played either (it was read)
+            if (!currSect) continue;
+
+            int idx = currSect->GetIdx();
+            LogDebug("ExpansionMap::Expand: Removing unused section/ending/rdg/lem with id %s", del.c_str());
+            // Kept, and freed when the written ids are cleared: they point into it until every expansion has run.
+            // (Dropped where it was detached, it was never freed: MuseNote RC260)
+            m_map.m_removed.push_back(currSect->GetParent()->DetachChild(idx));
+        }
+    }
+}
+
+//----------------------------------------------------------------------------
+// ExpansionMap: the walk of an order of play
+//----------------------------------------------------------------------------
+
+void ExpansionMap::Walk(Expansion *expansion, OrderOfPlayVisitor &visitor, bool says)
+{
+    assert(expansion);
+    Object *parent = expansion->GetParent();
+    assert(parent);
+
+    xsdAnyURI_List expansionPlist = expansion->GetPlist();
+    if (expansionPlist.empty()) {
+        if (says) {
+            LogWarning("ExpansionMap::Expand: Expansion element %s has empty @plist. Nothing expanded.",
+                expansion->GetID().c_str());
+        }
+        return;
+    }
+
+    // The order's scope: its parent, or, where that is an editorial element holding none of the parts it names (an
+    // <orig> or <reg> of a <choice> of orders: Humdrum's alternative lists), the nearest ancestor that holds them. (Its
+    // parts were looked for under the <orig>, and stand beside the <choice>: the order was not followed, and the score
+    // played its bars once. MuseNote RC98)
+    const auto holdsANamedPart = [this, &expansionPlist, says](Object *scope) {
+        for (const std::string &ref : expansionPlist) {
+            if (this->FindWritten(scope, (ref.rfind("#", 0) == 0) ? ref.substr(1) : ref, says)) return true;
+        }
+        return false;
+    };
+    while (parent->IsEditorialElement() && parent->GetParent() && !holdsANamedPart(parent)) {
+        parent = parent->GetParent();
+    }
+
+    if (!visitor.Begin(expansion, parent)) return;
+
     // iterate over expansion plist
     for (std::string id : expansionPlist) {
-        LogDebug("Looking for element in @plist: %s", id.c_str());
+        if (!visitor.GoesOn()) break;
+        if (says) LogDebug("Looking for element in @plist: %s", id.c_str());
         if (id.rfind("#", 0) == 0) id = id.substr(1, id.size() - 1); // remove leading hash from id
-        Object *currSect = this->FindWritten(parent, id); // find section pointer for id string
+        Object *currSect = this->FindWritten(parent, id, says); // find section pointer for id string
         if (currSect == NULL) {
             // Warn about referenced element not found and continue
-            LogWarning("ExpansionMap::Expand: Element referenced in @plist not found: %s", id.c_str());
+            if (says) LogWarning("ExpansionMap::Expand: Element referenced in @plist not found: %s", id.c_str());
             continue;
         }
         // An order plays sections, endings, measures and what an edition marks of them (a reading, a choice and
@@ -436,7 +608,7 @@ Object *ExpansionMap::Expand(Expansion *expansion, std::set<std::string> &existi
         // timemap ended the process)
         if (!(currSect->Is({ SECTION, ENDING, MEASURE, EXPANSION }) || currSect->IsEditorialElement())
             || currSect->GetFirstAncestor(MEASURE)) {
-            LogWarning("ExpansionMap::Expand: Element referenced in @plist is not played: %s", id.c_str());
+            if (says) LogWarning("ExpansionMap::Expand: Element referenced in @plist is not played: %s", id.c_str());
             continue;
         }
         if (currSect->Is(EXPANSION)) { // if id is itself an expansion, resolve it recursively
@@ -446,127 +618,127 @@ Object *ExpansionMap::Expand(Expansion *expansion, std::set<std::string> &existi
             // element that is not there. (It was followed until the stack ran out)
             if ((currExpansion == expansion)
                 || (std::find(m_expanding.begin(), m_expanding.end(), currExpansion) != m_expanding.end())) {
-                LogWarning("ExpansionMap::Expand: Expansion in @plist named within itself: %s", id.c_str());
+                if (says) LogWarning("ExpansionMap::Expand: Expansion in @plist named within itself: %s", id.c_str());
                 continue;
             }
             m_expanding.push_back(expansion);
-            prevSect = this->Expand(currExpansion, existingList, prevSect, deletionList);
+            this->Walk(currExpansion, visitor, says);
             m_expanding.pop_back();
         }
         else {
-            // id already in existingList or currSect is not in expansion parent, clone object, update ids, insert it
-            if (existingList.contains(id) || (insertHere != NULL && currSect->GetParent() != insertHere)) {
-
-                // clone current section/ending/rdg/lem and rename it, adding -"rend2" for the first repetition etc.
-                Object *clonedObject = currSect->Clone();
-                clonedObject->CloneReset();
-                this->GeneratePredictableIDs(currSect, clonedObject);
-
-                // get IDs of old and new sections and add them to m_map
-                std::vector<std::string> oldIds;
-                oldIds.push_back(currSect->GetID());
-                this->GetIDList(currSect, oldIds);
-                std::vector<std::string> clonedIds;
-                clonedIds.push_back(clonedObject->GetID());
-                this->GetIDList(clonedObject, clonedIds);
-                for (int i = 0; (i < (int)oldIds.size()) && (i < (int)clonedIds.size()); ++i) {
-                    this->AddExpandedIDToExpansionMap(oldIds.at(i), clonedIds.at(i));
-                }
-
-                // go through cloned objects, find TimePointing/SpanningInterface, PListInterface, LinkingInterface
-                this->UpdateIDs(clonedObject);
-                this->RecordMade(clonedObject);
-
-                LogDebug("Cloning element in @plist: %s", clonedObject->GetID().c_str());
-
-                if (insertHere != NULL) {
-                    insertHere->AddChild(clonedObject); // add to new container, if it exists
-                }
-                else {
-                    // after the previous part; where that stands inside an ending this copy is not of, after the
-                    // ending (a part of an ending is a section inside it: MuseNote RC62)
-                    Object *after = prevSect;
-                    while (after->GetParent() && after->GetParent()->Is(ENDING)
-                        && (after->GetParent() != currSect->GetParent())) {
-                        after = after->GetParent();
-                    }
-                    after->GetParent()->InsertAfter(after, clonedObject); // or add after previous section
-                }
-                // played under its own score definitions (MuseNote RC58)
-                m_copyOf[clonedObject->GetID()] = currSect->GetID();
-                this->RestateWrittenContext(prevSect, clonedObject);
-
-                prevSect = clonedObject;
-                existingList.insert(clonedObject->GetID());
-            }
-            else { // add to existingList, remember previous element, re-order if necessary
-
-                bool moveCurrentElement = false;
-                int prevIdx = prevSect->GetIdx();
-                int childCount = prevSect->GetParent()->GetChildCount();
-                int currIdx = currSect->GetIdx();
-
-                // check re-order when within same parent
-                if (currSect->GetParent()->GetID() == prevSect->GetParent()->GetID()) {
-                    // If prevSect has a next element and if it is different than the currSect or has no next element,
-                    // move it to after the currSect. What plays nothing (a system or page break, a score definition)
-                    // is looked past: the very next element was taken, and a break after prevSect left a
-                    // part written ahead of its turn where it stands, played out of the order (MuseNote RC139)
-                    Object *nextElement = NULL;
-                    for (int i = prevIdx + 1; (i < childCount) && !nextElement; ++i) {
-                        Object *child = prevSect->GetParent()->GetChild(i);
-                        if (!child->Is({ SB, PB, SCOREDEF })) nextElement = child;
-                    }
-                    if (nextElement) {
-                        if (nextElement->Is({ SECTION, ENDING, LEM, RDG }) && nextElement != currSect) {
-                            moveCurrentElement = true;
-                        }
-                    }
-                    else {
-                        moveCurrentElement = true;
-                    }
-                }
-
-                // move prevSect to after currSect
-                if (moveCurrentElement && currIdx < prevIdx && prevIdx < childCount) {
-                    LogDebug(
-                        "Re-ordering element %s to after %s", currSect->GetID().c_str(), prevSect->GetID().c_str());
-                    currSect->GetParent()->RotateChildren(currIdx, currIdx + 1, prevIdx + 1);
-                }
-                else {
-                    LogDebug("Leaving existing element %s", currSect->GetID().c_str());
-                }
-                // played under its own score definitions (MuseNote RC58)
-                this->RestateWrittenContext(prevSect, currSect);
-
-                prevSect = currSect;
-                existingList.insert(id);
-                // An ending a part stands inside is played with it, not removed as unplayed (MuseNote RC62)
-                for (Object *up = currSect->GetParent(); up && (up != parent); up = up->GetParent()) {
-                    existingList.insert(up->GetID());
-                }
-            }
+            visitor.Play(currSect, parent);
         }
     }
+    visitor.End(expansion, parent);
+}
 
-    // at the very end, remove unused sections from structure if not in existingList
-    if (deleteList) {
-        for (std::string del : deletionList) {
-            if (!existingList.contains(del)) {
-                Object *currSect = this->FindWritten(parent, del); // find section pointer for id string
-                // Removed already, with a section that holds it and was not played either (it was read)
-                if (!currSect) continue;
+Object *ExpansionMap::Expand(Expansion *expansion, std::set<std::string> &existingList, Object *prevSect,
+    xsdAnyURI_List &deletionList, bool deleteList)
+{
+    Copier copier(*this, existingList, prevSect, deletionList, deleteList);
+    this->Walk(expansion, copier, true);
+    return copier.m_prevSect;
+}
 
-                int idx = currSect->GetIdx();
-                LogDebug("ExpansionMap::Expand: Removing unused section/ending/rdg/lem with id %s", del.c_str());
-                // Kept, and freed when the written ids are cleared: they point into it until every expansion has run.
-                // (Dropped where it was detached, it was never freed: MuseNote RC260)
-                m_removed.push_back(currSect->GetParent()->DetachChild(idx));
+namespace {
+
+    /**
+     * The measures an order of play plays, in its order (each part's in score order), as it is walked: none once
+     * walking it costs more than OrderOfPlay follows, each order begun and each part played one step, each measure one
+     */
+    class PlayedMeasures : public OrderOfPlayVisitor {
+    public:
+        bool Begin(Expansion *, Object *) override { return this->Takes(1); }
+        void Play(Object *part, Object *) override
+        {
+            if (!this->Takes(1)) return;
+            auto known = m_measuresOf.find(part);
+            if (known == m_measuresOf.end()) {
+                std::vector<const Measure *> measures;
+                if (part->Is(MEASURE)) {
+                    measures.push_back(vrv_cast<const Measure *>(part));
+                }
+                else {
+                    for (const Object *measure : part->FindAllDescendantsByType(MEASURE)) {
+                        measures.push_back(vrv_cast<const Measure *>(measure));
+                    }
+                }
+                known = m_measuresOf.emplace(part, std::move(measures)).first;
             }
+            if (!this->Takes(known->second.size())) return;
+            m_played.insert(m_played.end(), known->second.begin(), known->second.end());
+        }
+        void End(Expansion *, Object *) override {}
+        bool GoesOn() const override { return !m_isPast; }
+
+        /** What was played: none where it is more than is followed */
+        std::vector<const Measure *> GetPlayed() const
+        {
+            return m_isPast ? std::vector<const Measure *>() : m_played;
+        }
+
+    private:
+        bool Takes(size_t steps)
+        {
+            m_steps += steps;
+            m_isPast = m_isPast || (m_steps > OrderOfPlay::s_maxCost);
+            return !m_isPast;
+        }
+
+        /** Each part's measures, as first played (a part played again is not looked through again) */
+        std::map<const Object *, std::vector<const Measure *>> m_measuresOf;
+        std::vector<const Measure *> m_played;
+        size_t m_steps = 0;
+        bool m_isPast = false;
+    };
+
+} // namespace
+
+std::vector<const Measure *> ExpansionMap::MeasuresPlayed(Expansion *expansion)
+{
+    PlayedMeasures played;
+    this->Walk(expansion, played, false);
+    return played.GetPlayed();
+}
+
+void ExpansionMap::RecordPlayedOn(
+    const std::vector<const Measure *> &written, const std::vector<std::vector<const Measure *>> &plays)
+{
+    m_playedOn.clear();
+    std::map<const Measure *, int> placeOf;
+    for (const Measure *measure : written) placeOf.emplace(measure, (int)placeOf.size());
+    // Each place: whether it is played, and whether the play goes from it straight into the next place
+    std::vector<bool> isPlayed(written.size(), false);
+    std::vector<bool> goesOn(written.size(), false);
+    for (const std::vector<const Measure *> &play : plays) {
+        int previous = -1;
+        for (const Measure *measure : play) {
+            const auto found = placeOf.find(measure);
+            const int place = (found != placeOf.end()) ? found->second : -1;
+            if (place >= 0) isPlayed[place] = true;
+            if ((previous >= 0) && (place == previous + 1)) goesOn[previous] = true;
+            previous = place;
         }
     }
+    // From the last place back: each played place reaches as far as the next does, where the play goes on into it
+    int reach = -1;
+    for (int place = (int)written.size() - 1; place >= 0; --place) {
+        reach = !isPlayed[place] ? -1 : (goesOn[place] ? reach : place);
+        m_playedOn[written[place]->GetID()] = { place, reach };
+    }
+}
 
-    return prevSect;
+bool ExpansionMap::IsPlayedOnTo(const Measure *from, const Measure *to) const
+{
+    if (!from || !to || (from == to)) return true;
+    const auto fromIter = m_playedOn.find(from->GetID());
+    const auto toIter = m_playedOn.find(to->GetID());
+    if ((fromIter == m_playedOn.end()) || (toIter == m_playedOn.end())) return true;
+    const auto [fromPlace, fromReach] = fromIter->second;
+    const auto [toPlace, toReach] = toIter->second;
+    // (nothing the order says: either is never played, or [to] is not written after [from])
+    if ((fromReach < 0) || (toReach < 0) || (toPlace <= fromPlace)) return true;
+    return (toPlace <= fromReach);
 }
 
 bool ExpansionMap::UpdateIDs(Object *object)
@@ -1045,6 +1217,121 @@ namespace {
         return (count == measures.size());
     }
 
+    /** A score's parts, as the order of play is worked out from them: its section, its measures and the parts */
+    struct ScoreParts {
+        Section *m_section = NULL;
+        std::vector<PlayedMeasure> m_measures;
+        play::Sections m_parts;
+    };
+
+    /**
+     * The parts of [score] that its order of play is worked out from (WriteOrderOfPlayFor), each with no element of
+     * its own yet: none where nothing in it says more than "once through", or no order can be worked out. [says]
+     * logs where an order cannot be. Nothing is written
+     */
+    ScoreParts PartsOf(Score *score, const std::map<const Measure *, int> &repeatTimes,
+        const std::vector<std::pair<const Measure *, const Measure *>> &playlist, bool says)
+    {
+        if (score->HasEditorialContent()) {
+            if (says) LogWarning("An expansion cannot be generated with editorial content");
+            return {};
+        }
+
+        // The score's own sections (a section inside another is part of it: an order is worked out through them)
+        int topSections = 0;
+        for (const Object *child : score->GetChildren()) {
+            if (child->Is(SECTION)) ++topSections;
+        }
+        if (topSections > 1) {
+            if (says) LogWarning("An expansion cannot be generated with more than one section");
+            return {};
+        }
+
+        Section *section = vrv_cast<Section *>(score->FindDescendantByType(SECTION, 1));
+        // A score with no section (nothing after its definition, or an ending that stands alone) has no order to work
+        // out. (Only an assert said so: without it the null section was read)
+        if (!section) return {};
+
+        // The order is worked out by the rule every format has (WriteOrderOfPlay), from the score as it stands: its
+        // measures in score order, the endings they stand in, their repeat signs and the marks of a jump. (This worked
+        // out an order of its own, from repeat signs alone and only for measures that stood directly in the section:
+        // an ending was played in every pass, a jump was not taken, and a score whose measures stood in endings or in
+        // sections of the section played no repeat at all.)
+        std::vector<PlayedMeasure> measures;
+        GatherMeasures(section, NULL, measures);
+        if (measures.empty()) return {};
+
+        // The parts: a new one where a container (a section, an ending) or a repeat starts, at a segno or a coda, and
+        // after a part was closed by a repeat end, a jump or a fine. As the MusicXML reader parts its score.
+        play::Sections parts;
+        bool isOrdered = !playlist.empty(); // whether anything in the score says more than "once through"
+        // Where a stretch of the playlist starts, and where one ends: a part starts at the one and after the other, so
+        // that a stretch is played to its last measure and no further. (Parts were begun only where a stretch starts:
+        // the music after a stretch's end stayed in its part, and was played with it)
+        std::set<const Measure *> listed, listedEnds;
+        for (const auto &stretch : playlist) {
+            listed.insert(stretch.first);
+            listedEnds.insert(stretch.second);
+        }
+        bool startsPart = true;
+        bool startsRepeat = false;
+        const size_t count = measures.size();
+        for (size_t i = 0; i < count; ++i) {
+            const PlayedMeasure &current = measures[i];
+            Measure *measure = current.m_measure;
+            const PlayMarks marks = MarksOf(measure);
+            const bool isNewContainer = (i == 0) || (measures[i - 1].m_parent != current.m_parent);
+            const bool isRepeatStart = startsRepeat || ExpansionMap::IsRepeatStart(measure);
+            const bool afterListedEnd = (i > 0) && listedEnds.contains(measures[i - 1].m_measure);
+            if (startsPart || isNewContainer || isRepeatStart || !marks.m_segno.empty() || !marks.m_coda.empty()
+                || listed.contains(measure) || afterListedEnd) {
+                play::SectionInfo info(isRepeatStart);
+                // Every part of an ending is the ending's (one that a mark or a repeat start divides is played whole
+                // in its passes, as one ending written as two brackets is)
+                if (current.m_ending) info.merge(play::EndingInfo(current.m_ending->GetN(), "", ""));
+                info.m_segnoLabel = marks.m_segno;
+                info.m_codaLabel = marks.m_coda;
+                parts.push_back({ info, {} });
+            }
+            parts.back().second.push_back(measure);
+            play::SectionInfo &part = parts.back().first;
+
+            // A repeat end on this measure's right, or on the left of the next. (One on the left of the first measure
+            // has nothing before it to repeat.)
+            const bool isRepeatEnd = ExpansionMap::IsRepeatEnd(measure)
+                || ((i + 1 < count) && ExpansionMap::IsPreviousRepeatEnd(measures[i + 1].m_measure));
+            startsPart = false;
+            if (isRepeatEnd) {
+                // (in an ending the rule goes by the endings' numbers, not by this.) Twice, unless the reader knows
+                // of more: the score itself has no place for how often
+                const auto said = repeatTimes.find(measure);
+                int times = (said == repeatTimes.end()) ? 2 : said->second;
+                // what the score keeps of the file's repeat: its count, and whether it is taken after a jump (RC41)
+                bool afterJump = false;
+                for (const std::string &token : order::TokensOf(measure->GetType())) {
+                    if (const auto count = order::RepeatOf(token)) times = *count;
+                    afterJump = afterJump || (token == order::kAfterJump);
+                }
+                part.m_repeatInfo = play::RepeatInfo(std::max(times, 1), afterJump);
+                startsPart = true;
+            }
+            part.m_jumps.insert(part.m_jumps.end(), marks.m_jumps.begin(), marks.m_jumps.end());
+            if (marks.m_fine) {
+                part.m_fineInfo = play::FineInfo(true);
+                part.m_fineInfo.m_times = marks.m_fineTimes;
+                part.m_fineInfo.m_timesGiven = !marks.m_fineTimes.empty();
+            }
+            // (the end of an ending needs no word here: what follows it stands in another container)
+            if (!marks.m_jumps.empty() || marks.m_fine) startsPart = true;
+            startsRepeat = ExpansionMap::IsNextRepeatStart(measure);
+
+            isOrdered = isOrdered || isRepeatEnd || current.m_ending || !marks.m_jumps.empty();
+        }
+        // Nothing to follow: the score is left as it stands
+        if (!isOrdered) return {};
+        return { section, std::move(measures), std::move(parts) };
+    }
+
 } // namespace
 
 void ExpansionMap::GenerateExpansionFor(Score *score)
@@ -1056,103 +1343,8 @@ void ExpansionMap::GenerateExpansionFor(Score *score)
 void WriteOrderOfPlayFor(Score *score, const std::map<const Measure *, int> &repeatTimes,
     const std::vector<std::pair<const Measure *, const Measure *>> &playlist)
 {
-    if (score->HasEditorialContent()) {
-        LogWarning("An expansion cannot be generated with editorial content");
-        return;
-    }
-
-    // The score's own sections (a section inside another is part of it: an order is worked out through them)
-    int topSections = 0;
-    for (const Object *child : score->GetChildren()) {
-        if (child->Is(SECTION)) ++topSections;
-    }
-    if (topSections > 1) {
-        LogWarning("An expansion cannot be generated with more than one section");
-        return;
-    }
-
-    Section *section = vrv_cast<Section *>(score->FindDescendantByType(SECTION, 1));
-    // A score with no section (nothing after its definition, or an ending that stands alone) has no order to work
-    // out. (Only an assert said so: without it the null section was read)
-    if (!section) return;
-
-    // The order is worked out by the rule every format has (WriteOrderOfPlay), from the score as it stands: its
-    // measures in score order, the endings they stand in, their repeat signs and the marks of a jump. (This worked
-    // out an order of its own, from repeat signs alone and only for measures that stood directly in the section:
-    // an ending was played in every pass, a jump was not taken, and a score whose measures stood in endings or in
-    // sections of the section played no repeat at all.)
-    std::vector<PlayedMeasure> measures;
-    GatherMeasures(section, NULL, measures);
-    if (measures.empty()) return;
-
-    // The parts: a new one where a container (a section, an ending) or a repeat starts, at a segno or a coda, and
-    // after a part was closed by a repeat end, a jump or a fine. As the MusicXML reader parts its score.
-    play::Sections parts;
-    bool isOrdered = !playlist.empty(); // whether anything in the score says more than "once through"
-    // Where a stretch of the playlist starts, and where one ends: a part starts at the one and after the other, so
-    // that a stretch is played to its last measure and no further. (Parts were begun only where a stretch starts: the
-    // music after a stretch's end stayed in its part, and was played with it)
-    std::set<const Measure *> listed, listedEnds;
-    for (const auto &stretch : playlist) {
-        listed.insert(stretch.first);
-        listedEnds.insert(stretch.second);
-    }
-    bool startsPart = true;
-    bool startsRepeat = false;
-    const size_t count = measures.size();
-    for (size_t i = 0; i < count; ++i) {
-        const PlayedMeasure &current = measures[i];
-        Measure *measure = current.m_measure;
-        const PlayMarks marks = MarksOf(measure);
-        const bool isNewContainer = (i == 0) || (measures[i - 1].m_parent != current.m_parent);
-        const bool isRepeatStart = startsRepeat || ExpansionMap::IsRepeatStart(measure);
-        const bool afterListedEnd = (i > 0) && listedEnds.contains(measures[i - 1].m_measure);
-        if (startsPart || isNewContainer || isRepeatStart || !marks.m_segno.empty() || !marks.m_coda.empty()
-            || listed.contains(measure) || afterListedEnd) {
-            play::SectionInfo info(isRepeatStart);
-            // Every part of an ending is the ending's (one that a mark or a repeat start divides is played whole
-            // in its passes, as one ending written as two brackets is)
-            if (current.m_ending) info.merge(play::EndingInfo(current.m_ending->GetN(), "", ""));
-            info.m_segnoLabel = marks.m_segno;
-            info.m_codaLabel = marks.m_coda;
-            parts.push_back({ info, {} });
-        }
-        parts.back().second.push_back(measure);
-        play::SectionInfo &part = parts.back().first;
-
-        // A repeat end on this measure's right, or on the left of the next. (One on the left of the first measure
-        // has nothing before it to repeat.)
-        const bool isRepeatEnd = ExpansionMap::IsRepeatEnd(measure)
-            || ((i + 1 < count) && ExpansionMap::IsPreviousRepeatEnd(measures[i + 1].m_measure));
-        startsPart = false;
-        if (isRepeatEnd) {
-            // (in an ending the rule goes by the endings' numbers, not by this.) Twice, unless the reader knows
-            // of more: the score itself has no place for how often
-            const auto said = repeatTimes.find(measure);
-            int times = (said == repeatTimes.end()) ? 2 : said->second;
-            // what the score keeps of the file's repeat: its count, and whether it is taken after a jump (RC41)
-            bool afterJump = false;
-            for (const std::string &token : order::TokensOf(measure->GetType())) {
-                if (const auto count = order::RepeatOf(token)) times = *count;
-                afterJump = afterJump || (token == order::kAfterJump);
-            }
-            part.m_repeatInfo = play::RepeatInfo(std::max(times, 1), afterJump);
-            startsPart = true;
-        }
-        part.m_jumps.insert(part.m_jumps.end(), marks.m_jumps.begin(), marks.m_jumps.end());
-        if (marks.m_fine) {
-            part.m_fineInfo = play::FineInfo(true);
-            part.m_fineInfo.m_times = marks.m_fineTimes;
-            part.m_fineInfo.m_timesGiven = !marks.m_fineTimes.empty();
-        }
-        // (the end of an ending needs no word here: what follows it stands in another container)
-        if (!marks.m_jumps.empty() || marks.m_fine) startsPart = true;
-        startsRepeat = ExpansionMap::IsNextRepeatStart(measure);
-
-        isOrdered = isOrdered || isRepeatEnd || current.m_ending || !marks.m_jumps.empty();
-    }
-    // Nothing to follow: the score is left as it stands
-    if (!isOrdered) return;
+    auto [section, measures, parts] = PartsOf(score, repeatTimes, playlist, true);
+    if (parts.empty()) return;
 
     // Each part gets the element the order names: the ending or the section that holds just its measures, where
     // that is a child of the score's section; otherwise a new section there, with its measures and what stands
@@ -1213,7 +1405,7 @@ void WriteOrderOfPlayFor(Score *score, const std::map<const Measure *, int> &rep
     else {
         // Each stretch of the playlist in its turn, by the rule: its repeats, endings and jumps are its own
         std::map<const Measure *, size_t> position;
-        for (size_t i = 0; i < count; ++i) position[measures[i].m_measure] = i;
+        for (size_t i = 0; i < measures.size(); ++i) position[measures[i].m_measure] = i;
         for (const auto &[first, last] : playlist) {
             if (!position.contains(first) || !position.contains(last)) continue;
             play::Sections stretch;
@@ -1231,6 +1423,22 @@ void WriteOrderOfPlayFor(Score *score, const std::map<const Measure *, int> &rep
     Expansion *expansion = new Expansion();
     expansion->GetPlistInterface()->SetPlist(order);
     section->InsertChild(expansion, 0);
+}
+
+std::vector<const Measure *> MeasuresInOrderOfPlay(Score *score)
+{
+    // the parts the order is written for, each with no element of its own: the score is left as it stands
+    play::Sections parts = PartsOf(score, {}, {}, false).m_parts;
+    const std::vector<size_t> order = OrderOfPlayOf(parts, false);
+    // (none where it is more than is followed, as it is refused: Doc::ExpandExpansions)
+    if (order.size() > OrderOfPlay::s_maxCost) return {};
+    std::vector<const Measure *> played;
+    for (const size_t part : order) {
+        const std::vector<Measure *> &measures = parts[part].second;
+        if (played.size() + measures.size() > OrderOfPlay::s_maxCost) return {};
+        played.insert(played.end(), measures.begin(), measures.end());
+    }
+    return played;
 }
 
 //----------------------------------------------------------------------------
@@ -1315,11 +1523,20 @@ namespace order {
 
 xsdAnyURI_List WriteOrderOfPlay(play::Sections &sections)
 {
+    xsdAnyURI_List order;
+    for (const size_t part : OrderOfPlayOf(sections, true)) {
+        order.push_back("#" + sections[part].first.m_target->GetID());
+    }
+    return order;
+}
+
+std::vector<size_t> OrderOfPlayOf(play::Sections &sections, bool says)
+{
     // The order is gathered here and given to the expansion once, and no more of it is written than can be
     // followed. (Each reference was added to the expansion's own list, which is copied whole for every one, and
     // the cost was counted when all of the order stood there: 60 measures each marked to be played 100 times took
     // two minutes and more to load, 100 of them a quarter of an hour)
-    OrderOfPlay order;
+    std::vector<size_t> order;
     bool isFollowed = true;
 
     // iterate on sections to create expansion
@@ -1358,7 +1575,8 @@ xsdAnyURI_List WriteOrderOfPlay(play::Sections &sections)
     // jump naming its target by no label of its own (the kind's default: its words, "D.S.", name none) goes to the
     // first target of its kind where none has that label (MuseNote RC42: a D.S. in words, its segno given by a sound
     // labelled by its bar, "34"; MuseScore's importer labels every segno alike). One naming another is not taken.
-    const auto targetOf = [&sections, &segnos, &codas](const play::JumpInfo &jump) -> std::optional<decltype(iter)> {
+    const auto targetOf
+        = [&sections, &segnos, &codas, says](const play::JumpInfo &jump) -> std::optional<decltype(iter)> {
         if (jump.m_jump == play::JumpInfo::DACAPO) return sections.begin();
         const bool toSegno = (jump.m_jump == play::JumpInfo::DALSEGNO);
         const auto &labels = toSegno ? segnos : codas;
@@ -1368,7 +1586,7 @@ xsdAnyURI_List WriteOrderOfPlay(play::Sections &sections)
                     if (!(toSegno ? it->first.m_segnoLabel : it->first.m_codaLabel).empty()) return it;
                 }
             }
-            LogWarning("Order of play: Segno/Coda label '%s' not found", jump.m_label.c_str());
+            if (says) LogWarning("Order of play: Segno/Coda label '%s' not found", jump.m_label.c_str());
             return std::nullopt;
         }
         return labels.at(jump.m_label);
@@ -1383,7 +1601,9 @@ xsdAnyURI_List WriteOrderOfPlay(play::Sections &sections)
     // a Fine that names its times, reached in one of them: the play ends after its part (MuseNote RC79)
     bool fineReached = false;
     const auto add = [&](decltype(iter) it) {
-        isFollowed = order.Add("#" + it->first.m_target->GetID());
+        // (a part more, as OrderOfPlay adds a reference: none once the order costs more than is followed)
+        isFollowed = (order.size() <= OrderOfPlay::s_maxCost);
+        if (isFollowed) order.push_back(std::distance(sections.begin(), it));
         ++it->first.m_played;
         const play::FineInfo &fine = it->first.m_fineInfo;
         if (fine.m_fine && fine.m_timesGiven
@@ -1709,7 +1929,7 @@ xsdAnyURI_List WriteOrderOfPlay(play::Sections &sections)
             }
         }
     }
-    return order.GetRefs();
+    return order;
 }
 
 //----------------------------------------------------------------------------

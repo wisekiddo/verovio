@@ -647,6 +647,20 @@ private:
     bool HasValidTimeSpanningOrder(DeviceContext *dc, Object *element, LayerElement *start, LayerElement *end) const;
 
     /**
+     * A part of [element] in [system] (DrawTimeSpanningElement), from [drawingX1] to [drawingX2], on the staves of
+     * [measure], placed by [objectX], drawn in [graphic] or, with none, in a group of its own
+     */
+    void DrawTimeSpanningPart(DeviceContext *dc, Object *element, System *system, LayerElement *start,
+        LayerElement *end, Measure *measure, int drawingX1, int drawingX2, Object *objectX, Object *graphic,
+        char spanningType);
+
+    /**
+     * Whether the play never goes from [start]'s measure through those written after it to [end]'s
+     * (ExpansionMap::IsPlayedOnTo): a lyric's connector between them is drawn as at a system break (MuseNote RC306)
+     */
+    bool IsCutByOrderOfPlay(const LayerElement *start, const LayerElement *end) const;
+
+    /**
      * Internal method to find stem direction for notes of mensural notation
      */
     data_STEMDIRECTION GetMensuralStemDir(Layer *layer, Note *note, int verticalCenter);

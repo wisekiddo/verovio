@@ -3993,6 +3993,9 @@ bool ABCInput::Import(const std::string &abc)
     // (MuseNote RC295)
     writer.BuildEnds();
 
+    // The order of play written for each tune, followed as every reader's is: played out where the score is played,
+    // and where it is drawn, recorded for the drawing (MuseNote RC306: the lyrics' connectors were drawn as written)
+    m_doc->ExpandExpansions();
     m_doc->ConvertToPageBasedDoc();
     return true;
 }

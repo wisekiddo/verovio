@@ -223,6 +223,32 @@ void View::DrawTimeSpanningElement(DeviceContext *dc, Object *element, System *s
     System *parentSystem1 = vrv_cast<System *>(start->GetFirstAncestor(SYSTEM));
     System *parentSystem2 = vrv_cast<System *>(end->GetFirstAncestor(SYSTEM));
 
+    // A syllable's connector to the next, which the play reaches only by a jump, is drawn as at a system break: to the
+    // end of the syllable's measure, and in the next's measure from its start, over none of the measures between. A
+    // part at the system's end or start is the system break's; one within the system stays within its measure's
+    // barlines, beyond which the next or the previous measure's music stands. (It was drawn over the measures between,
+    // which the play passes over between the two: MuseNote RC306)
+    if (element->Is(SYL) && this->IsCutByOrderOfPlay(start, end)) {
+        Measure *startMeasure = vrv_cast<Measure *>(start->GetFirstAncestor(MEASURE));
+        Measure *endMeasure = vrv_cast<Measure *>(end->GetFirstAncestor(MEASURE));
+        assert(startMeasure && endMeasure);
+        if (system == parentSystem1) {
+            const bool endsSystem = (startMeasure == system->FindDescendantByType(MEASURE, 1, BACKWARD));
+            const int drawingX2 = startMeasure->GetDrawingX()
+                + (endsSystem ? startMeasure->GetRightBarLineXRel() : startMeasure->GetRightBarLineLeft());
+            this->DrawTimeSpanningPart(dc, element, system, start, end, startMeasure, start->GetDrawingX(),
+                drawingX2, start, element, SPANNING_START);
+        }
+        if (system == parentSystem2) {
+            const bool beginsSystem = (endMeasure == system->FindDescendantByType(MEASURE, 1, FORWARD));
+            const int drawingX1 = endMeasure->GetDrawingX()
+                + (beginsSystem ? endMeasure->GetLeftBarLineXRel() : endMeasure->GetLeftBarLineRight());
+            this->DrawTimeSpanningPart(dc, element, system, start, end, endMeasure, drawingX1, end->GetDrawingX(),
+                endMeasure->GetLeftBarLine(), NULL, SPANNING_END);
+        }
+        return;
+    }
+
     int drawingX1, drawingX2;
     Object *objectX = NULL;
     Measure *measure = NULL;
@@ -288,6 +314,17 @@ void View::DrawTimeSpanningElement(DeviceContext *dc, Object *element, System *s
             spanningType = SPANNING_START;
         }
     }
+
+    this->DrawTimeSpanningPart(
+        dc, element, system, start, end, measure, drawingX1, drawingX2, objectX, graphic, spanningType);
+}
+
+void View::DrawTimeSpanningPart(DeviceContext *dc, Object *element, System *system, LayerElement *start,
+    LayerElement *end, Measure *measure, int drawingX1, int drawingX2, Object *objectX, Object *graphic,
+    char spanningType)
+{
+    TimeSpanningInterface *interface = element->GetTimeSpanningInterface();
+    assert(interface);
 
     int startRadius = 0;
     if (!start->Is(TIMESTAMP_ATTR)) {
@@ -409,8 +446,12 @@ void View::DrawTimeSpanningElement(DeviceContext *dc, Object *element, System *s
             this->DrawSlur(dc, dynamic_cast<Slur *>(element), x1, x2, staff, spanningType, graphic);
         }
         else if (element->Is(SYL)) {
-            // prolong to the end of the notehead
-            x2 += endRadius;
+            // prolong to the end of the notehead: a part that ends at its end note, or that runs past the system's
+            // last barline into the margin; not one that ends at a barline within the system, where the next
+            // measure's music stands (a connector cut by the order of play, DrawTimeSpanningElement: MuseNote RC306)
+            if ((spanningType != SPANNING_START) || (measure == system->FindDescendantByType(MEASURE, 1, BACKWARD))) {
+                x2 += endRadius;
+            }
             // cast to Syl check in DrawSylConnector
             this->DrawSylConnector(dc, dynamic_cast<Syl *>(element), x1, x2, staff, spanningType, graphic);
         }
@@ -430,6 +471,13 @@ void View::DrawTimeSpanningElement(DeviceContext *dc, Object *element, System *s
         }
         isFirst = false;
     }
+}
+
+bool View::IsCutByOrderOfPlay(const LayerElement *start, const LayerElement *end) const
+{
+    const Measure *from = vrv_cast<const Measure *>(start->GetFirstAncestor(MEASURE));
+    const Measure *to = vrv_cast<const Measure *>(end->GetFirstAncestor(MEASURE));
+    return !m_doc->m_expansionMap.IsPlayedOnTo(from, to);
 }
 
 bool View::HasValidTimeSpanningOrder(DeviceContext *dc, Object *element, LayerElement *start, LayerElement *end) const
@@ -1443,16 +1491,18 @@ void View::DrawSylConnector(
     else if (spanningType == SPANNING_START) {
         x1 = syl->GetContentRight();
     }
-    // We are in the system of the last note - draw the connector from the beginning of the system
+    // We are in the system of the last note - draw the connector from the beginning of the system, or, where the play
+    // reaches the last note only by a jump, from the beginning of its measure (MuseNote RC306)
     else if (spanningType == SPANNING_END) {
+        // The measure it is drawn from (its staff's)
+        Measure *from = vrv_cast<Measure *>(staff->GetFirstAncestor(MEASURE));
+        assert(from);
+        System *system = vrv_cast<System *>(from->GetFirstAncestor(SYSTEM));
+        assert(system);
         // If we do not want to show hyphens at the start of a system and the end is at time 0
         if (m_options->m_lyricNoStartHyphen.GetValue() && (syl->GetEnd()->GetAlignment()->GetTime() == 0)) {
-            // Return but only if the end is in the first measure of the system...
-            Measure *measure = vrv_cast<Measure *>(syl->GetEnd()->GetFirstAncestor(MEASURE));
-            assert(measure);
-            System *system = vrv_cast<System *>(measure->GetFirstAncestor(SYSTEM));
-            assert(system);
-            if (measure == vrv_cast<Measure *>(system->FindDescendantByType(MEASURE))) {
+            // Return but only if the end is in the measure it is drawn from (the first of the system)...
+            if (syl->GetEnd()->GetFirstAncestor(MEASURE) == from) {
                 return;
             }
         }
@@ -1460,7 +1510,11 @@ void View::DrawSylConnector(
         if (syl->m_nextWordSyl) {
             x2 = syl->m_nextWordSyl->GetContentLeft();
         }
-        x1 -= m_doc->GetDrawingDoubleUnit(staff->m_drawingStaffSize);
+        // (and x1, before the system's start; within a system, before a measure's left barline, stands another's
+        // music)
+        if (from == vrv_cast<Measure *>(system->FindDescendantByType(MEASURE))) {
+            x1 -= m_doc->GetDrawingDoubleUnit(staff->m_drawingStaffSize);
+        }
     }
     // Rare case where neither the first note nor the last note are in the current system - draw the connector
     // throughout the system

@@ -585,6 +585,13 @@ private:
      */
     void ResetFocus();
 
+    /**
+     * Records how the score drawn as it is written is played on from each measure (ExpansionMap::RecordPlayedOn), by
+     * the orders ExpandExpansions follows where it plays them out, walked and written nowhere: a lyric's connectors
+     * are drawn by it (MuseNote RC306)
+     */
+    void RecordPlayedOn();
+
 public:
     Page *m_selectionPreceding;
     Page *m_selectionFollowing;
