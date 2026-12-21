@@ -108515,7 +108515,16 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 		font = "";
 	}
 
-	if (text.empty()) {
+	// A direction with no words is written when it has a type, as an empty
+	// text with its type and label (t= empty), which the fork's Humdrum
+	// reader keeps as such a direction: a jump the MusicXML reader makes of
+	// a <sound> alone (MuseNote RC41) is one.  Any other has nothing to
+	// write.  (A typed one was not written either: a copy kept the jump's
+	// order of play, its section list, but lost the jump, which the editor
+	// and the exports read.  MuseNote RC404.)  Upstream's reader drops an
+	// empty text.
+	string type = cleanDirText(dir.attribute("type").value());
+	if (text.empty() && (sign || type.empty())) {
 		if (sign) {
 			cerr << "Warning: a repeatMark with no function and no words is not converted" << CURRLOC << endl;
 		}
@@ -108524,7 +108533,8 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 
 	string message = "!LO:TX:";
 	message += placement;
-	if (!font.empty()) {
+	// (the style of its words: an empty text has none)
+	if (!font.empty() && !text.empty()) {
 		message += font + ":";
 	}
 	// What the MEI says of a direction or a repeat mark beyond its words, one
@@ -108538,7 +108548,6 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 	if (sign && !func.empty()) {
 		message += "func=" + func + ":";
 	}
-	string type = cleanDirText(dir.attribute("type").value());
 	if (!type.empty()) {
 		message += "type=" + type + ":";
 	}

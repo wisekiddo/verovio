@@ -18072,6 +18072,7 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
     std::string svalue;
     std::string color;
     std::string funcvalue;
+    bool wordless = false;
     Dir *dir = NULL;
     Tempo *tempo = NULL;
     RepeatMark *mark = NULL;
@@ -18093,10 +18094,7 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
         }
         else if (key == "t") {
             text = value;
-            if (text.size() == 0) {
-                // nothing to display
-                return;
-            }
+            wordless = text.empty();
         }
         else if (key == "Y") {
             yparam = true;
@@ -18172,6 +18170,13 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
     }
 
     if ((namespace2 == "SIC") && !verboseQ) {
+        return;
+    }
+
+    // An empty text is nothing to display, unless it is typed: then it is a direction with no words, as the Humdrum
+    // export writes one (Tool_mei2hum::parseDir), such as a jump the MusicXML reader makes of a <sound> alone (MuseNote
+    // RC41). (It was dropped as nothing to display: the jump was lost. MuseNote RC404.)
+    if (wordless && typevalue.empty()) {
         return;
     }
 
@@ -18465,6 +18470,11 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
     }
     if (sicQ) {
         text = "&#9888;";
+    }
+
+    // A direction with no words holds no text (MuseNote RC404)
+    if (text.empty() && wordless) {
+        return;
     }
 
     // A repeat mark's sign alone ("[coda]") is the mark drawn as its sign, which its function gives
