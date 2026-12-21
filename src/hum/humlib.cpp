@@ -108428,13 +108428,18 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 
 	string font = "i";  // italic by default in verovio
 
+	// Its place, above or below the staff, as a rehearsal mark's and a
+	// tempo's are written: a reader places a text that names none above.
+	// (Below was not written, as if it were the default: a mark placed
+	// below came back above.  MuseNote RC413.)
 	string placement = ""; // a = above, b = below
 
 	string place = dir.attribute("place").value();
 	if (place == "above") {
 		placement = "a:";
+	} else if (place == "below") {
+		placement = "b:";
 	}
-	// Below is the default in Humdrum layout commands.
 
 	string text;
 
