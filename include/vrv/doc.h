@@ -806,7 +806,7 @@ private:
     /** Page top margin (MEI scoredef@page.topmar) - currently not saved */
     int m_pageMarginTop;
 
-    /** Facsimile information */
+    /** Facsimile information, owned: freed where the document is reset and destroyed (MuseNote RC466) */
     Facsimile *m_facsimile;
 };
 

@@ -94,6 +94,7 @@ Doc::Doc() : Object(DOC)
     m_selectionPreceding = NULL;
     m_selectionFollowing = NULL;
     m_focusRange = NULL;
+    m_facsimile = NULL;
 
     this->Reset();
 }
@@ -104,6 +105,7 @@ Doc::~Doc()
 
     delete m_options;
     if (m_focusRange) delete m_focusRange;
+    if (m_facsimile) delete m_facsimile;
 }
 
 void Doc::Reset()
@@ -154,7 +156,11 @@ void Doc::ResetToSerialization()
     m_visibleScores.clear();
     m_focusStatus = FOCUS_UNSET;
 
-    m_facsimile = NULL;
+    // Freed after the children, whose elements point to its zones (MuseNote RC466)
+    if (m_facsimile) {
+        delete m_facsimile;
+        m_facsimile = NULL;
+    }
 
     m_drawingSmuflFontSize = 0;
     m_drawingLyricFontSize = 0;
