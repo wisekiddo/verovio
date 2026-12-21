@@ -499,6 +499,12 @@ private:
     std::pair<Measure *, double> WhereItsTimeFalls(Section *section, Measure *bar, double beat) const;
     /** [element] of [bar], placed where its time falls (RC55): the bar it goes into */
     Measure *PlaceByItsTime(Section *section, Measure *bar, ControlElement *element) const;
+    /**
+     * The vertical groups (@vgrp) of [section]'s marks, each in its bar, kept apart where they would draw two marks on
+     * one spot: the engine aligns a group's members at one height (MuseNote RC376). A pedal's group is its own pedal's;
+     * of two words, or two dynamics or wedges, of one group that meet on a staff, the earlier is left out
+     */
+    void KeepGroupsApart(Section *section);
 
     /*
      * Add a Layer element to the layer or to the LayerElement at the top of m_elementStack.
@@ -869,6 +875,9 @@ private:
     // The function of each pedal held down in the part ("" for the damper), by its MusicXML number: its stop and
     // its change lift that pedal (MuseNote RC369)
     std::map<int, std::string> m_heldPedalFuncs;
+    // The beat of each dynamics written in a note (timed by its note, @startid): KeepGroupsApart's time of it (MuseNote
+    // RC376)
+    std::map<const Dynam *, double> m_noteDynamBeats;
     std::vector<Tempo *> m_tempoStack;
     /**
      * The tempos the import has made, by their bar's count (m_measureCounts) and @tstamp: the score's start tempo before

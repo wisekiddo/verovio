@@ -460,6 +460,122 @@ Measure *MusicXmlInput::PlaceByItsTime(Section *section, Measure *bar, ControlEl
     return startBar;
 }
 
+void MusicXmlInput::KeepGroupsApart(Section *section)
+{
+    // The marks of a group, in the order the engine draws them: bar by bar, each bar's in its order. Each with the
+    // bar it stands in, by its place among the section's bars (they are the section's children until its parts and
+    // endings are made)
+    std::vector<std::pair<ControlElement *, int>> marks;
+    int last = 0; // the highest group: a group of its own is numbered past it
+    int bars = 0;
+    for (Object *child : section->GetChildren()) {
+        if (!child->Is(MEASURE)) continue;
+        for (Object *element : child->GetChildren()) {
+            if (!element->Is({ DIR, DYNAM, HAIRPIN, PEDAL })) continue;
+            ControlElement *mark = vrv_cast<ControlElement *>(element);
+            const AttVerticalGroup *group = dynamic_cast<const AttVerticalGroup *>(mark);
+            if (!group || !group->HasVgrp()) continue;
+            marks.push_back({ mark, bars });
+            last = std::max(last, group->GetVgrp());
+        }
+        ++bars;
+    }
+
+    // A pedal's group is its own: one height (its default-y, which its group was made of) and one function, as the
+    // engine draws one line of a function on a staff at a time (PreparePedalsFunctor). A damper and a sostenuto pedal
+    // held at once were aligned at one height, their lines drawn one over the other. One pedal's presses keep one
+    // group, however they are numbered: MusicXML's number tells pedals apart only while they overlap, and a stop is
+    // already the pedal's held under its number (MuseNote RC369). The first pedal met at a height keeps its group
+    std::map<std::pair<int, std::string>, int> pedalGroups;
+    std::set<int> heights;
+    for (const auto &[mark, bar] : marks) {
+        if (!mark->Is(PEDAL)) continue;
+        Pedal *pedal = vrv_cast<Pedal *>(mark);
+        const auto [group, isNew] = pedalGroups.try_emplace({ pedal->GetVgrp(), pedal->GetFunc() });
+        if (isNew) group->second = heights.insert(pedal->GetVgrp()).second ? pedal->GetVgrp() : ++last;
+        pedal->SetVgrp(group->second);
+    }
+
+    // Words are aligned in their group, and dynamics with wedges in theirs, on each staff, above it and below it
+    // (dynamics between two staves too): two marks of a group that meet there were drawn on one spot ("Swing" and
+    // "Foxtrot" written side by side at one time, "f" and "p" at one time). Two meet where they start at one time
+    // (a dynamics at a wedge's start is the wedge's line, "p <", and does not), or where one starts within the other's
+    // span (a wedge, a line of dashes: one at its end does not, "< f"). A mark that a later mark of its group meets is
+    // left out, in a group of its own, which the engine stacks as any other: the engine stacks a staff's marks in the
+    // order it draws them, each further from the staff, and then moves each group's members only further from it, so
+    // it never moves the later onto the earlier. (In a group of none, a dynamics at a wedge's end, or a wedge at a
+    // dynamics or a wedge, would be taken into the group of the mark it is linked with.)
+    struct Member {
+        ControlElement *mark;
+        AttVerticalGroup *group;
+        std::pair<int, double> start;
+        std::optional<std::pair<int, double>> end;
+        std::vector<int> staves;
+    };
+    const auto before = [](const std::pair<int, double> &a, const std::pair<int, double> &b) {
+        return (a.first < b.first) || ((a.first == b.first) && (a.second < b.second - 1e-6));
+    };
+    const auto meet = [&before](const Member &a, const Member &b) {
+        const bool aWedge = a.mark->Is(HAIRPIN);
+        const bool bWedge = b.mark->Is(HAIRPIN);
+        if (!before(a.start, b.start) && !before(b.start, a.start)) {
+            if (a.end.has_value() == b.end.has_value()) return true;
+            return !((aWedge && !b.end) || (bWedge && !a.end));
+        }
+        const Member &first = before(a.start, b.start) ? a : b;
+        const Member &second = before(a.start, b.start) ? b : a;
+        return first.end && before(second.start, *first.end);
+    };
+    std::map<std::tuple<bool, int, data_STAFFREL>, std::vector<Member>> groups;
+    for (const auto &[mark, bar] : marks) {
+        if (mark->Is(PEDAL)) continue;
+        AttVerticalGroup *group = dynamic_cast<AttVerticalGroup *>(mark);
+        const AttPlacementRelStaff *placed = dynamic_cast<const AttPlacementRelStaff *>(mark);
+        const data_STAFFREL place = (placed && placed->HasPlace()) ? placed->GetPlace() : STAFFREL_below;
+        // (the engine aligns no group within a staff, nor words or wedges between two)
+        const bool between = mark->Is(DYNAM) && (place == STAFFREL_between);
+        if ((place != STAFFREL_above) && (place != STAFFREL_below) && !between) continue;
+        const TimeSpanningInterface *span = mark->GetTimeSpanningInterface();
+        if (!span) continue;
+        Member member{ mark, group, { bar, 0.0 }, std::nullopt, span->GetStaff() };
+        if (span->HasStartid()) {
+            const auto beat = mark->Is(DYNAM) ? m_noteDynamBeats.find(vrv_cast<const Dynam *>(mark))
+                                              : m_noteDynamBeats.end();
+            if (beat == m_noteDynamBeats.end()) continue;
+            member.start.second = beat->second;
+        }
+        else if (span->HasTstamp()) {
+            member.start.second = span->GetTstamp();
+        }
+        else {
+            continue;
+        }
+        if (span->HasTstamp2()) {
+            member.end = std::make_pair(bar + span->GetTstamp2().first, span->GetTstamp2().second);
+        }
+        // (a wedge with no end is not drawn)
+        else if (mark->Is(HAIRPIN)) {
+            continue;
+        }
+        groups[{ mark->Is(DIR), group->GetVgrp(), place }].push_back(member);
+    }
+    for (const auto &[key, members] : groups) {
+        std::vector<AttVerticalGroup *> leftOut;
+        for (auto a = members.begin(); a != members.end(); ++a) {
+            for (auto b = std::next(a); b != members.end(); ++b) {
+                const bool sameStaff = std::any_of(a->staves.begin(), a->staves.end(), [&b](int n) {
+                    return std::find(b->staves.begin(), b->staves.end(), n) != b->staves.end();
+                });
+                if (sameStaff && meet(*a, *b)) {
+                    leftOut.push_back(a->group);
+                    break;
+                }
+            }
+        }
+        for (AttVerticalGroup *group : leftOut) group->SetVgrp(++last);
+    }
+}
+
 Measure *MusicXmlInput::ContentMeasureOf(const Measure *read) const
 {
     const auto iter = m_contentMeasures.find(read);
@@ -1636,6 +1752,7 @@ bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
         measure = this->PlaceByItsTime(section, measure, iter.second);
         measure->AddChild(iter.second);
     }
+    this->KeepGroupsApart(section);
 
     // manage sections: create new <section> / <ending> elements and move the corresponding measures into them
     // (a part that holds no bar is none: left in, it stood between two parts of one ending and parted them)
@@ -4550,6 +4667,7 @@ void MusicXmlInput::ReadMusicXmlNote(
         m_controlElements.push_back({ measure, dynam });
         dynam->SetStaff(staff->AttNInteger::StrToXsdPositiveIntegerList(std::to_string(notationStaffN)));
         dynam->SetStartid(m_ID);
+        m_noteDynamBeats[dynam] = (double)onsetTicks * (double)m_meterUnit / (double)(4 * m_ppq) + 1.0;
         if (xmlDynam.attribute("id")) dynam->SetID(xmlDynam.attribute("id").as_string());
         // place
         dynam->SetPlace(dynam->AttPlacementRelStaff::StrToStaffrel(xmlDynam.attribute("placement").as_string()));
