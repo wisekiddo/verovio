@@ -669,9 +669,10 @@ int BoundingBox::Intersects(const FloatingCurvePositioner *curve, Accessor type,
             // The curve is already below the content
             if ((curve->GetTopBy(type) + margin) < this->GetBottomBy(type)) return 0;
             int xMaxY = curve->CalcMinMaxY(topBezier);
-            int leftY = BoundingBox::CalcBezierAtPosition(bottomBezier, this->GetLeftBy(type)) + margin;
-            int rightY = BoundingBox::CalcBezierAtPosition(bottomBezier, this->GetRightBy(type)) + margin;
-            // Everything is underneath
+            // Everything is underneath, by the margin at least: the margin is the space kept from the curve, as every
+            // shift returned here keeps it
+            int leftY = BoundingBox::CalcBezierAtPosition(bottomBezier, this->GetLeftBy(type)) - margin;
+            int rightY = BoundingBox::CalcBezierAtPosition(bottomBezier, this->GetRightBy(type)) - margin;
             if ((leftY >= this->GetTopBy(type)) && (rightY >= this->GetTopBy(type))) return 0;
             // Recalculate for above
             leftY = BoundingBox::CalcBezierAtPosition(topBezier, this->GetLeftBy(type)) + margin;
@@ -688,9 +689,9 @@ int BoundingBox::Intersects(const FloatingCurvePositioner *curve, Accessor type,
             // The curve is already above the content
             if ((curve->GetBottomBy(type) - margin) > this->GetTopBy(type)) return 0;
             int xMinY = curve->CalcMinMaxY(bottomBezier);
-            // Check if the box is above
-            int leftY = BoundingBox::CalcBezierAtPosition(topBezier, this->GetLeftBy(type)) - margin;
-            int rightY = BoundingBox::CalcBezierAtPosition(topBezier, this->GetRightBy(type)) - margin;
+            // Check if the box is above, by the margin at least (as underneath a curve above)
+            int leftY = BoundingBox::CalcBezierAtPosition(topBezier, this->GetLeftBy(type)) + margin;
+            int rightY = BoundingBox::CalcBezierAtPosition(topBezier, this->GetRightBy(type)) + margin;
             if ((leftY <= this->GetBottomBy(type)) && (rightY <= this->GetBottomBy(type))) return 0;
             // Recalculate for below
             leftY = BoundingBox::CalcBezierAtPosition(bottomBezier, this->GetLeftBy(type)) - margin;
@@ -725,8 +726,8 @@ int BoundingBox::Intersects(const FloatingCurvePositioner *curve, Accessor type,
         }
         else {
             int xMinY = curve->CalcMinMaxY(topBezier);
-            // The starting point is below the bottom
-            if (p2.y < this->GetBottomBy(type) + margin) return 0;
+            // The end point is below the bottom, by the margin at least (as a curve above's is above the top)
+            if (p2.y < this->GetBottomBy(type) - margin) return 0;
             // The left point is beyond (before) the summit of the curve
             if (this->GetLeftBy(type) < (p1.x + xMinY))
                 return (curve->GetBottomBy(type) - this->GetTopBy(type) - margin);
@@ -760,8 +761,8 @@ int BoundingBox::Intersects(const FloatingCurvePositioner *curve, Accessor type,
         }
         else {
             int xMinY = curve->CalcMinMaxY(bottomBezier);
-            // The starting point is below the bottom
-            if (p1.y < this->GetBottomBy(type) + margin) return 0;
+            // The starting point is below the bottom, by the margin at least (as a curve above's is above the top)
+            if (p1.y < this->GetBottomBy(type) - margin) return 0;
             // The right point is beyond the summit of the curve
             if (this->GetRightBy(type) > (p1.x + xMinY))
                 return (curve->GetBottomBy(type) - this->GetTopBy(type) - margin);
