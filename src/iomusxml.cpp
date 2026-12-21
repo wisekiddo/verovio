@@ -2473,6 +2473,8 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
     if (barTime && !this->TicksFillTheBar(barTime)) {
         measure->SetMetcon(BOOLEAN_false);
     }
+    // where the parts of the order of play that its segnos and codas begin start (MuseNote RC281)
+    this->StartPartsAtTargets(node, barTime);
 
     this->MatchTies(measure);
     // A tie whose voice went on without it, and that no other voice ended, is left out (it ties nothing: it was
@@ -2959,7 +2961,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
                     if (!jump->label.empty() && (jump->label != ((kind == "segno" || kind == "dalsegno") ? "segno" : "coda"))) {
                         dir->SetLabel(jump->label);
                     }
-                    this->PlayJumpOfWords(jump->kind, jump->label, jump->times, jump->playRepeats);
+                    this->PlayJumpOfWords(jump->kind, jump->label, this->PlaceOf(node), jump->times, jump->playRepeats);
                     // what the words say more than the jump's name: its passes, and that the repeats are played
                     // again after it, kept in its type as a sound's time-only is (MuseNote RC75)
                     if (!jump->times.empty()) wordsTokens += " " + order::TimesToken(jump->times);
@@ -3066,7 +3068,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
         const std::string kind = xmlJump.node().name();
         const std::string name = NameOfSign(node.parent(), kind);
         if (!SoundOfScoreGives(node, kind)) {
-            this->PlayJumpOfWords(kind, name.empty() ? kind : name);
+            this->PlayJumpOfWords(kind, name.empty() ? kind : name, this->PlaceOf(node));
         }
         RepeatMark *mark = new RepeatMark();
         mark->SetPlace(mark->AttPlacementRelStaff::StrToStaffrel(placeStr.c_str()));
@@ -5028,18 +5030,11 @@ void MusicXmlInput::ReadMusicXmlSound(pugi::xml_node node, Measure *measure, Sec
         }
     }
 
-    // segno
-    if (node.attribute("segno")) {
-        if (!m_sectionStart) m_sectionStart = musicxml::SectionInfo();
-        m_sectionStart->m_segnoLabel = node.attribute("segno").as_string();
-        if (m_sectionStart->m_segnoLabel.empty()) m_sectionStart->m_segnoLabel = "segno";
-    }
-
-    // coda
-    if (node.attribute("coda")) {
-        if (!m_sectionStart) m_sectionStart = musicxml::SectionInfo();
-        m_sectionStart->m_codaLabel = node.attribute("coda").as_string();
-        if (m_sectionStart->m_codaLabel.empty()) m_sectionStart->m_codaLabel = "coda";
+    // segno and coda: the bar's target of the kind, at the sound's place (MuseNote RC281)
+    for (const char *kind : { "segno", "coda" }) {
+        if (!node.attribute(kind)) continue;
+        const std::string label = node.attribute(kind).as_string();
+        m_jumpTargets[kind] = { label.empty() ? kind : label, this->PlaceOf(node) };
     }
 
     // forward-repeat
@@ -5209,13 +5204,11 @@ std::optional<MusicXmlInput::WordsJump> MusicXmlInput::JumpOfWords(const std::st
 }
 
 void MusicXmlInput::PlayJumpOfWords(
-    const std::string &kind, const std::string &label, const std::list<int> &times, bool playRepeats)
+    const std::string &kind, const std::string &label, int place, const std::list<int> &times, bool playRepeats)
 {
     if (kind == "segno" || kind == "coda") {
         // (a target's sound in the measure is the one: it is not overwritten, and overwrites this)
-        if (!m_sectionStart) m_sectionStart = musicxml::SectionInfo();
-        std::string &target = (kind == "segno") ? m_sectionStart->m_segnoLabel : m_sectionStart->m_codaLabel;
-        if (target.empty()) target = label.empty() ? kind : label;
+        if (!m_jumpTargets.contains(kind)) m_jumpTargets[kind] = { label.empty() ? kind : label, place };
         return;
     }
     if (!m_sectionStop) m_sectionStop = musicxml::SectionInfo();
@@ -5237,6 +5230,59 @@ void MusicXmlInput::PlayJumpOfWords(
             timesGiven ? times : std::list<int>{ 2 }, timesGiven));
     }
     if (!m_jumps.empty() && ((kind == "dacapo") || (kind == "dalsegno"))) m_jumps.back().m_playRepeats = playRepeats;
+}
+
+int MusicXmlInput::PlaceOf(const pugi::xml_node node) const
+{
+    assert(node);
+
+    // a sound's own offset moves what it plays, over its direction's (MusicXML 4.0, <sound>)
+    const bool isSound = this->IsElement(node, "sound");
+    if (isSound && node.child("offset")) return m_durTotal + node.child("offset").text().as_int();
+    // a direction's moves what it shows, and what it plays where it says so (MusicXML 4.0, <offset>: "The current
+    // musical location is always within the current measure, even at the end of a measure")
+    const pugi::xml_node direction = isSound ? node.parent() : node;
+    const pugi::xml_node offset = this->IsElement(direction, "direction") ? direction.child("offset") : pugi::xml_node();
+    const bool moves = offset && this->HasAttributeWithValue(offset, "sound", "yes");
+    return m_durTotal + (moves ? offset.text().as_int() : 0);
+}
+
+void MusicXmlInput::StartPartsAtTargets(const pugi::xml_node node, int barTime)
+{
+    // MusicXML places a direction and its sound at their time in the bar. A segno or a coda after all of the bar's
+    // music, in every voice, stands at its right barline, which is the next bar's start, and a jump returns there. It
+    // was this bar's start: a D.S. to a segno written after a bar's last note played that bar again (MuseNote RC281).
+    // A bar that keeps no time of its own (a multi-bar rest's, read with its marks alone) keeps its own, as the last
+    // bar does, which has none after it.
+    const bool barFollows = !node.next_sibling("measure").empty();
+    const auto labelOf = [this](const std::string &kind) -> std::string & {
+        if (!m_sectionStart) m_sectionStart = musicxml::SectionInfo();
+        return (kind == "segno") ? m_sectionStart->m_segnoLabel : m_sectionStart->m_codaLabel;
+    };
+    std::map<std::string, std::string> atEnd;
+    for (const auto &[kind, target] : m_jumpTargets) {
+        if ((barTime > 0) && (target.m_place >= barTime) && barFollows) {
+            atEnd[kind] = target.m_label;
+        }
+        else {
+            labelOf(kind) = target.m_label;
+        }
+    }
+    // the bar before's, at this bar's start. Where the bar has one of its own of the kind, they are one target if they
+    // are named alike; otherwise its own is kept, as a part of the order has one segno and one coda
+    for (const auto &[kind, label] : m_targetsOfNextBar) {
+        std::string &own = labelOf(kind);
+        if (own.empty()) {
+            own = label;
+        }
+        else if (own != label) {
+            LogWarning("MusicXML import: the %s '%s' after the music of the bar before bar %s, and that bar's own '%s', "
+                       "stand at its start: its own is kept",
+                kind.c_str(), label.c_str(), node.attribute("number").as_string(), own.c_str());
+        }
+    }
+    m_targetsOfNextBar = std::move(atEnd);
+    m_jumpTargets.clear();
 }
 
 bool MusicXmlInput::MeasureHoldsToCoda(const pugi::xml_node measure)

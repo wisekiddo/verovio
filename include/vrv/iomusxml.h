@@ -263,6 +263,15 @@ namespace musicxml {
         std::string m_glyphName;
         std::string m_glyphAuth;
     };
+
+    /**
+     * A segno or coda that a jump returns to, read in a bar: its label, and its place in the bar in divisions from the
+     * bar's start (MusicXmlInput::PlaceOf). Where a part of the order of play starts (MuseNote RC281)
+     */
+    struct JumpTarget {
+        std::string m_label;
+        int m_place = 0;
+    };
 } // namespace musicxml
 
 #endif // NO_MUSICXML_SUPPORT
@@ -371,9 +380,24 @@ private:
         bool playRepeats = false; // "with repeat": the repeats are played again after the jump
     };
     static std::optional<WordsJump> JumpOfWords(const std::string &text);
-    /** What a jump or sign read from its words or its sign does to the order of play, as its <sound> would */
-    void PlayJumpOfWords(const std::string &kind, const std::string &label, const std::list<int> &times = {},
+    /**
+     * What a jump or sign read from its words or its sign does to the order of play, as its <sound> would: a segno or
+     * a coda at [place] in its bar (PlaceOf)
+     */
+    void PlayJumpOfWords(const std::string &kind, const std::string &label, int place, const std::list<int> &times = {},
         bool playRepeats = false);
+    /**
+     * The place of [node], a direction or a sound, in the bar being read: divisions from the bar's start, MusicXML's
+     * current musical location (MusicXML 4.0, <offset>). A direction's offset moves what it shows, and what it plays
+     * only where it says sound="yes"; a sound's own offset moves what it plays, over its direction's (MuseNote RC281)
+     */
+    int PlaceOf(const pugi::xml_node node) const;
+    /**
+     * The segnos and codas read in the bar [node] (m_jumpTargets) start parts of the order of play: each at the bar's
+     * start, and one after all of the bar's music ([barTime], its longest voice's time) at the next bar's, which that
+     * bar takes when it is read (m_targetsOfNextBar). The last bar keeps its own. (MuseNote RC281)
+     */
+    void StartPartsAtTargets(const pugi::xml_node node, int barTime);
     /**
      * Whether a <sound> anywhere in the score of [node] gives a jump or sign of [kind] (a measure's own, or a
      * direction's): then the score gives that kind's playback, and its words and signs of the kind are its print
@@ -816,6 +840,11 @@ private:
     /* Current section/ending info for start/stop */
     std::optional<musicxml::SectionInfo> m_sectionStart;
     std::optional<musicxml::SectionInfo> m_sectionStop;
+    /* The segnos and codas read in the measure being read, by kind ("segno", "coda"), each with its place in it: where
+     * the parts of the order of play they begin start (StartPartsAtTargets: MuseNote RC281) */
+    std::map<std::string, musicxml::JumpTarget> m_jumpTargets;
+    /* Those the measure read last ended with, by kind: labels of the next measure's start (MuseNote RC281) */
+    std::map<std::string, std::string> m_targetsOfNextBar;
     /* The jumps of the measure being read, each for its times: a barline can hold several (MuseNote RC36) */
     std::vector<musicxml::JumpInfo> m_jumps;
     std::optional<musicxml::FineInfo> m_fineInfo;
