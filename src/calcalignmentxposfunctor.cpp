@@ -117,13 +117,13 @@ FunctorCode CalcAlignmentXPosFunctor::VisitMeasureAligner(MeasureAligner *measur
 
 FunctorCode CalcAlignmentXPosFunctor::VisitSystem(System *system)
 {
-    // A line holding no measure (a text division's) spaces nothing: the line after it is estimated after the line of
-    // music before it, as without it (MuseNote RC456)
+    // A line holding no measure (a text division's) spaces nothing (MuseNote RC456)
     if (system->GetChildCount(MEASURE) == 0) return FUNCTOR_CONTINUE;
-    const double ratio = system->EstimateJustificationRatio(m_doc);
-    if ((!system->IsLastOfMdiv() && !system->IsLastOfSelection()) || (ratio < m_estimatedJustificationRatio)) {
-        m_estimatedJustificationRatio = ratio;
-    }
+    // A movement's last line, which is not justified, is spaced from the line before it in the score, which the
+    // functor, made for each page, does not hold where the line begins a page (MuseNote RC463)
+    const bool lastLine = (system->IsLastOfMdiv() || system->IsLastOfSelection());
+    m_estimatedJustificationRatio
+        = lastLine ? system->EstimateLastLineJustificationRatio(m_doc) : system->EstimateJustificationRatio(m_doc);
 
     return FUNCTOR_CONTINUE;
 }

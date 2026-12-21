@@ -445,6 +445,19 @@ double System::EstimateJustificationRatio(const Doc *doc) const
         return 1.0;
     }
 
+    // A system laid out too wide is laid out again tighter, past the bound (MuseNote RC211)
+    return this->EstimateCastOffJustificationRatio(doc) * m_drawingSpacingFactor;
+}
+
+double System::EstimateCastOffJustificationRatio(const Doc *doc) const
+{
+    assert(doc);
+
+    // We can only estimate if cast off system widths are available
+    if ((m_castOffTotalWidth == 0) || (m_castOffJustifiableWidth == 0)) {
+        return 1.0;
+    }
+
     // With what the line breaker counted beyond the start too (MuseNote RC215)
     const double nonJustifiableWidth = m_systemLeftMar + m_systemRightMar + m_castOffTotalWidth
         - m_castOffJustifiableWidth + m_castOffScoreDefWidth + m_castOffRoomWidth;
@@ -453,10 +466,38 @@ double System::EstimateJustificationRatio(const Doc *doc) const
 
     // Apply dampening and bound compression
     estimatedRatio *= 0.95;
-    estimatedRatio = std::max(estimatedRatio, 0.8);
+    return std::max(estimatedRatio, 0.8);
+}
 
-    // A system laid out too wide is laid out again tighter, past the bound (MuseNote RC211)
-    return estimatedRatio * m_drawingSpacingFactor;
+double System::EstimateLastLineJustificationRatio(const Doc *doc) const
+{
+    // Upstream's rule (4b654f2d8, "Estimate justification ratio"): the smaller of its own estimate and the line
+    // before's, a line justified passing on its own, a last line (of a movement, of a selection) the smaller of its own
+    // and the one passed on to it, no line before the neutral 1.0. The lines before are read in the score, not on the
+    // page, by the estimate of their cast-off widths, which their own page's layout leaves as it is: the last line is
+    // spaced alike on a page of its own, on a page with the line before, and whichever page is laid out first (MuseNote
+    // RC463)
+    double ratio = this->EstimateJustificationRatio(doc);
+    for (const System *before = this->GetPreviousLineOfMusic(); before; before = before->GetPreviousLineOfMusic()) {
+        ratio = std::min(ratio, before->EstimateCastOffJustificationRatio(doc));
+        if (!before->IsLastOfMdiv() && !before->IsLastOfSelection()) return ratio;
+    }
+    return std::min(ratio, 1.0);
+}
+
+const System *System::GetPreviousLineOfMusic() const
+{
+    const Object *page = this->GetParent();
+    assert(page);
+    const Object *line = page->GetPrevious(this, SYSTEM);
+    while (page) {
+        while (line && (line->GetChildCount(MEASURE) == 0)) line = page->GetPrevious(line, SYSTEM);
+        if (line) return vrv_cast<const System *>(line);
+        // On to the page before
+        page = (page->Is(PAGE) && page->GetParent()) ? page->GetParent()->GetPrevious(page, PAGE) : NULL;
+        line = page ? page->GetLast(SYSTEM) : NULL;
+    }
+    return NULL;
 }
 
 double System::GetJustificationRatio(const Doc *doc) const

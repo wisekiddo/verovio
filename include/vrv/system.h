@@ -165,6 +165,24 @@ public:
     double EstimateJustificationRatio(const Doc *doc) const;
 
     /**
+     * The estimate from the cast-off system widths alone, without what the system's own layout made of it (the spacing
+     * factor): the same whether or not its page is laid out (MuseNote RC463)
+     */
+    double EstimateCastOffJustificationRatio(const Doc *doc) const;
+
+    /**
+     * The estimate a movement's last line, which is not justified, is laid out with: the smaller of its own and the
+     * one the lines of music before it in the score pass on, on whichever page they are (MuseNote RC463)
+     */
+    double EstimateLastLineJustificationRatio(const Doc *doc) const;
+
+    /**
+     * The line of music before the system in the score, on its page or on a page before: a line holding no measure (a
+     * text division's) is none (MuseNote RC456, RC463)
+     */
+    const System *GetPreviousLineOfMusic() const;
+
+    /**
      * The ratio JustifyXFunctor applies to the system's justifiable width, as it computes it: below 1, the system
      * is laid out wider than the page holds (MuseNote RC211).
      */
