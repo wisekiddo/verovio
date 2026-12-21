@@ -14155,18 +14155,23 @@ bool HumdrumInput::fillContentsOfLayer(int track, int startline, int endline, in
     // whole-measure rests later.  Also have to deal with
     // pedal mark in mrest meaures.
     if (hasFullMeasureRest(layerdata, timesigdurs[startline], duration)) {
-        // What the bar holds besides its rest: each token's directions, but those of the barline that opens it (the
-        // bar before reads them: read again, they would be drawn twice), and what each interpretation sets. MuseNote
-        // patch 135 (RC171): a bar of a whole-bar rest read the pedal marks of its interpretations only, and a *MM, a
-        // *tscale or an ottava's end there was lost. No note of the layer is passed: the bar has none. The first bar
-        // of a rest of several bars reads it alike: it read only its data's directions, and lost a tempo, an
-        // ottava's end and the rest's dynamics there (MuseNote RC351).
+        // What the bar holds besides its rest: the directions of the tokens any other bar reads them from (its data,
+        // a meter, and the barline that closes it; the barline that opens it is the bar before's: read again, its
+        // directions would be drawn twice), and what each interpretation sets. MuseNote patch 135 (RC171): a bar of a
+        // whole-bar rest read the pedal marks of its interpretations only, and a *MM, a *tscale or an ottava's end
+        // there was lost. No note of the layer is passed: the bar has none. The first bar of a rest of several bars
+        // reads it alike: it read only its data's directions, and lost a tempo, an ottava's end and the rest's
+        // dynamics there (MuseNote RC351). A text above another interpretation is no direction, as in any other bar:
+        // an ending's number, which the converter writes as its label's text, was read again here as a <dir>, and a
+        // text above a clef, a key or a *MM became one with no time (MuseNote RC403).
         const auto readRestBar = [&]() {
             for (int z = 0; z < (int)layerdata.size(); ++z) {
                 if ((z == 0) && layerdata[z]->isBarline()) {
                     continue;
                 }
-                processDirections(layerdata[z], staffindex);
+                if (layerdata[z]->isData() || layerdata[z]->isTimeSignature() || layerdata[z]->isBarline()) {
+                    processDirections(layerdata[z], staffindex);
+                }
                 if (layerdata[z]->isInterpretation()) {
                     handleInterpretationState(layerdata[z], staffindex, NULL);
                 }
