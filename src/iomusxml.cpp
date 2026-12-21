@@ -677,7 +677,11 @@ void MusicXmlInput::AddMeasure(Section *section, Measure *measure, int i)
         // closing a section: open a new one
         if (m_sectionStop && !m_sections.empty()) {
             if (m_sectionStop->m_classId == ENDING) {
-                m_sections.back().first.m_endingInfo = m_sectionStop->m_endingInfo;
+                // The stop says how the ending's bracket ends (a stop: with a hook; a discontinue: with none), and no
+                // more: the ending's number and printed text are its start's, which a stop of the same number closes.
+                // (The stop's replaced them, its text empty in every file: an ending drawn by its number, not by what
+                // its page prints, "1" for "2" in a second ending numbered "1", "2" for "2.". MuseNote RC409.)
+                m_sections.back().first.m_endingInfo.m_type = m_sectionStop->m_endingInfo.m_type;
                 m_openEnding.reset();
                 // A repeat sign on the barline that ends it is played as written: its count is kept. (It was
                 // dropped: the count fell to once, and a repeat whose barline also holds an ending's stop was not
@@ -1441,6 +1445,17 @@ namespace {
         for (Object *child : parent->GetChildren()) HoldTextsAsMeiHoldsThem(child);
     }
 
+    // [ending] named as its MusicXML start [info] names it (MuseNote RC409). The number names the passes the ending is
+    // played in: MEI's @n, which the order of play, the editors and the exports read. The text is what the page prints
+    // where it differs from the number ("1.", "Fine", the "2" of a second ending its exporter numbers "1"): MEI's
+    // @label, which the engine draws before @n (upstream 57f56d0da). (Upstream's reader writes the text as @n, and the
+    // passes are then read from what is printed: an ending "Fine" names none, and "1." is no MusicXML number.)
+    void NameEnding(Ending *ending, const musicxml::EndingInfo &info)
+    {
+        ending->SetN(info.m_number);
+        if (!info.m_text.empty() && (info.m_text != info.m_number)) ending->SetLabel(info.m_text);
+    }
+
 } // namespace
 
 bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
@@ -1786,7 +1801,7 @@ bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
         if (last != iter) {
             Ending *ending = new Ending();
             const musicxml::EndingInfo &first = iter->first.m_endingInfo;
-            ending->SetN(first.m_text.empty() ? first.m_number : first.m_text);
+            NameEnding(ending, first);
             ending->SetLendsym((last->first.m_endingInfo.m_type == "discontinue") ? LINESTARTENDSYMBOL_none
                                                                                   : LINESTARTENDSYMBOL_angledown);
             section->InsertBefore(iter->second.front(), ending);
@@ -1817,13 +1832,7 @@ bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
         Object *target = NULL;
         if (iter->first.m_classId == ENDING) {
             Ending *ending = new Ending();
-            // some musicXML exporters tend to ignore the <ending> text, so take @number instead.
-            if (iter->first.m_endingInfo.m_text.empty()) {
-                ending->SetN(iter->first.m_endingInfo.m_number);
-            }
-            else {
-                ending->SetN(iter->first.m_endingInfo.m_text);
-            }
+            NameEnding(ending, iter->first.m_endingInfo);
             ending->SetLendsym(LINESTARTENDSYMBOL_angledown); // default, does not need to be written
             if (iter->first.m_endingInfo.m_type == "discontinue") {
                 ending->SetLendsym(LINESTARTENDSYMBOL_none); // no ending symbol
