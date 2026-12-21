@@ -2989,6 +2989,457 @@ subcase (it fails on tb.18); no output of the parity set changes.
 
 **Upstream status**: not offered.
 
+### 325. An element built anew, or built no more, moves no id (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC473, finding W414), on patches 294, 301 and 302. Ours.
+
+- **The cause.** Ids come from one sequence, and these patches have the MusicXML reader build an element more (a
+  `<rend>` for words aligned by their `justify`, or ending at their bar's barline; a `<dir>` for a segno or coda that
+  only a sound gives) or one fewer (a `<rend>` for words whose sound is no jump). Every later note took another's id, in
+  50 songs.
+- **The fix.** An element built anew has its owner's id with a name (`NewBesideSequence`) and takes none of the
+  sequence; one built no more leaves its id untaken, as patches 188 and 222 do.
+- **What it changes.** Every note, chord, rest and bar keeps the id tb.79 gave it, which MuseNote's marks and takes
+  name.
+
+### 324. A layout redone breaks the score as loading it does (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC472, finding W412). A port of upstream 507f513b1 (#4689, closes #4685), with a
+part of ours.
+
+- **The cause.** Two functions decide how a score is broken, by two rules. Loading (`Toolkit::LoadData`) takes the
+  score's own breaks where its file holds any. Redoing (`Toolkit::RedoLayout`) took them only with a `<pb>`, and its
+  line breaks alone (`breaks: line`) always.
+- **The fix.** Redoing asks what loading asks, a `<pb>` or a `<sb>`: upstream's fix for the breaks as encoded, the
+  same rule, ours, for the line breaks.
+- **What it changes.** A score with line breaks and no page break keeps its lines when its layout is redone; one that
+  holds no break, asked for its line breaks, is broken by the engine and not put on one line. No app of ours does
+  either.
+
+### 323. A line is counted as it is drawn, wherever the layout starts (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC470, finding W410), on patches 160 (RC239) and 318. Ours.
+
+- **The cause.** Lines are counted on the score laid out on one line, which nothing draws. (1) That layout's first
+  verse was taken for a line's first, which never moves back, though where a layout starts is not where a line does:
+  an editor's window counted a measure wider than the score. (2) What a line's first syllables take on it was the
+  furthest any of them had moved back: too much where the measure had that room already, too little where two each
+  need theirs.
+- **The fix.** (1) On that layout alone (`Page::LayOutHorizontally` with `countLines`), its first verse, beginning
+  after its first measure, moves back as after a verse far before it. Every layout that is drawn keeps upstream's
+  rule. (2) Each first verse takes its own room, shared in one place of a measure, less what the layout has already
+  (`AdjustSylSpacingFunctor::RecordSylRooms`, `CastOffLinesFunctor::CalcSylRoom`).
+- **What it changes.** The Compose editor's window draws each line as the score does (48 lines were up to 2 px off).
+  98.4 % of lines with lyrics are counted exactly (96.3 % before). Of 2,541 songs, 15 break at other measures at a
+  page 2100 wide and 24 at 1000, most taking one more; in 612 and 811 notes move on the same lines, by at most 3.0 and
+  4.3 px.
+
+### 322. A document frees its facsimile (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC466, finding W406). Ours: upstream's develop has the same leak.
+
+- **The cause.** The MEI reader makes the facsimile and the document only points to it: neither a new load nor the
+  document's end freed it.
+- **The fix.** The document owns it, as it owns its selection pages: freed where it is reset, after its children, and
+  when it is destroyed.
+- **What it changes.** A file with a facsimile no longer leaves it in memory, with its surfaces and zones, each time
+  it is opened.
+
+### 321. A transcription is marked only with its facsimile, and a syllable's zone read where one is linked (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC467, finding W407). A port of upstream's facsimile rework: #4497 (1a7b360be,
+5dc9b01f5, 1178d2974, 013247b24, b5c53b470), #4517 (472447483) and #4518 (66687c663).
+
+- **The cause.** A syllable with `@facs` was read through its zone in layouts that link none.
+- **The fix.** Upstream's: the zone is read where it is linked; a document is a transcription only with its facsimile.
+- **What it changes.** A neume MEI whose facsimile has no type opens; it crashed the app.
+
+### 320. A transcription whose facsimile places not every element is read as a score (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC464, finding W404), on patch 321. Ours: upstream's develop has the same crash.
+
+- **The cause.** The sync from a facsimile reads the zone of every element it places, which MEI makes optional
+  (`@facs`): an element with none was read through NULL.
+- **The fix.** Such a document is read as a score, its facsimile kept, with a warning that names the element
+  (`SyncFromFacsimileFunctor::Places` says which classes the sync places).
+- **What it changes.** These MEI files open; they crashed the app.
+
+### 319. A movement's last line is spaced by the line before it on whichever page (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC463, finding W403). Ours: upstream's develop has the same rule within a page.
+
+- **The cause.** A last line takes the smaller of its own spacing estimate and the line before's, which each page's
+  layout forgot: a last line that begins a page was spaced from no line before it.
+- **The fix.** Each page starts from the estimate of the last line of music before it, whichever page is drawn first.
+- **What it changes.** The last line stands alike in tiles, in pages and in one page: it differed in 3,300 of 4,147
+  songs (tiles) and 117 (pages).
+
+### 318. Every way of breaking lines counts and estimates a line alike (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC459, finding W399). Ours: upstream's develop has the same difference.
+
+- **The cause.** A score laid out by its own breaks (`breaks: encoded`) was cast off without being laid out, so each
+  line's spacing was estimated at 1.0; the line layout left out the fork's counts.
+- **The fix.** The counts are in one class, `CastOffLinesFunctor`, that every layout uses, and the encoded layout lays
+  the score out on one line first (`Doc::LayOutHorizontallyForCastOff`), as the line breaker does.
+- **What it changes.** An edited line of the Compose editor is drawn where the score's own layout puts it: it was off
+  in 3,713 of 3,791 songs, by at most 74 px.
+
+### 317. The whole layout is restored with the cached horizontal layout (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC457, finding W397). A port of upstream #4663, #4675, #4676 and #4653.
+
+- **The cause.** A layout redone from its cache kept some values of the layout before, and lost others.
+- **The fix.** Upstream's, with the fork's own cached values (RC225, RC231, RC239, RC240) on its API.
+- **What it changes.** In the Compose editor, a score with part names lays out after a zoom as when opened at that
+  size.
+
+### 316. The scoreDef's width is reserved when casting off and estimating justification (tb.80)
+
+MuseNote plan V3_3_0_04. A port of upstream #4655, its six commits, as the base of the line breaker's patches here.
+
+- **What it does.** Each line's clefs and keys are counted in the width the line breaker fills and in the spacing
+  estimate, encoded and smart breaks included.
+- **What stays ours.** The start as the line draws it (patch 152), the first line's labels in the estimate (patch 153)
+  and what a line takes beyond its measures.
+
+### 315. A break after the last measure leaves no line; a text division has a line of its own in every layout (tb.80)
+
+MuseNote plan V3_3_0_04 (root causes RC455 and RC458, findings W394 and W398). Ours: upstream's develop has the same
+code.
+
+- **The cause.** A break of the score's own opened a line at once, before any measure came; and the encoded and line
+  layouts put a text division into the line being filled.
+- **The fix.** A break only ends the line before it, and the next measure begins the next. A division takes its own
+  line in every layout, as the line breaker gives it.
+- **What it changes.** MEI files with a break or a division after their last measure, or a division between measures:
+  no blank line at the end, no text drawn over the music. No catalog song has one.
+
+### 314. A line with no measure is no line of music (tb.80)
+
+MuseNote plan V3_3_0_04 (root causes RC456, RC460 and RC465, findings W396, W400 and W405). Ours: upstream's develop
+has the same code.
+
+- **The cause.** The spacing estimate, a movement's first and last lines, the system divider and the line that
+  condensing keeps whole each read a text division's line as one of music.
+- **The fix.** Each passes over it. A system divider stands midway between two lines of music on a page, and none
+  beside a division.
+- **What it changes.** MEI files with a text division alone.
+
+### 313. Measures held for the next line are placed where a division or a smart break comes after them (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC444, findings W393 and W395). Ours: upstream's develop has the same code.
+
+- **The cause.** A measure whose words reach past its barline is held to begin a line with the next. A text division
+  was put ahead of it, and a smart break ended the line without it.
+- **The fix.** The measures held end the line before where they fit it, and else begin the next; a smart break is
+  judged on the line it ends; what the score holds before a division is written before it.
+- **What it changes.** MEI files with a text division, and layouts with smart breaks. No app of ours uses those.
+
+### 307. A line a smart break or a text division ends is ended, and the next begun, as every line (tb.80)
+
+MuseNote plan V3_3_0_04 (root causes RC452 and RC454, findings W390 and W392). Ours, on patch 316.
+
+- **The cause.** Those lines were closed and opened outside the line breaker, without their start, the change they end
+  with and the room past their last barline.
+- **The fix.** One function ends a line (`CountLineEnd`), and the next line's first measure begins it.
+- **What it changes.** With smart breaks, no line holds a measure more than fits (14 of 88 test layouts); after a text
+  division a line holds as many as fit (62 of 100). No catalog song has a division, and no app of ours uses smart
+  breaks.
+
+### 306. The first line is counted from the score's first measure, its labels once (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC453, finding W391). Ours, on patch 316.
+
+- **The cause.** The first line's labels were counted twice, in its shift and in its start.
+- **The fix.** It is counted from its first measure, as every later line is from its own.
+- **What it changes.** Beside a long part name, what overhangs the first measure's barline has its room (A Man Without
+  Love's "GUITAR" was cut at the page's edge at the largest size). At the default size no song changes.
+
+### 305. No line is closed that holds no measure (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC448, finding W386). Ours: upstream's develop has the same code.
+
+- **The cause.** With smart breaks, held measures that did not fit the line a break had opened began another, and the
+  first was closed holding none; a score that begins with a break could begin so too.
+- **The fix.** A line is closed only where it holds a measure; what waits begins the line that stands open.
+- **What it changes.** No blank line: 114 of 720 test layouts with smart breaks, and scores that begin with a line
+  break (300 of 896). One catalog song begins so (The Imperial March), laid out as before.
+
+### 304. A system break waits behind the elements that wait for a line (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC444, finding W381). Ours: upstream's develop has the same code.
+
+- **The cause.** A break was put into the line at once, while measures held to begin a line with the next waited
+  behind it.
+- **The fix.** While elements wait, the break waits after them.
+- **What it changes.** The MEI and Humdrum exports write a score's line breaks where the score has them: they were a
+  bar early or more in 56 songs. What is drawn does not change.
+
+### 303. Words beside a segno or a coda keep their style in Humdrum (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC442, finding W378). Ours.
+
+- **The cause.** The converter emptied the font of a text that held a sign, so the words beside it came back upright.
+- **The fix.** The style is written wherever the text holds words, as the MEI gives it; a sign sets none.
+- **What it changes.** 35 directions in 35 songs ("To Coda" with its sign) keep their italic after a Humdrum round
+  trip.
+
+### 302. Words with a justify alone are aligned by it (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC439, finding W375). Ours: upstream's develop has the same code.
+
+- **The cause.** The reader read a direction's `halign` and never its `justify`, which MusicXML gives as its value
+  where there is no `halign`.
+- **The fix.** `MusicXmlInput::HalignOf` reads both, for words, rehearsal marks and credits.
+- **What it changes.** 118 words of the corpus stand where their file justifies them, right or center.
+
+### 301. A jump's words end at their bar's right barline, and no other direction's do (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC426, findings W362 and W379). Ours: upstream's develop has the same code.
+
+- **The cause.** The words of every direction with a `<sound>` that sets no dynamics and no tempo were right-aligned:
+  a jump's, but a coda's and a segno's too, and those with an empty sound.
+- **The fix.** Only a jump's words are (D.C., D.S., To Coda, Fine), as a jump instruction aligns with its bar's right
+  barline: where they stand after all of the bar's music in every part, or after its last note or rest has started
+  with nothing starting between. A file's own alignment stands.
+- **What it changes.** "Coda" headings stand from where the coda starts (26 directions in 25 songs were drawn over the
+  bar before), and 13 jump instructions in 11 songs end at their barline, not over the next bar.
+
+### 300. The shift a mark is drawn by is written and read in Humdrum (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC425, finding W361), with patch 265. Ours: a convention of this fork.
+
+- **The cause.** Humdrum's layout has no key for a shift in time.
+- **The fix.** MEI's `@to`, `@startto` and `@endto` are written as `to=`, `startto=` and `endto=`, and read back.
+- **What it changes.** A Humdrum copy draws its words, signs, dynamics, wedges and tempos where the score does (262
+  words in 92 songs, 25 signs in 18). A reader that does not know the keys draws them at their time.
+
+### 299. An empty encoding date gives no date (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC424, finding W360). Ours: upstream's develop has the same code.
+
+- **The cause.** An empty `<encoding-date>` became `isodate=""`, which MEI does not allow.
+- **The fix.** The reader writes the date only where there is one.
+- **What it changes.** One song's MEI is valid (Ne Me Quitte Pas).
+
+### 298. An ending's number of spaces alone is none (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC417, finding W353). Ours.
+
+- **The cause.** MusicXML's blank number, one or more spaces, became `@n=" "`, which MEI does not allow.
+- **The fix.** The reader takes it as none, as an empty one.
+- **What it changes.** 8 endings in 6 songs, and every unnumbered ending of MuseNote's MusicXML export read back.
+
+### 297. An ending's printed text is written and read in Humdrum (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC414, finding W350), with patch 293. Ours.
+
+- **The cause.** The converter wrote an ending's `@n` alone.
+- **The fix.** Its `@label` is written as `pop=` on its label's layout, beside `t=` for the number, and read back.
+- **What it changes.** 20 endings in 9 songs keep the text their page prints after a Humdrum round trip.
+
+### 296. A mark placed below is written below in Humdrum (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC413, finding W349). Ours.
+
+- **The cause.** The converter wrote a direction's or a repeat mark's place only where it is above, below being the
+  default of Humdrum's layout; Verovio's reader places a text with no place above.
+- **The fix.** `b:` is written, as for a rehearsal mark and a tempo.
+- **What it changes.** 111 marks in 71 songs stay below the staff after a Humdrum round trip.
+
+### 295. An ending's label is drawn before its number (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC409, finding W345). A port of upstream 57f56d0da, for patch 293.
+
+### 294. A segno or a coda that only a sound gives is marked (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC412, finding W348). Ours.
+
+- **The cause.** Such a target lived in the order the MusicXML reader writes, and the MEI held no mark of it.
+- **The fix.** It is a `<dir>` of its kind with its label and nothing to draw, as a jump that a sound alone gives is
+  (RC41).
+- **What it changes.** After an edit to a jump mark, and from an ABC or a Humdrum copy, the song's D.S. or To Coda
+  finds its target.
+
+### 293. An ending keeps its number and its printed text at its stop (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC409, finding W345). Ours: upstream's develop has the same code.
+
+- **The cause.** The stop's information replaced the start's, and its text is empty.
+- **The fix.** The stop sets how the bracket ends. `@n` is the number, and the printed text, where it differs,
+  `@label`.
+- **What it changes.** 21 endings in 10 files show the text their page prints (El Condor Pasa's second ending "2", not
+  "1").
+
+### 292. A mark keeps its margin from a slur or a tie on every side (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC407, finding W342). Ours: upstream's develop has the same code.
+
+- **The cause.** Four of the "clear" checks of `BoundingBox::Intersects(curve)` put the margin on the wrong side.
+- **The fix.** They keep it as the space from the curve, as their mirrors do.
+- **What it changes.** 11 marks in 5 songs no longer touch a slur.
+
+### 291. A chord symbol stands over its own staff (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC408, finding W343). Ours: upstream's develop has the same code.
+
+- **The cause.** A `<harmony>` took the staff of the next note read, and none after its part's last note.
+- **The fix.** It takes its own `<staff>`, or where it names none its part's first.
+- **What it changes.** 29 of 170,330 chord symbols of the corpus, 28 of them moved into their staff's line of chords.
+
+### 290. A mark moved past another is checked again against those before it (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC406, findings W341 and W344). Ours: upstream's develop has the same code.
+
+- **The cause.** `FloatingPositioner::CalcDrawingYRel` stacked a mark in one pass, so one moved past a later mark
+  could be left on an earlier one it had been clear of.
+- **The fix.** The pass runs again until the mark meets none of them.
+- **What it changes.** Words drawn over one another in Skater's Waltz and Africa.
+
+### 269. A vertical group is aligned only where it lands on nothing (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC405, finding W340). Ours: upstream's develop has the same code.
+
+- **The cause.** `AdjustFloatingPositionerGrpsFunctor` moved each member of a group to the group's furthest height,
+  without asking what stands there.
+- **The fix.** A member is moved only where its drawn extent meets no other mark's, again until none moves.
+- **What it changes.** Words and chord names written side by side no longer run into one another (Blue on Blue,
+  Rhinestone Cowboy v2, My Funny Valentine).
+
+### 268. A jump that only its sound gives is kept in Humdrum (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC404, finding W339). Ours: a convention of this fork.
+
+- **The cause.** The converter wrote a direction only as its words: one with none was dropped without a word.
+- **The fix.** It is written as an empty text with its type and label, and the reader keeps a typed text with no words
+  as such a direction. Upstream's reader drops it.
+- **What it changes.** 9 songs keep their jump after a Humdrum round trip (Clair v2, Lady v2).
+
+### 267. A whole-bar rest's bar reads its directions as any other bar, from Humdrum (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC403, finding W338). Ours, on patch 135.
+
+- **The cause.** Such a bar read the directions of every token of the layer, interpretations included.
+- **The fix.** It reads them from the tokens any other bar does.
+- **What it changes.** In 15 songs an ending's number is no longer drawn twice after a Humdrum round trip.
+
+### 266. A sign after all of its bar's music marks the next bar's start, worked out from the marks too (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC281, finding W335): patch 258's rule in `MarksOf` (`expansionmap.cpp`), which
+works the order out from a score's marks alone. Ours.
+
+- **What it changes.** After an edit to a jump mark, and from ABC, Humdrum and an MEI with no `<expansion>`, a D.S.
+  lands where the MusicXML reader has it land.
+
+### 265. An offset for the look alone moves the drawing, not the time (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC385, finding W335). Ours: upstream's develop adds the offset to the time.
+
+- **The cause.** MusicXML's `<offset>` moves a direction's sound only with `sound="yes"`, and its appearance
+  otherwise.
+- **The fix.** The reader writes the time as `@tstamp` and a visual offset as MEI's `@to`, which the engine reads,
+  writes and draws, held within the mark's own bar.
+- **What it changes.** 361 directions in 115 songs have their own time in the MEI; they are drawn as before, except
+  where the file places the mark itself or the offset would take it out of its bar.
+
+### 264. No vertical group draws two marks on one spot (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC376, finding W307). Ours: upstream's develop groups by height alone.
+
+- **The cause.** The MusicXML reader groups pedals, words, dynamics and wedges by their height (`@vgrp`), and the
+  engine aligns a group's members at one height.
+- **The fix.** A pedal's group is its own pedal's, by its function and height; of two words, dynamics or wedges of one
+  group that meet on a staff, the earlier is left out (`KeepGroupsApart`).
+- **What it changes.** A damper and a sostenuto held together are drawn at two heights.
+
+### 263. The drawing pedal style is resolved in PreparePedalsFunctor (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC374, findings W304 and W305). A port of upstream 44c7e3b76 (#4613), with patch
+257's reset of a pedal's drawing values kept. Not taken: #4613's f37775ccf, which lets the `pedalStyle` option name
+"pedline"; no app of ours sets that option.
+
+- **The cause.** The pedal's style was read from the system's drawing scoreDef, which is not set while the document is
+  prepared; and a pedal line started after the width of "Ped." whatever sign is drawn.
+- **What it changes.** MEI files whose pedal style stands on a scoreDef or a staffDef; a line starts after its own
+  sign.
+
+### 262. A direction's type and label are written in Humdrum (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC379, finding W271). Ours; upstream's reader reads both keys.
+
+- **The cause.** The converter wrote a `<dir>`'s words and neither its `@type` (a jump's function and the times it is
+  taken) nor its `@label`.
+- **The fix.** `type=` and `pop=`.
+- **What it changes.** A jump's words are a jump again after a Humdrum round trip, in the editor and in the exports.
+
+### 261. A segno, a coda and a jump come back from Humdrum as the repeat marks they are (tb.80)
+
+MuseNote plan V3_3_0_04 (root causes RC310 and RC401, findings W271 and W336). Ours: a convention of this fork
+(`func=`).
+
+- **The cause.** The converter wrote a `<repeatMark>` as a text, and the reader made a `<dir>` of it; and it wrote a
+  music-font run's characters as they are, which a reader draws in the text font.
+- **The fix.** The text carries the mark's function (`func=`), and one that does is read back as that `<repeatMark>`.
+  A music-font run's coda and segno are written as `[coda]` and `[segno]`.
+- **What it changes.** 471 songs keep their jump signs after a Humdrum round trip. A file with no `func=` reads as
+  upstream reads it.
+
+### 260. A hyphen or a line is drawn through the bars sung after it, cut where the play leaves (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC306, finding W267). Ours: upstream's develop follows the written order.
+
+- **The cause.** `PrepareLyricsFunctor` joined a syllable to the next of its verse in the written order.
+- **The fix.** `ExpansionMap::Expand` is split into its walk and its copy, and the lyrics ask the same walk what is
+  played after a bar. Where the next syllable is reached only through a jump, the hyphen or the extender is drawn as
+  at a system break.
+- **What it changes.** No hyphen over bars the verse skips (Non, je ne regrette rien, verse 2).
+
+### 259. The word "Coda" in the bar of a D.S. or D.C. is that jump's print (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC282, finding W247). Ours.
+
+- **The cause.** RC80's rule took a sign and the words "al Coda" there as the jump's, and the word "Coda" alone as a
+  target.
+- **The fix.** Words that name a coda in such a bar are the jump's.
+- **What it changes.** 3 bars of the catalog; no song's order of play.
+
+### 258. A segno or coda after all of its bar's music marks the next bar's start (tb.80)
+
+MuseNote plan V3_3_0_04 (root cause RC281, finding W246). Ours: upstream's develop has the same code.
+
+- **The cause.** The MusicXML reader gave a target to the bar it is written in, wherever it stands in it.
+- **The fix.** One that stands after the last note of every voice is the next bar's. A jump stays its own bar's.
+- **What it changes.** The D.S. of Beautiful, Hero and Every Little Thing She Does Is Magic v2 lands on the bar after
+  the sign, not one early.
+
+**Gate of tb.80** (tb.79 against tb.80, 2026-12-21): one combined run on the tag's tree (2026-12-21 01:32 to 08:51, scratch `gates80m`). Native: 990 of 990 cases in Release
+(299,020 assertions; tb.80's 159 alone pass; 0 leaks); under ASan with UBSan 989 of 989, no report. Parity, 27,161
+outputs: what plays changes in 7 songs, each on its patch's list (258: Beautiful, Every Little Thing She Does Is Magic
+and its v2, Everybody Hurts, Hero; 265: All By Myself; 293: Here I Am Lord); the MEI of 302 songs and of 19 ABC scores
+(304's line breaks), and the drawing of 1,252, say something else, each traced to its patch by the library of every step
+in build order; 2,544 more drawings differ by the ids of their systems alone, which the layout makes. No note, chord or
+rest takes another id (11,766 MEIs, `tool/parity/ids_kept.py`); seeded ids the same on a fresh thread, 3,818 of 3,818;
+4,212 inputs read back from their MEI as they were. No empty attribute (tb.79: 33), and no vertical group that draws
+two marks on one spot (tb.79: 61). Every corpus input under ASan and UBSan: tb.79's 13 reports (W265, tb.81), no exit
+code other than the plain run's in 16,068. The export gate on the corpus (3,768) and the live songs (2,541): exit 0,
+no export failed, no mark moved; every difference from tb.79 traced to a patch or to the format. Leaks: every song
+(3,659) and every Humdrum read-back (3,768), 0. The frozen readers' objects and ids the same (79 MEIs place a line
+break otherwise, 304's writer). MuseSync's 24 starters, the render history (0 boxes moved), the reader's switch (0
+song-widths drawn otherwise than loaded), the lyric gate (0 songs worse), the taps (0 broken), the locator (0
+failures) and the engine's messages (none new): as on tb.79 but for the patches' own changes.
+
+**Copies saved before tb.80** (AGENTS.md, "Saved copies"). The MEI that tb.77, the engine of MuseNote 3.2.0, writes of
+4,147 songs was read by tb.77 and by tb.80: the timemap, the order of bars and the MIDI are the same in every one, and
+the notes are drawn as the songs' own are, mark for mark but 3 words in 3 songs (Candle In The Wind and its v2; Girl,
+You'll Be a Woman Soon): the copy keeps its old vertical group (264), and 269 keeps a member off the mark it would land
+on, so the word stands a little higher; nothing overlaps. No copy needs a repair for these patches
+(MuseNote repairs its own To Coda's music-font run, RC402). What a reader writes otherwise since (258, 259, 264, 265,
+291, 293, 294, 298, 299, 301 and 302; from Humdrum 261, 262, 267, 268, 297 and 300) does not reach a copy saved before:
+it holds what the reader gave then, not what the file said. 7 songs' copies play as before and not as their originals
+do now (258: Beautiful, Every Little Thing She Does Is Magic and its v2, Everybody Hurts, Hero; 265: All By Myself; 293:
+Here I Am Lord), and 126 draw a direction, an ending, a tempo or a rehearsal mark as before.
+
 ### 257. Each pedal line is drawn to its own end, through its changes (tb.79)
 
 MuseNote plan V3_3_0_02, Amendment 1 (root causes RC370, RC371 and RC372, findings W300, W301 and W302); upstream #4627
