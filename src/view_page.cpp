@@ -1060,7 +1060,7 @@ void View::DrawMeasure(DeviceContext *dc, Measure *measure, System *system)
         MNum *mnum = vrv_cast<MNum *>(measure->FindDescendantByType(MNUM));
         Reh *reh = vrv_cast<Reh *>(measure->FindDescendantByType(REH));
         const bool hasRehearsal = reh
-            && ((reh->HasTstamp() && (reh->GetTstamp() == 0.0))
+            && ((reh->HasTstamp() && (TimePointInterface::DrawnBeat(reh, reh->GetTstamp(), true) == 0.0))
                 || (reh->GetStart()->Is(BARLINE)
                     && vrv_cast<BarLine *>(reh->GetStart())->GetPosition() == BarLinePosition::Left));
         if (mnum && !hasRehearsal) {

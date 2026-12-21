@@ -37,6 +37,7 @@ static const ClassRegistrar<Dynam> s_factory("dynam", DYNAM);
 
 Dynam::Dynam()
     : ControlElement(DYNAM)
+    , OffsetSpanningInterface()
     , TextListInterface()
     , TextDirInterface()
     , TimeSpanningInterface()
@@ -47,6 +48,7 @@ Dynam::Dynam()
     , AttMidiValue2()
     , AttVerticalGroup()
 {
+    this->RegisterInterface(OffsetSpanningInterface::GetAttClasses(), OffsetSpanningInterface::IsInterface());
     this->RegisterInterface(TextDirInterface::GetAttClasses(), TextDirInterface::IsInterface());
     this->RegisterInterface(TimeSpanningInterface::GetAttClasses(), TimeSpanningInterface::IsInterface());
     this->RegisterAttClass(ATT_ENCLOSINGCHARS);
@@ -64,6 +66,7 @@ Dynam::~Dynam() {}
 void Dynam::Reset()
 {
     ControlElement::Reset();
+    OffsetSpanningInterface::Reset();
     TextDirInterface::Reset();
     TimeSpanningInterface::Reset();
     this->ResetEnclosingChars();

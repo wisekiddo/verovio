@@ -466,10 +466,12 @@ void MusicXmlInput::KeepGroupsApart(Section *section)
     // bar it stands in, by its place among the section's bars (they are the section's children until its parts and
     // endings are made)
     std::vector<std::pair<ControlElement *, int>> marks;
+    std::vector<const Measure *> barsInOrder; // the section's bars, by their place
     int last = 0; // the highest group: a group of its own is numbered past it
     int bars = 0;
     for (Object *child : section->GetChildren()) {
         if (!child->Is(MEASURE)) continue;
+        barsInOrder.push_back(vrv_cast<const Measure *>(child));
         for (Object *element : child->GetChildren()) {
             if (!element->Is({ DIR, DYNAM, HAIRPIN, PEDAL })) continue;
             ControlElement *mark = vrv_cast<ControlElement *>(element);
@@ -512,6 +514,14 @@ void MusicXmlInput::KeepGroupsApart(Section *section)
         std::optional<std::pair<int, double>> end;
         std::vector<int> staves;
     };
+    // Where a mark is drawn in its bar: its time moved by its @to, @startto or @endto (MuseNote RC385), and at the
+    // bar's right barline where that is past the bar's end, as the engine draws it
+    const auto drawnIn = [this, &barsInOrder](const ControlElement *mark, int bar, double beat, bool isStart) {
+        const double drawn = TimePointInterface::DrawnBeat(mark, beat, isStart);
+        if ((bar < 0) || (bar >= (int)barsInOrder.size())) return drawn;
+        const auto end = m_barEnds.find(barsInOrder.at(bar));
+        return (end == m_barEnds.end()) ? drawn : std::min(drawn, end->second.first);
+    };
     const auto before = [](const std::pair<int, double> &a, const std::pair<int, double> &b) {
         return (a.first < b.first) || ((a.first == b.first) && (a.second < b.second - 1e-6));
     };
@@ -545,13 +555,14 @@ void MusicXmlInput::KeepGroupsApart(Section *section)
             member.start.second = beat->second;
         }
         else if (span->HasTstamp()) {
-            member.start.second = span->GetTstamp();
+            member.start.second = drawnIn(mark, bar, span->GetTstamp(), true);
         }
         else {
             continue;
         }
         if (span->HasTstamp2()) {
-            member.end = std::make_pair(bar + span->GetTstamp2().first, span->GetTstamp2().second);
+            const int endBar = bar + span->GetTstamp2().first;
+            member.end = std::make_pair(endBar, drawnIn(mark, endBar, span->GetTstamp2().second, false));
         }
         // (a wedge with no end is not drawn)
         else if (mark->Is(HAIRPIN)) {
@@ -2911,7 +2922,24 @@ void MusicXmlInput::ReadMusicXmlDirection(
     const pugi::xml_node staffNode = node.child("staff");
     const pugi::xml_node soundNode = node.child("sound");
 
-    const double timeStamp = (double)(m_durTotal + offset) * (double)m_meterUnit / (double)(4 * m_ppq) + 1.0;
+    // It plays where its sound takes effect, the sound's own offset over its own (PlaceOf): at the current location,
+    // or where its offset says it sounds. Its offset moves what it shows: each of its marks is drawn there, as MEI's
+    // @to (an end, @endto), in beats from where it plays. The offset was added to the time of every mark, and a
+    // mark's time is what the MIDI, the timemap and the app's dynamics play by (MuseNote RC385)
+    const int playPlace = this->PlaceOf(soundNode ? soundNode : node);
+    const double timeStamp = (double)playPlace * (double)m_meterUnit / (double)(4 * m_ppq) + 1.0;
+    // (MusicXML 4.0, <offset>: "If an element within a <direction> includes a default-x attribute, the <offset>
+    // value will be ignored when determining the appearance of that element")
+    const auto drawnShift = [this, offset, playPlace](const pugi::xml_node element) {
+        const int drawnPlace = m_durTotal + (element.attribute("default-x") ? 0 : offset);
+        return (double)(drawnPlace - playPlace) * (double)m_meterUnit / (double)(4 * m_ppq);
+    };
+    const auto drawStart = [&drawnShift](OffsetInterface *mark, const pugi::xml_node element) {
+        if (const double shift = drawnShift(element); shift != 0.0) mark->SetTo(shift);
+    };
+    const auto drawEnd = [&drawnShift](OffsetSpanningInterface *mark, const pugi::xml_node element) {
+        if (const double shift = drawnShift(element); shift != 0.0) mark->SetEndto(shift);
+    };
     // the jump or sign of the sound that this direction's own mark carries (another the sound gives is marked apart)
     std::string carried;
 
@@ -2942,6 +2970,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
                     this->ConvertLineEndSymbol(bracket.attribute("line-end").as_string()));
                 if (measureDifference >= 0) {
                     m_bracketStack.front().first->SetTstamp2(std::pair<int, double>(measureDifference, timeStamp));
+                    drawEnd(m_bracketStack.front().first, bracket);
                 }
                 m_bracketStack.erase(m_bracketStack.begin());
             }
@@ -2956,6 +2985,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
             bracketSpan->SetFunc(bracketSpanLog_FUNC_uspecified);
             bracketSpan->SetLstartsym(ConvertLineEndSymbol(bracket.attribute("line-end").as_string()));
             bracketSpan->SetTstamp(timeStamp);
+            drawStart(bracketSpan, bracket);
             m_controlElements.push_back({ measure, bracketSpan });
             m_bracketStack.push_back({ bracketSpan, openBracket });
         }
@@ -2980,6 +3010,9 @@ void MusicXmlInput::ReadMusicXmlDirection(
                         if (iter->first->Is(DIR))
                             dynamic_cast<Dir *>(iter->first)
                                 ->SetTstamp2(std::pair<int, double>(measureDifference, timeStamp));
+                        if (OffsetSpanningInterface *ends = iter->first->GetOffsetSpanningInterface()) {
+                            drawEnd(ends, dashes.node());
+                        }
                     }
                     iter = m_openDashesStack.erase(iter);
                 }
@@ -3053,6 +3086,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
             }
             dir->SetPlace(dir->AttPlacementRelStaff::StrToStaffrel(placeStr.c_str()));
             dir->SetTstamp(timeStamp);
+            drawStart(dir, words.first().node());
             std::string kind = soundNode.first_attribute().name();
             std::string wordsTokens; // (MuseNote RC75)
             // A jump or sign written as its words alone (MuseNote RC42): read as its phrase says, where the
@@ -3164,6 +3198,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
         // below, and the sign moved under the staff)
         dir->SetPlace(placeStr.empty() ? STAFFREL_above : dir->AttPlacementRelStaff::StrToStaffrel(placeStr.c_str()));
         dir->SetTstamp(timeStamp);
+        drawStart(dir, xmlJump.node());
         if (jumpOfSign) {
             dir->SetType(jumpOfSign);
             this->KeepWhatTheSoundSays(dir, soundNode, jumpOfSign);
@@ -3190,6 +3225,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
         RepeatMark *mark = new RepeatMark();
         mark->SetPlace(mark->AttPlacementRelStaff::StrToStaffrel(placeStr.c_str()));
         mark->SetTstamp(timeStamp);
+        drawStart(mark, xmlJump.node());
         mark->SetFunc(ConvertJumpType(xmlJump.node().name()));
         if (!name.empty() && (name != kind)) mark->SetLabel(name);
         if (soundNode) this->KeepWhatTheSoundSays(mark, soundNode, xmlJump.node().name());
@@ -3212,6 +3248,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
         Dynam *dynam = new Dynam();
         dynam->SetPlace(dynam->AttPlacementRelStaff::StrToStaffrel(placeStr.c_str()));
         dynam->SetTstamp(timeStamp);
+        drawStart(dynam, dynamics.first().node());
         if (staffNode) {
             dynam->SetStaff(dynam->AttStaffIdent::StrToXsdPositiveIntegerList(
                 std::to_string(staffNode.text().as_int() + staffOffset)));
@@ -3277,6 +3314,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
                     const int measureDifference = m_measureCounts.at(measure) - iter->second.m_lastMeasureCount;
                     if (measureDifference >= 0) {
                         iter->first->SetTstamp2(std::pair<int, double>(measureDifference, timeStamp));
+                        drawEnd(iter->first, wedge->node());
                     }
                     if (wedge->node().attribute("niente")) {
                         iter->first->SetNiente(ConvertWordToBool(wedge->node().attribute("niente").as_string()));
@@ -3294,8 +3332,8 @@ void MusicXmlInput::ReadMusicXmlDirection(
                 }
             }
             if (!matchedWedge) {
-                m_hairpinStopStack.push_back(std::tuple<int, double, musicxml::OpenSpanner>(
-                    0, timeStamp, musicxml::OpenSpanner(hairpinNumber, m_measureCounts.at(measure))));
+                m_hairpinStopStack.push_back(std::tuple<int, double, musicxml::OpenSpanner, double>(0, timeStamp,
+                    musicxml::OpenSpanner(hairpinNumber, m_measureCounts.at(measure)), drawnShift(wedge->node())));
             }
         }
         else {
@@ -3324,6 +3362,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
             hairpin->SetColor(wedge->node().attribute("color").as_string());
             hairpin->SetPlace(hairpin->AttPlacementRelStaff::StrToStaffrel(placeStr.c_str()));
             hairpin->SetTstamp(timeStamp);
+            drawStart(hairpin, wedge->node());
             if (wedge->node().attribute("id")) hairpin->SetID(wedge->node().attribute("id").as_string());
             if (staffNode) {
                 hairpin->SetStaff(hairpin->AttStaffIdent::StrToXsdPositiveIntegerList(
@@ -3347,6 +3386,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
                 if ((std::get<2>(*iter).m_dirN == hairpinNumber) && (measureDifference == 0)) {
                     if (measureDifference >= 0) {
                         hairpin->SetTstamp2(std::pair<int, double>(measureDifference, std::get<1>(*iter)));
+                        if (std::get<3>(*iter) != 0.0) hairpin->SetEndto(std::get<3>(*iter));
                         m_controlElements.push_back({ measure, hairpin });
                     }
                     matchedWedge = true;
@@ -3527,6 +3567,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
             }
             pedal->SetTstamp(timeStamp);
             if (pedalType == "stop") pedal->SetTstamp(timeStamp - 0.1);
+            drawStart(pedal, xmlPedal);
             int defaultY = xmlPedal.attribute("default-y").as_int();
             defaultY = (defaultY * 10) + xmlPedal.attribute("relative-y").as_int();
             // parse the default_y attribute and transform to vgrp value, to vertically align pedal starts and stops
@@ -3547,6 +3588,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
                 = m_measureCounts.at(measure) - m_bracketStack.front().second.m_lastMeasureCount;
             if (measureDifference >= 0) {
                 m_bracketStack.front().first->SetTstamp2(std::pair<int, double>(measureDifference, timeStamp));
+                drawEnd(m_bracketStack.front().first, lead);
             }
             m_bracketStack.erase(m_bracketStack.begin());
         }
@@ -3559,6 +3601,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
             bracketSpan->SetFunc(bracketSpanLog_FUNC_analytical);
             bracketSpan->SetLstartsym(ConvertLineEndSymbol(lead.attribute("symbol").as_string()));
             bracketSpan->SetTstamp(timeStamp);
+            drawStart(bracketSpan, lead);
             bracketSpan->SetType("principal-voice");
             m_controlElements.push_back({ measure, bracketSpan });
             m_bracketStack.push_back({ bracketSpan, openBracket });
@@ -3607,6 +3650,8 @@ void MusicXmlInput::ReadMusicXmlDirection(
             tempo->SetMidiBpm(soundNode.attribute("tempo").as_double());
         }
         tempo->SetTstamp(timeStamp);
+        // (drawn from its words, else its metronome mark)
+        drawStart(tempo, !words.empty() ? words.first().node() : node.select_node("direction-type/metronome").node());
         if (staffNode) {
             tempo->SetStaff(tempo->AttStaffIdent::StrToXsdPositiveIntegerList(
                 std::to_string(staffNode.text().as_int() + staffOffset)));

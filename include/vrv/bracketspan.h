@@ -22,6 +22,7 @@ namespace vrv {
  * This class models the MEI <bracketSpan> element.
  */
 class BracketSpan : public ControlElement,
+                    public OffsetSpanningInterface,
                     public TimeSpanningInterface,
                     public AttBracketSpanLog,
                     public AttLineRend,
@@ -43,6 +44,11 @@ public:
      * @name Getter to interfaces
      */
     ///@{
+    OffsetSpanningInterface *GetOffsetSpanningInterface() override { return vrv_cast<OffsetSpanningInterface *>(this); }
+    const OffsetSpanningInterface *GetOffsetSpanningInterface() const override
+    {
+        return vrv_cast<const OffsetSpanningInterface *>(this);
+    }
     TimePointInterface *GetTimePointInterface() override { return vrv_cast<TimePointInterface *>(this); }
     const TimePointInterface *GetTimePointInterface() const override
     {

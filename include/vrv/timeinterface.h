@@ -60,6 +60,27 @@ public:
     ///@}
 
     /**
+     * @name Set and get the LayerElement it plays from: the time stamp of its @tstamp where @to or @startto draws its
+     * start elsewhere, else its start (MuseNote RC385). The MIDI and the timemap time it by this one, the layout by
+     * its start.
+     */
+    ///@{
+    void SetPlayStart(LayerElement *playStart);
+    LayerElement *GetPlayStart() { return (m_playStart) ? m_playStart : m_start; }
+    const LayerElement *GetPlayStart() const { return (m_playStart) ? m_playStart : m_start; }
+    ///@}
+
+    /**
+     * The beat [object] is drawn at: its start's, [beat] being its @tstamp, moved by its @startto (else its @to); with
+     * [isStart] false its end's, [beat] being the beat of its @tstamp2, moved by its @endto (MEI: "If to/startto/endto
+     * attributes are used, the start or end point is x-aligned with the indicated timestamp"). Never before its
+     * measure's start: a shift that would take it there draws it at the left barline (and one past the measure's end
+     * is drawn at the right barline, as any time stamp past it is: AlignHorizontallyFunctor). Whatever draws a mark by
+     * its time asks this one, its play by its @tstamp and @tstamp2 (MuseNote RC385)
+     */
+    static double DrawnBeat(const Object *object, double beat, bool isStart);
+
+    /**
      * Set first LayerElement by verifying it is the correct one.
      */
     bool SetStartOnly(LayerElement *start);
@@ -130,6 +151,7 @@ public:
 protected:
     LayerElement *m_start;
     std::string m_startID;
+    LayerElement *m_playStart;
 
 private:
 };
@@ -163,6 +185,16 @@ public:
     void SetEnd(LayerElement *end);
     LayerElement *GetEnd() { return m_end; }
     const LayerElement *GetEnd() const { return m_end; }
+    ///@}
+
+    /**
+     * @name Set and get the LayerElement it ends on in play: the time stamp of its @tstamp2 where @endto draws its end
+     * elsewhere, else its end (MuseNote RC385)
+     */
+    ///@{
+    void SetPlayEnd(LayerElement *playEnd);
+    LayerElement *GetPlayEnd() { return (m_playEnd) ? m_playEnd : m_end; }
+    const LayerElement *GetPlayEnd() const { return (m_playEnd) ? m_playEnd : m_end; }
     ///@}
 
     /**
@@ -234,6 +266,7 @@ public:
 private:
     LayerElement *m_end;
     std::string m_endID;
+    LayerElement *m_playEnd;
 };
 
 } // namespace vrv

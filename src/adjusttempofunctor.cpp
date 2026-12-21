@@ -52,7 +52,8 @@ FunctorCode AdjustTempoFunctor::VisitTempo(Tempo *tempo)
         int left, right;
         int start = tempo->GetStart()->GetDrawingX();
         const int staffN = positioner->GetAlignment()->GetStaff()->GetN();
-        if (!tempo->HasStartid() && (tempo->GetTstamp() <= 1) && pos) {
+        // (at its bar's start where it is drawn there: its @tstamp moved by its @to, MuseNote RC385)
+        if (!tempo->HasStartid() && (TimePointInterface::DrawnBeat(tempo, tempo->GetTstamp(), true) <= 1) && pos) {
             left = measure->GetDrawingX() + pos->GetXRel();
         }
         else {

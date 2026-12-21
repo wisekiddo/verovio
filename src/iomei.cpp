@@ -2092,6 +2092,7 @@ void MEIOutput::WriteBracketSpan(pugi::xml_node currentNode, BracketSpan *bracke
     assert(bracketSpan);
 
     this->WriteControlElement(currentNode, bracketSpan);
+    this->WriteOffsetSpanningInterface(currentNode, bracketSpan);
     this->WriteTimeSpanningInterface(currentNode, bracketSpan);
     bracketSpan->WriteBracketSpanLog(currentNode);
     bracketSpan->WriteLineRend(currentNode);
@@ -2132,6 +2133,7 @@ void MEIOutput::WriteDir(pugi::xml_node currentNode, Dir *dir)
     assert(dir);
 
     this->WriteControlElement(currentNode, dir);
+    this->WriteOffsetSpanningInterface(currentNode, dir);
     this->WriteTextDirInterface(currentNode, dir);
     this->WriteTimeSpanningInterface(currentNode, dir);
     dir->WriteLang(currentNode);
@@ -2145,6 +2147,7 @@ void MEIOutput::WriteDynam(pugi::xml_node currentNode, Dynam *dynam)
     assert(dynam);
 
     this->WriteControlElement(currentNode, dynam);
+    this->WriteOffsetSpanningInterface(currentNode, dynam);
     this->WriteTextDirInterface(currentNode, dynam);
     this->WriteTimeSpanningInterface(currentNode, dynam);
     dynam->WriteEnclosingChars(currentNode);
@@ -3280,6 +3283,7 @@ void MEIOutput::WriteOffsetInterface(pugi::xml_node element, OffsetInterface *in
     assert(interface);
 
     interface->WriteVisualOffsetHo(element);
+    interface->WriteVisualOffsetTo(element);
     interface->WriteVisualOffsetVo(element);
 }
 
@@ -3288,6 +3292,7 @@ void MEIOutput::WriteOffsetSpanningInterface(pugi::xml_node element, OffsetSpann
     assert(interface);
 
     interface->WriteVisualOffset2Ho(element);
+    interface->WriteVisualOffset2To(element);
     interface->WriteVisualOffset2Vo(element);
 }
 
@@ -6022,6 +6027,7 @@ bool MEIInput::ReadBracketSpan(Object *parent, pugi::xml_node bracketSpan)
     BracketSpan *vrvBracketSpan = new BracketSpan();
     this->ReadControlElement(bracketSpan, vrvBracketSpan);
 
+    this->ReadOffsetSpanningInterface(bracketSpan, vrvBracketSpan);
     this->ReadTimeSpanningInterface(bracketSpan, vrvBracketSpan);
     vrvBracketSpan->ReadBracketSpanLog(bracketSpan);
     vrvBracketSpan->ReadLineRend(bracketSpan);
@@ -6078,6 +6084,7 @@ bool MEIInput::ReadDir(Object *parent, pugi::xml_node dir, bool isStageDir)
     Dir *vrvDir = new Dir(isStageDir);
     this->ReadControlElement(dir, vrvDir);
 
+    this->ReadOffsetSpanningInterface(dir, vrvDir);
     this->ReadTextDirInterface(dir, vrvDir);
     this->ReadTimeSpanningInterface(dir, vrvDir);
     vrvDir->ReadLang(dir);
@@ -6095,6 +6102,7 @@ bool MEIInput::ReadDynam(Object *parent, pugi::xml_node dynam)
     Dynam *vrvDynam = new Dynam();
     this->ReadControlElement(dynam, vrvDynam);
 
+    this->ReadOffsetSpanningInterface(dynam, vrvDynam);
     this->ReadTextDirInterface(dynam, vrvDynam);
     this->ReadTimeSpanningInterface(dynam, vrvDynam);
     vrvDynam->ReadEnclosingChars(dynam);
@@ -7939,6 +7947,7 @@ bool MEIInput::ReadFacsimileInterface(pugi::xml_node element, FacsimileInterface
 bool MEIInput::ReadOffsetInterface(pugi::xml_node element, OffsetInterface *interface)
 {
     interface->ReadVisualOffsetHo(element);
+    interface->ReadVisualOffsetTo(element);
     interface->ReadVisualOffsetVo(element);
     return true;
 }
@@ -7946,6 +7955,7 @@ bool MEIInput::ReadOffsetInterface(pugi::xml_node element, OffsetInterface *inte
 bool MEIInput::ReadOffsetSpanningInterface(pugi::xml_node element, OffsetSpanningInterface *interface)
 {
     interface->ReadVisualOffset2Ho(element);
+    interface->ReadVisualOffset2To(element);
     interface->ReadVisualOffset2Vo(element);
     return true;
 }

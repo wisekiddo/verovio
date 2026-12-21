@@ -24,8 +24,9 @@ class ResetDataFunctor;
 /**
  * This class is an interface for elements having a single visual offset, such as arpeg, reh, etc..
  * It is not an abstract class but should not be instantiated directly.
+ * Its @to moves where a mark placed by @tstamp is drawn, in beats; the mark keeps its time (MuseNote RC385).
  */
-class OffsetInterface : public Interface, public AttVisualOffsetHo, public AttVisualOffsetVo {
+class OffsetInterface : public Interface, public AttVisualOffsetHo, public AttVisualOffsetTo, public AttVisualOffsetVo {
 public:
     /**
      * @name Constructors, destructors, reset methods
@@ -68,8 +69,13 @@ private:
 /**
  * This class is an interface for elements having spanning visual offsets, such as slur, hairpin, etc..
  * It is not an abstract class but should not be instantiated directly.
+ * Its @startto and @endto move where the start and the end of a mark placed by @tstamp and @tstamp2 are drawn, in
+ * beats; the mark keeps its times (MuseNote RC385).
  */
-class OffsetSpanningInterface : public Interface, public AttVisualOffset2Ho, public AttVisualOffset2Vo {
+class OffsetSpanningInterface : public Interface,
+                                public AttVisualOffset2Ho,
+                                public AttVisualOffset2To,
+                                public AttVisualOffset2Vo {
 public:
     /**
      * @name Constructors, destructors, reset methods

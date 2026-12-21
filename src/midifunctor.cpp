@@ -348,11 +348,12 @@ FunctorCode InitMaxMeasureDurationFunctor::VisitTempo(Tempo *tempo)
     if (const double given = Tempo::PlaysAt(tempo, tempo); given > 0) {
         m_currentTempo = given;
         // It plays from where it stands in its bar, by its start's alignment (the layout is done before the timemap);
-        // one with no place there, from the bar's start (MuseNote RC189)
+        // one with no place there, from the bar's start (MuseNote RC189). Its play start: where it is drawn
+        // elsewhere (@to), it plays from its @tstamp (MuseNote RC385)
         if (m_currentMeasure) {
             Fraction offset = 0;
-            if (tempo->GetStart() && tempo->GetStart()->GetAlignment()) {
-                offset = tempo->GetStart()->GetAlignment()->GetTime() * SCORE_TIME_UNIT;
+            if (tempo->GetPlayStart() && tempo->GetPlayStart()->GetAlignment()) {
+                offset = tempo->GetPlayStart()->GetAlignment()->GetTime() * SCORE_TIME_UNIT;
                 if (offset < 0) offset = 0;
             }
             m_currentMeasure->AddTempo(offset, this->GetAdjustedTempo());
@@ -1007,8 +1008,9 @@ FunctorCode GenerateMIDIFunctor::VisitPedal(const Pedal *pedal)
     }
     if (!applies) return FUNCTOR_CONTINUE;
 
-    // A pedal whose start was not found (a @startid that names nothing) has no time to be played at
-    if (!pedal->GetStart() || !pedal->GetStart()->GetAlignment()) return FUNCTOR_CONTINUE;
+    // A pedal whose start was not found (a @startid that names nothing) has no time to be played at. It plays from
+    // its play start: where it is drawn elsewhere (@to), from its @tstamp (MuseNote RC385)
+    if (!pedal->GetPlayStart() || !pedal->GetPlayStart()->GetAlignment()) return FUNCTOR_CONTINUE;
 
     // Each pedal on its own controller (upstream 985dbf83b; MuseNote RC368): the damper (64) when its function is
     // omitted or "sustain", the sostenuto (66) and the soft pedal (67) their own; a function no MIDI controller
@@ -1025,7 +1027,7 @@ FunctorCode GenerateMIDIFunctor::VisitPedal(const Pedal *pedal)
         return FUNCTOR_CONTINUE;
     }
 
-    double pedalTime = pedal->GetStart()->GetAlignment()->GetTime().ToDouble() * SCORE_TIME_UNIT;
+    double pedalTime = pedal->GetPlayStart()->GetAlignment()->GetTime().ToDouble() * SCORE_TIME_UNIT;
     double startTime = m_totalTime + pedalTime;
     int tpq = m_midiFile->getTPQ();
 
@@ -1213,10 +1215,11 @@ void GenerateMIDIFunctor::HandleOctave(const LayerElement *layerElement)
         return alignment < otherAlignment;
     };
 
-    // Handle octave end
+    // Handle octave end (its notes are those from its play start to its play end: where its line is drawn elsewhere,
+    // @startto and @endto, they are those of its @tstamp and @tstamp2, MuseNote RC385)
     for (auto octaveIter = m_octaves.begin(); octaveIter != m_octaves.end();) {
         if (octaveIter->isActive && (octaveIter->staffN == m_staffN) && (octaveIter->layerN == m_layerN)) {
-            const LayerElement *end = octaveIter->octave->GetEnd();
+            const LayerElement *end = octaveIter->octave->GetPlayEnd();
             if (end->GetAlignment() && isBefore(end, layerElement)) {
                 m_octaveShift -= octaveIter->octaveShift;
                 octaveIter = m_octaves.erase(octaveIter);
@@ -1229,8 +1232,8 @@ void GenerateMIDIFunctor::HandleOctave(const LayerElement *layerElement)
     // Handle octave begin
     for (OctaveInfo &octave : m_octaves) {
         if (!octave.isActive && (octave.staffN == m_staffN) && (octave.layerN == m_layerN)) {
-            const LayerElement *start = octave.octave->GetStart();
-            const LayerElement *end = octave.octave->GetEnd();
+            const LayerElement *start = octave.octave->GetPlayStart();
+            const LayerElement *end = octave.octave->GetPlayEnd();
             if (start->GetAlignment() && end->GetAlignment() && !isBefore(layerElement, start)
                 && !isBefore(end, layerElement)) {
                 m_octaveShift += octave.octaveShift;

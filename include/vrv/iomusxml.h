@@ -846,7 +846,8 @@ private:
     std::vector<std::pair<Hairpin *, musicxml::OpenSpanner>> m_hairpinStack;
     /* The stack for hairpin stops that might occur before a hairpin was started staffNumber, tStamp2, (hairpinNumber,
      * measureCount) */
-    std::vector<std::tuple<int, double, musicxml::OpenSpanner>> m_hairpinStopStack;
+    // (a wedge stop read before its start: its time, and the shift its end is drawn by, @endto: MuseNote RC385)
+    std::vector<std::tuple<int, double, musicxml::OpenSpanner, double>> m_hairpinStopStack;
     /* The stack for the beamspans with numbers of staff/layer where starting element is located*/
     std::vector<std::pair<BeamSpan *, std::pair<int, int>>> m_beamspanStack;
     std::vector<std::pair<BracketSpan *, musicxml::OpenSpanner>> m_bracketStack;

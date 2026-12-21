@@ -927,6 +927,13 @@ FunctorCode PrepareTimestampsFunctor::VisitMeasure(Measure *measure)
 
 FunctorCode PrepareTimestampsFunctor::VisitMeasureEnd(Measure *measure)
 {
+    const auto timestampAt = [this, measure](Object *object, double beat) {
+        const auto [filingUnit, timingStaffN] = this->GetFiling(object, beat, measure);
+        return measure->m_timestampAligner.GetTimestampAtTime(beat, filingUnit, timingStaffN);
+    };
+    // A mark's start and end are where it is drawn (TimePointInterface::DrawnBeat), its play start and end where it
+    // plays from, its @tstamp and @tstamp2, where @to, @startto or @endto draws it elsewhere (MuseNote RC385)
+
     ListOfObjectBeatPairs::iterator iter = m_tstamps.begin();
     // Loop through the object/beat pairs and create the TimestampAttr when necessary
     while (iter != m_tstamps.end()) {
@@ -934,10 +941,10 @@ FunctorCode PrepareTimestampsFunctor::VisitMeasureEnd(Measure *measure)
         if ((*iter).second.first == -1) {
             TimePointInterface *interface = ((*iter).first)->GetTimePointInterface();
             assert(interface);
-            const auto [filingUnit, timingStaffN] = this->GetFiling((*iter).first, (*iter).second.second, measure);
-            TimestampAttr *timestampAttr
-                = measure->m_timestampAligner.GetTimestampAtTime((*iter).second.second, filingUnit, timingStaffN);
-            interface->SetStart(timestampAttr);
+            const double beat = (*iter).second.second;
+            const double drawn = TimePointInterface::DrawnBeat((*iter).first, beat, true);
+            interface->SetStart(timestampAt((*iter).first, drawn));
+            if (drawn != beat) interface->SetPlayStart(timestampAt((*iter).first, beat));
             // purge the list of unmatched elements if this is a TimeSpanningInterface element
             if ((*iter).first->HasInterface(INTERFACE_TIME_SPANNING)) {
                 TimeSpanningInterface *tsInterface = ((*iter).first)->GetTimeSpanningInterface();
@@ -959,10 +966,10 @@ FunctorCode PrepareTimestampsFunctor::VisitMeasureEnd(Measure *measure)
         else if ((*iter).second.first == 0) {
             TimeSpanningInterface *interface = ((*iter).first)->GetTimeSpanningInterface();
             assert(interface);
-            const auto [filingUnit, timingStaffN] = this->GetFiling((*iter).first, (*iter).second.second, measure);
-            TimestampAttr *timestampAttr
-                = measure->m_timestampAligner.GetTimestampAtTime((*iter).second.second, filingUnit, timingStaffN);
-            interface->SetEnd(timestampAttr);
+            const double beat = (*iter).second.second;
+            const double drawn = TimePointInterface::DrawnBeat((*iter).first, beat, false);
+            interface->SetEnd(timestampAt((*iter).first, drawn));
+            if (drawn != beat) interface->SetPlayEnd(timestampAt((*iter).first, beat));
             // We can check if the interface is now fully mapped (start / end) and purge the list of unmatched
             // elements
             if (interface->HasStartAndEnd()) {

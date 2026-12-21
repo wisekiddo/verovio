@@ -2686,9 +2686,11 @@ void View::DrawReh(DeviceContext *dc, Reh *reh, Measure *measure, System *system
     int yMargin = 3;
 
     int drawingX = reh->GetStart()->GetDrawingX();
-    const bool adjustPosition = ((reh->HasTstamp() && (reh->GetTstamp() == 0.0))
-        || (reh->GetStart()->Is(BARLINE)
-            && vrv_cast<BarLine *>(reh->GetStart())->GetPosition() == BarLinePosition::Left));
+    // (at the barline where it is drawn there: its @tstamp moved by its @to, MuseNote RC385)
+    const bool adjustPosition
+        = ((reh->HasTstamp() && (TimePointInterface::DrawnBeat(reh, reh->GetTstamp(), true) == 0.0))
+            || (reh->GetStart()->Is(BARLINE)
+                && vrv_cast<BarLine *>(reh->GetStart())->GetPosition() == BarLinePosition::Left));
     if ((system->GetFirst(MEASURE) == measure) && adjustPosition) {
         // StaffDef information is always in the first layer
         Layer *layer = vrv_cast<Layer *>(measure->FindDescendantByType(LAYER));

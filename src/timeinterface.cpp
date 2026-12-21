@@ -9,6 +9,7 @@
 
 //----------------------------------------------------------------------------
 
+#include <algorithm>
 #include <cassert>
 
 //----------------------------------------------------------------------------
@@ -17,6 +18,7 @@
 #include "harm.h"
 #include "layerelement.h"
 #include "measure.h"
+#include "offsetinterface.h"
 #include "preparedatafunctor.h"
 #include "staff.h"
 #include "system.h"
@@ -50,12 +52,38 @@ void TimePointInterface::Reset()
 
     m_start = NULL;
     m_startID = "";
+    m_playStart = NULL;
 }
 
 void TimePointInterface::SetStart(LayerElement *start)
 {
     assert(!m_start);
     m_start = start;
+}
+
+void TimePointInterface::SetPlayStart(LayerElement *playStart)
+{
+    assert(!m_playStart);
+    m_playStart = playStart;
+}
+
+double TimePointInterface::DrawnBeat(const Object *object, double beat, bool isStart)
+{
+    assert(object);
+
+    const OffsetSpanningInterface *spanning
+        = object->HasInterface(INTERFACE_OFFSET_SPANNING) ? object->GetOffsetSpanningInterface() : NULL;
+    double shift = 0.0;
+    if (!isStart) {
+        if (spanning && spanning->HasEndto()) shift = spanning->GetEndto();
+    }
+    else if (spanning && spanning->HasStartto()) {
+        shift = spanning->GetStartto();
+    }
+    else if (object->HasInterface(INTERFACE_OFFSET) && object->GetOffsetInterface()->HasTo()) {
+        shift = object->GetOffsetInterface()->GetTo();
+    }
+    return (shift == 0.0) ? beat : std::max(0.0, beat + shift);
 }
 
 bool TimePointInterface::SetStartOnly(LayerElement *element)
@@ -217,12 +245,19 @@ void TimeSpanningInterface::Reset()
 
     m_end = NULL;
     m_endID = "";
+    m_playEnd = NULL;
 }
 
 void TimeSpanningInterface::SetEnd(LayerElement *end)
 {
     assert(!m_end);
     m_end = end;
+}
+
+void TimeSpanningInterface::SetPlayEnd(LayerElement *playEnd)
+{
+    assert(!m_playEnd);
+    m_playEnd = playEnd;
 }
 
 void TimeSpanningInterface::SetIDStr()
@@ -393,6 +428,7 @@ FunctorCode TimePointInterface::InterfaceResetData(ResetDataFunctor &functor, Ob
 {
     m_start = NULL;
     m_startID = "";
+    m_playStart = NULL;
     return FUNCTOR_CONTINUE;
 }
 
@@ -450,6 +486,7 @@ FunctorCode TimeSpanningInterface::InterfaceResetData(ResetDataFunctor &functor,
 {
     m_end = NULL;
     m_endID = "";
+    m_playEnd = NULL;
     // Special case where we have interface inheritance
     return TimePointInterface::InterfaceResetData(functor, object);
 }

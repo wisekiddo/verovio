@@ -21,9 +21,10 @@ namespace vrv {
 // OffsetInterface
 //----------------------------------------------------------------------------
 
-OffsetInterface::OffsetInterface() : Interface(), AttVisualOffsetHo(), AttVisualOffsetVo()
+OffsetInterface::OffsetInterface() : Interface(), AttVisualOffsetHo(), AttVisualOffsetTo(), AttVisualOffsetVo()
 {
     this->RegisterInterfaceAttClass(ATT_VISUALOFFSETHO);
+    this->RegisterInterfaceAttClass(ATT_VISUALOFFSETTO);
     this->RegisterInterfaceAttClass(ATT_VISUALOFFSETVO);
 
     this->Reset();
@@ -34,6 +35,7 @@ OffsetInterface::~OffsetInterface() {}
 void OffsetInterface::Reset()
 {
     this->ResetVisualOffsetHo();
+    this->ResetVisualOffsetTo();
     this->ResetVisualOffsetVo();
 }
 
@@ -41,9 +43,11 @@ void OffsetInterface::Reset()
 // OffsetSpanningInterface
 //----------------------------------------------------------------------------
 
-OffsetSpanningInterface::OffsetSpanningInterface() : Interface(), AttVisualOffset2Ho(), AttVisualOffset2Vo()
+OffsetSpanningInterface::OffsetSpanningInterface()
+    : Interface(), AttVisualOffset2Ho(), AttVisualOffset2To(), AttVisualOffset2Vo()
 {
     this->RegisterInterfaceAttClass(ATT_VISUALOFFSET2HO);
+    this->RegisterInterfaceAttClass(ATT_VISUALOFFSET2TO);
     this->RegisterInterfaceAttClass(ATT_VISUALOFFSET2VO);
 
     this->Reset();
@@ -54,6 +58,7 @@ OffsetSpanningInterface::~OffsetSpanningInterface() {}
 void OffsetSpanningInterface::Reset()
 {
     this->ResetVisualOffset2Ho();
+    this->ResetVisualOffset2To();
     this->ResetVisualOffset2Vo();
 }
 
