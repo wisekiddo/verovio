@@ -74,6 +74,483 @@ bool IsEncodedLine(const System *system, bool usePages)
 } // namespace
 
 //----------------------------------------------------------------------------
+// CastOffLinesFunctor
+//----------------------------------------------------------------------------
+
+CastOffLinesFunctor::CastOffLinesFunctor(Doc *doc) : DocFunctor(doc)
+{
+    m_contentSystem = NULL;
+    m_shift = 0;
+    m_systemWidth = 0;
+    m_nextScoreDefWidth = 0;
+}
+
+void CastOffLinesFunctor::BeginContent(System *system)
+{
+    m_contentSystem = system;
+    // No line is counted before the score's first measure, which begins the first line with its labels as its start
+    // (BeginLine, MuseNote RC453); a later line's start is counted when it begins, from the scoreDef in effect there
+    // (MuseNote RC216)
+    m_shift = 0;
+    const Page *contentPage = vrv_cast<const Page *>(system->GetFirstAncestor(PAGE));
+    assert(contentPage);
+    if (contentPage) m_upcomingScoreDef = contentPage->m_drawingScoreDef;
+    // No change is pending before the first measure
+    m_upcomingScoreDef.SetRedrawFlags(StaffDefRedrawFlags::FORCE_REDRAW);
+    // The following systems need room for it at their start
+    m_nextScoreDefWidth = this->CalcLineStartWidth();
+}
+
+void CastOffLinesFunctor::ReadScoreDef(const ScoreDef *scoreDef)
+{
+    // Set as ScoreDefSetCurrentFunctor sets it: its draw flags are the change the next measure draws
+    if (scoreDef->HasClefInfo(UNLIMITED_DEPTH) || scoreDef->HasKeySigInfo(UNLIMITED_DEPTH)
+        || scoreDef->HasMensurInfo(UNLIMITED_DEPTH) || scoreDef->HasMeterSigGrpInfo(UNLIMITED_DEPTH)
+        || scoreDef->HasMeterSigInfo(UNLIMITED_DEPTH)) {
+        m_upcomingScoreDef.ReplaceDrawingValues(scoreDef);
+    }
+    const ListOfConstObjects staffDefs = scoreDef->FindAllDescendantsByType(STAFFDEF);
+    for (const Object *object : staffDefs) {
+        m_upcomingScoreDef.ReplaceDrawingValues(vrv_cast<const StaffDef *>(object));
+    }
+    m_nextScoreDefWidth = this->CalcLineStartWidth();
+}
+
+void CastOffLinesFunctor::ReadMeasure(Measure *measure)
+{
+    const bool hasCache = measure->HasCachedHorizontalLayout();
+    // How far right the measure's harms reach on the one-line layout, for each line it is counted in (MuseNote RC231)
+    const int harmReach = hasCache ? measure->GetCachedHarmReach() : measure->GetDrawingHarmReach();
+    m_harmRights[measure] = (harmReach == VRV_UNSET) ? VRV_UNSET : measure->GetDrawingXRel() + harmReach;
+    // The room a line ending with the measure takes for its control events, on the one-line layout (MuseNote RC240)
+    m_overflowRooms[measure] = hasCache ? measure->GetCachedOverflowRoom() : measure->GetDrawingOverflowRoom();
+}
+
+int CastOffLinesFunctor::BeginLine(System *line, const Measure *measure)
+{
+    // The score's first measure begins the first line as a measure begins every line: the line is counted from it,
+    // with what it draws before it, its labels, as its start; its clefs, keys and meter are laid out in the measure,
+    // whose width holds them (MuseNote RC216). Counted from before its labels (upstream's shift of -labels) and with
+    // the labels in its start too (MuseNote RC215), the first line held them twice where its start is read with its
+    // measures: the room for what overhangs its last barline, and the overfull mark (CountOverflowRoom, MuseNote
+    // RC453, W391). A later measure begins its line with what the line's start draws (MuseNote RC216)
+    const bool firstMeasure = (m_contentSystem->GetPrevious(measure, MEASURE) == NULL);
+    m_shift = measure->GetDrawingXRel();
+    line->m_castOffScoreDefWidth = firstMeasure ? m_contentSystem->GetDrawingLabelsWidth() : m_nextScoreDefWidth;
+    return line->m_castOffScoreDefWidth;
+}
+
+void CastOffLinesFunctor::PassMeasure(Measure *measure)
+{
+    this->ApplyMeasure(m_upcomingScoreDef, measure);
+    m_nextScoreDefWidth = this->CalcLineStartWidth();
+}
+
+void CastOffLinesFunctor::CountLastLineEnd(System *line)
+{
+    // The room its first syllables take (MuseNote RC239), with its widths for the spacing estimate; and the room its
+    // last measure's control events take, as far as it has room: the one-line layout made none for it (MuseNote RC240)
+    line->m_castOffRoomWidth += this->CalcSylRoom(line, NULL, NULL);
+    this->CountOverflowRoom(line);
+}
+
+int CastOffLinesFunctor::CalcScoreDefEnd(const std::vector<StaffScoreDefExtents> &staves) const
+{
+    // As AdjustXPosFunctor::VisitMeasure runs, an alignment after another, each for every staff in turn (MuseNote
+    // RC223): each alignment first takes the shift the alignments before it made; a staff's element drawn there moves
+    // it, and every one after it, so that its left margin clears what the staff drew before, and leaves its right
+    // margin clear after it; one drawn empty clears that with no margin and takes no room; the alignment after the
+    // run, drawn empty, takes the shift and is moved clear of every staff
+    std::vector<int> minPos;
+    for (const StaffScoreDefExtents &staff : staves) minPos.push_back(staff.minPos);
+    int shift = 0;
+    const size_t slots = StaffScoreDefExtents().elements.size();
+    for (size_t i = 0; i < slots; ++i) {
+        int x = shift;
+        for (size_t s = 0; s < staves.size(); ++s) {
+            const ScoreDefExtent &element = staves.at(s).elements.at(i);
+            if (!element.present) continue;
+            const int left = element.drawn ? (x + element.left - element.leftMargin) : x;
+            if (left < minPos.at(s)) x += minPos.at(s) - left;
+        }
+        shift = x;
+        for (size_t s = 0; s < staves.size(); ++s) {
+            const ScoreDefExtent &element = staves.at(s).elements.at(i);
+            if (!element.present) continue;
+            minPos.at(s) = element.drawn ? (x + element.right + element.rightMargin) : x;
+        }
+    }
+    int end = shift;
+    for (const int pos : minPos) end = std::max(end, pos);
+    return end;
+}
+
+int CastOffLinesFunctor::CalcLineStartWidth() const
+{
+    // What the line's start draws, and what the first measure's stored width holds already: the change right before
+    // it, as drawn within the line, where the measure is not the first of its system
+    std::vector<StaffScoreDefExtents> start;
+    std::vector<StaffScoreDefExtents> change;
+    const bool hasSystemStartLine = m_upcomingScoreDef.HasSystemStartLine();
+    const ListOfConstObjects staffDefs = m_upcomingScoreDef.FindAllDescendantsByType(STAFFDEF);
+    for (const Object *object : staffDefs) {
+        const StaffDef *staffDef = vrv_cast<const StaffDef *>(object);
+        assert(staffDef);
+        if (staffDef->GetDrawingVisibility() == OPTIMIZATION_HIDDEN) continue;
+        StaffScoreDefExtents staffStart = this->CalcStaffScoreDefExtents(staffDef, true);
+        // The room a line's first measure keeps clear of a system start line (AdjustXPosFunctor::VisitMeasure), which
+        // the one-line layout keeps on its first measure only
+        if (hasSystemStartLine) {
+            const int staffSize = staffDef->HasScale() ? staffDef->GetScale() : 100;
+            staffStart.minPos = m_doc->GetDrawingBarLineWidth(staffSize);
+        }
+        start.push_back(staffStart);
+        change.push_back(this->CalcStaffScoreDefExtents(staffDef, false));
+    }
+    return this->CalcScoreDefEnd(start) - this->CalcScoreDefEnd(change) + m_contentSystem->GetDrawingAbbrLabelsWidth();
+}
+
+int CastOffLinesFunctor::CalcChangeWidth(const ScoreDef &scoreDef, const Measure *measure) const
+{
+    // A staff's cautionary elements start where its right barline ends: the barline's right and its right margin,
+    // from the barline's alignment, where they all start (AdjustXPosFunctor::VisitLayerElement); without them the
+    // measure ends there
+    std::vector<StaffScoreDefExtents> staves;
+    int barLineEnd = 0;
+    bool hasChange = false;
+    const ListOfConstObjects staffDefs = scoreDef.FindAllDescendantsByType(STAFFDEF);
+    for (const Object *object : staffDefs) {
+        const StaffDef *staffDef = vrv_cast<const StaffDef *>(object);
+        assert(staffDef);
+        if (staffDef->GetDrawingVisibility() == OPTIMIZATION_HIDDEN) continue;
+        StaffScoreDefExtents extents = this->CalcStaffScoreDefExtents(staffDef, false);
+        for (const ScoreDefExtent &element : extents.elements) {
+            hasChange = hasChange || element.present;
+        }
+        if (measure) {
+            const BarLine *barLine = measure->GetRightBarLine();
+            const int staffSize = staffDef->HasScale() ? staffDef->GetScale() : 100;
+            const int right = (barLine->HasSelfBB() && !barLine->HasEmptyBB()) ? barLine->GetSelfX2() : 0;
+            extents.minPos = right + m_doc->GetRightMargin(barLine) * m_doc->GetDrawingUnit(staffSize);
+        }
+        barLineEnd = std::max(barLineEnd, extents.minPos);
+        staves.push_back(extents);
+    }
+    return hasChange ? (this->CalcScoreDefEnd(staves) - barLineEnd) : 0;
+}
+
+int CastOffLinesFunctor::CalcHarmRight(const System *system, const ArrayOfObjects *held, const Measure *measure) const
+{
+    int right = VRV_UNSET;
+    const auto take = [this, &right](const Object *object) {
+        if (!object->Is(MEASURE)) return;
+        const auto found = m_harmRights.find(vrv_cast<const Measure *>(object));
+        if (found != m_harmRights.end()) right = std::max(right, found->second);
+    };
+    if (system) {
+        for (const Object *child : system->GetChildren()) take(child);
+    }
+    if (held) {
+        for (const Object *element : *held) take(element);
+    }
+    if (measure) take(measure);
+    return right;
+}
+
+int CastOffLinesFunctor::CalcHarmEndWidth(int harmRight, const Measure *measure) const
+{
+    // As AdjustHarmGrpsSpacingFunctor::VisitSystemEnd: the furthest a harm reaches, against the line's last barline,
+    // where the one-line layout put it (the cache restores it with the layout)
+    if ((harmRight == VRV_UNSET) || !measure) return 0;
+    return std::max(0, harmRight - (measure->GetDrawingXRel() + measure->GetRightBarLineXRel()));
+}
+
+int CastOffLinesFunctor::CalcSylRoom(const System *system, const ArrayOfObjects *held, const Measure *measure) const
+{
+    // As AdjustSylSpacingFunctor lays the line out: each line of verses' first verse on the line keeps its place,
+    // where the one-line layout moved it back into the measures before it, and its measure takes that room
+    std::set<std::tuple<int, bool, int>> lines;
+    int room = 0;
+    const auto take = [&lines, &room](const Object *object) {
+        if (!object->Is(MEASURE)) return;
+        const Measure *current = vrv_cast<const Measure *>(object);
+        const std::map<std::tuple<int, bool, int>, int> &moveBacks = current->HasCachedHorizontalLayout()
+            ? current->GetCachedSylMoveBacks()
+            : current->GetDrawingSylMoveBacks();
+        for (const auto &[line, moveBack] : moveBacks) {
+            // The first verse on the line in this line of verses: those after it keep the room before them
+            if (lines.insert(line).second) room = std::max(room, moveBack);
+        }
+    };
+    if (system) {
+        for (const Object *child : system->GetChildren()) take(child);
+    }
+    if (held) {
+        for (const Object *element : *held) take(element);
+    }
+    if (measure) take(measure);
+    return room;
+}
+
+int CastOffLinesFunctor::CalcOverflowRoom(int harmRight, const Measure *measure, int lineWidth) const
+{
+    // As AdjustXOverflowFunctor::VisitSystemEnd, after AdjustHarmGrpsSpacingFunctor gave the line's harms their room
+    // past its last barline: what the measure's control events take beyond that, as far as the line has room
+    if (!measure) return 0;
+    const auto found = m_overflowRooms.find(measure);
+    if (found == m_overflowRooms.end()) return 0;
+    assert(found->second >= 0);
+    int room = std::max(0, found->second - this->CalcHarmEndWidth(harmRight, measure));
+    if (lineWidth != VRV_UNSET) room = std::min(room, std::max(0, m_systemWidth - lineWidth));
+    return room;
+}
+
+void CastOffLinesFunctor::CountOverflowRoom(System *system)
+{
+    Measure *last = vrv_cast<Measure *>(system->GetLast(MEASURE));
+    if (!last) return;
+    // The line as counted: what it holds beyond its measures, and its measures on the one-line layout from its first
+    // (m_shift), the first line's too (MuseNote RC453)
+    const int width = last->HasCachedHorizontalLayout() ? last->GetCachedWidth() : last->GetWidth();
+    const int lineWidth
+        = system->m_castOffScoreDefWidth + system->m_castOffRoomWidth + last->GetDrawingXRel() + width - m_shift;
+    // A line counted wider than the page, which no break can shorten (MuseNote W212)
+    system->m_castOffOverfull = (lineWidth > m_systemWidth);
+    system->m_castOffRoomWidth += this->CalcOverflowRoom(this->CalcHarmRight(system, NULL, NULL), last, lineWidth);
+}
+
+void CastOffLinesFunctor::CountLineEnd(System *line, int changeWidth)
+{
+    // The change before the next line's first measure, cautionary (MuseNote RC216), the room past its last barline
+    // that its harms take (MuseNote RC231), and the room its first syllables take (MuseNote RC239)
+    line->m_castOffRoomWidth += changeWidth
+        + this->CalcHarmEndWidth(
+            this->CalcHarmRight(line, NULL, NULL), vrv_cast<const Measure *>(line->GetLast(MEASURE)))
+        + this->CalcSylRoom(line, NULL, NULL);
+    // ...and the room its last measure's control events take, as far as it has room (MuseNote RC240)
+    this->CountOverflowRoom(line);
+}
+
+CastOffLinesFunctor::StaffScoreDefExtents CastOffLinesFunctor::CalcStaffScoreDefExtents(
+    const StaffDef *staffDef, bool lineStart) const
+{
+    assert(staffDef);
+    // At a system's start every staff draws its clef and key (ScoreDef::SetRedrawFlags), a meter where its draw flags
+    // set one, as within a line
+    StaffScoreDefExtents extents;
+    if (lineStart || staffDef->DrawClef()) extents.elements.at(0) = this->CalcClefExtent(staffDef);
+    if (lineStart || staffDef->DrawKeySig()) extents.elements.at(1) = this->CalcKeyExtent(staffDef, lineStart);
+    if (staffDef->DrawMeterSig()) extents.elements.at(2) = this->CalcMeterExtent(staffDef);
+    return extents;
+}
+
+CastOffLinesFunctor::ScoreDefExtent CastOffLinesFunctor::CalcClefExtent(const StaffDef *staffDef) const
+{
+    assert(staffDef);
+    ScoreDefExtent extent;
+    extent.present = true;
+    const Clef *clef = staffDef->GetCurrentClef();
+    if (!clef || (clef->GetVisible() == BOOLEAN_false)) return extent;
+    const bool tablature = IsTablatureType(staffDef->GetNotationtype());
+    // View::DrawClef draws no clef without a line to stand on, but a percussion clef
+    if (!tablature && !clef->HasLine() && (clef->GetShape() != CLEFSHAPE_perc)) return extent;
+    const int staffSize = staffDef->HasScale() ? staffDef->GetScale() : 100;
+    // The staffDef's clef is in no document: its glyph is looked up in the document's resources
+    const char32_t glyph = clef->GetClefGlyph(staffDef->GetNotationtype(), &m_doc->GetResources());
+    if (glyph == 0) return extent;
+    this->AddGlyphsExtent(
+        std::u32string(1, glyph), 0, tablature ? StaffNotationSize(staffDef, staffSize) : staffSize, extent);
+    const int unit = m_doc->GetDrawingUnit(staffSize);
+    extent.leftMargin = m_doc->GetLeftMargin(CLEF) * unit;
+    extent.rightMargin = m_doc->GetRightMargin(CLEF) * unit;
+    return extent;
+}
+
+CastOffLinesFunctor::ScoreDefExtent CastOffLinesFunctor::CalcKeyExtent(const StaffDef *staffDef, bool lineStart) const
+{
+    assert(staffDef);
+    ScoreDefExtent extent;
+    extent.present = true;
+    // View::DrawKeySig draws no key on tablature
+    if (IsTablatureType(staffDef->GetNotationtype())) return extent;
+    const KeySig *keySig = staffDef->GetCurrentKeySig();
+    if (!keySig || (keySig->GetVisible() == BOOLEAN_false)) return extent;
+    const int count = keySig->GetAccidCount();
+    // The naturals cancelling the key before, where View::DrawKeySig draws them: within a line or at its end, for a
+    // key with @cancelaccid or a key of none
+    int naturals = 0;
+    bool naturalsAfter = false;
+    if (!lineStart && !keySig->m_skipCancellation
+        && ((keySig->HasCancelaccid() && (keySig->GetCancelaccid() != CANCELACCID_none)) || (count == 0))) {
+        const bool sameType = (keySig->GetAccidType() == keySig->m_drawingCancelAccidType);
+        naturalsAfter = sameType && (keySig->GetCancelaccid() == CANCELACCID_after);
+        naturals = std::max(0, keySig->m_drawingCancelAccidCount - (sameType ? count : 0));
+    }
+    if ((count <= 0) && (naturals == 0)) return extent;
+    const int staffSize = staffDef->HasScale() ? staffDef->GetScale() : 100;
+    const int unit = m_doc->GetDrawingUnit(staffSize);
+    // As View::DrawKeySig steps: a natural by its width and a step of its own (View::DrawKeySigCancellation), an
+    // accidental by its advance and a step (View::DrawKeyAccid)
+    const std::u32string natural(1, SMUFL_E261_accidentalNatural);
+    const int naturalStep
+        = m_doc->GetGlyphWidth(SMUFL_E261_accidentalNatural, staffSize, false) + unit * TEMP_KEYSIG_NATURAL_STEP;
+    const std::u32string accid(
+        1, (keySig->GetAccidType() == ACCIDENTAL_WRITTEN_f) ? SMUFL_E260_accidentalFlat : SMUFL_E262_accidentalSharp);
+    const int accidStep = this->CalcGlyphsAdvance(accid, staffSize) + unit * TEMP_KEYSIG_STEP;
+    int x = 0;
+    for (int i = 0; !naturalsAfter && (i < naturals); ++i) {
+        this->AddGlyphsExtent(natural, x, staffSize, extent);
+        x += naturalStep;
+    }
+    for (int i = 0; i < count; ++i) {
+        this->AddGlyphsExtent(accid, x, staffSize, extent);
+        x += accidStep;
+    }
+    for (int i = 0; naturalsAfter && (i < naturals); ++i) {
+        this->AddGlyphsExtent(natural, x, staffSize, extent);
+        x += naturalStep;
+    }
+    extent.leftMargin = m_doc->GetLeftMargin(KEYSIG) * unit;
+    extent.rightMargin = m_doc->GetRightMargin(KEYSIG) * unit;
+    return extent;
+}
+
+CastOffLinesFunctor::ScoreDefExtent CastOffLinesFunctor::CalcMeterExtent(const StaffDef *staffDef) const
+{
+    assert(staffDef);
+    ScoreDefExtent extent;
+    extent.present = true;
+    const MeterSig *meterSig = staffDef->GetCurrentMeterSig();
+    if (!meterSig || (meterSig->GetVisible() == BOOLEAN_false)) return extent;
+    const int staffSize = staffDef->HasScale() ? staffDef->GetScale() : 100;
+    const int glyphSize = StaffNotationSize(staffDef, staffSize);
+    // As View::DrawMeterSig draws it: an enclosing glyph and a symbol each stepped by its width; or its lines of
+    // figures (View::DrawMeterSigFigures), the summands joined by their sign, each centred on the advance of the line
+    // with the more glyphs
+    const auto figures = [](int number) {
+        std::u32string glyphs;
+        for (const char digit : std::to_string(number)) {
+            glyphs += (char32_t)(SMUFL_E080_timeSig0 + (digit - '0'));
+        }
+        return glyphs;
+    };
+    const bool smallEnclosing = (meterSig->HasSym() || (meterSig->GetForm() == METERFORM_num));
+    const auto [front, back] = meterSig->GetEnclosingGlyphs(smallEnclosing);
+    int x = 0;
+    if (front) {
+        this->AddGlyphsExtent(std::u32string(1, front), x, glyphSize, extent);
+        x += m_doc->GetGlyphWidth(front, glyphSize, false);
+    }
+    if (meterSig->HasSym() || meterSig->HasGlyphNum() || meterSig->HasGlyphName()) {
+        const char32_t code = meterSig->GetSymbolGlyph(&m_doc->GetResources());
+        this->AddGlyphsExtent(std::u32string(1, code), x, glyphSize, extent);
+        x += m_doc->GetGlyphWidth(code, glyphSize, false);
+    }
+    else if (meterSig->HasCount()) {
+        const auto [summands, sign] = meterSig->GetCount();
+        std::u32string numerator;
+        for (const int summand : summands) {
+            if (!numerator.empty()) {
+                switch (sign) {
+                    case MeterCountSign::Slash: numerator += SMUFL_E08E_timeSigFractionalSlash; break;
+                    case MeterCountSign::Minus: numerator += SMUFL_E090_timeSigMinus; break;
+                    case MeterCountSign::Asterisk: numerator += SMUFL_E091_timeSigMultiply; break;
+                    case MeterCountSign::Plus: numerator += SMUFL_E08D_timeSigPlusSmall; break;
+                    case MeterCountSign::None:
+                    default: break;
+                }
+            }
+            numerator += figures(summand);
+        }
+        const std::u32string denominator
+            = ((meterSig->GetForm() == METERFORM_num) || !meterSig->HasUnit()) ? U"" : figures(meterSig->GetUnit());
+        const int width
+            = this->CalcGlyphsAdvance((numerator.length() > denominator.length()) ? numerator : denominator, glyphSize);
+        const int centre = x + width / 2;
+        this->AddGlyphsExtent(numerator, centre - this->CalcGlyphsAdvance(numerator, glyphSize) / 2, glyphSize, extent);
+        if (!denominator.empty()) {
+            this->AddGlyphsExtent(
+                denominator, centre - this->CalcGlyphsAdvance(denominator, glyphSize) / 2, glyphSize, extent);
+        }
+        x += width;
+    }
+    if (back) {
+        this->AddGlyphsExtent(std::u32string(1, back), x, glyphSize, extent);
+    }
+    const int unit = m_doc->GetDrawingUnit(staffSize);
+    extent.leftMargin = m_doc->GetLeftMargin(METERSIG) * unit;
+    extent.rightMargin = m_doc->GetRightMargin(METERSIG) * unit;
+    return extent;
+}
+
+void CastOffLinesFunctor::AddGlyphsExtent(
+    const std::u32string &glyphs, int x, int staffSize, ScoreDefExtent &extent) const
+{
+    const int pointSize = m_doc->GetDrawingSmuflFont(staffSize, false)->GetPointSize();
+    for (const char32_t code : glyphs) {
+        const Glyph *glyph = m_doc->GetResources().GetGlyph(code);
+        if (!glyph || (glyph->GetUnitsPerEm() <= 0)) continue;
+        int glyphX, glyphY, glyphWidth, glyphHeight;
+        glyph->GetBoundingBox(glyphX, glyphY, glyphWidth, glyphHeight);
+        const int left = x + glyphX * pointSize / glyph->GetUnitsPerEm();
+        const int right = left + glyphWidth * pointSize / glyph->GetUnitsPerEm();
+        extent.left = extent.drawn ? std::min(extent.left, left) : left;
+        extent.right = extent.drawn ? std::max(extent.right, right) : right;
+        extent.drawn = true;
+        x += glyph->GetHorizAdvX() * pointSize / glyph->GetUnitsPerEm();
+    }
+}
+
+int CastOffLinesFunctor::CalcGlyphAdvance(char32_t code, int staffSize) const
+{
+    const Glyph *glyph = m_doc->GetResources().GetGlyph(code);
+    if (!glyph || (glyph->GetUnitsPerEm() <= 0)) return 0;
+    const double pointSize = m_doc->GetDrawingSmuflFont(staffSize, false)->GetPointSize();
+    const int advance = std::ceil(glyph->GetHorizAdvX() * pointSize / glyph->GetUnitsPerEm());
+    if (advance > 0) return advance;
+    int x, y, width, height;
+    glyph->GetBoundingBox(x, y, width, height);
+    return std::ceil(width * pointSize / glyph->GetUnitsPerEm());
+}
+
+int CastOffLinesFunctor::CalcGlyphsAdvance(const std::u32string &glyphs, int staffSize) const
+{
+    int advance = 0;
+    for (const char32_t code : glyphs) {
+        advance += this->CalcGlyphAdvance(code, staffSize);
+    }
+    return advance;
+}
+
+void CastOffLinesFunctor::ApplyMeasure(ScoreDef &scoreDef, Measure *measure) const
+{
+    // As ScoreDefSetCurrentFunctor::VisitClef and VisitKeySig set them
+    ListOfObjects clefs = measure->FindAllDescendantsByType(CLEF);
+    for (Object *object : clefs) {
+        LayerElement *elementOrLink = vrv_cast<LayerElement *>(object)->ThisOrSameasLink();
+        if (!elementOrLink || !elementOrLink->Is(CLEF)) continue;
+        Clef *clef = vrv_cast<Clef *>(elementOrLink);
+        if (clef->IsScoreDefElement()) continue;
+        const Staff *staff = vrv_cast<const Staff *>(object->GetFirstAncestor(STAFF));
+        if (!staff) continue;
+        const int n = clef->m_crossStaff ? clef->m_crossStaff->GetN() : staff->GetN();
+        StaffDef *staffDef = scoreDef.GetStaffDef(n);
+        if (staffDef) staffDef->SetCurrentClef(clef);
+    }
+    ListOfObjects keySigs = measure->FindAllDescendantsByType(KEYSIG);
+    for (Object *object : keySigs) {
+        KeySig *keySig = vrv_cast<KeySig *>(object);
+        if (keySig->IsScoreDefElement()) continue;
+        const Staff *staff = vrv_cast<const Staff *>(object->GetFirstAncestor(STAFF));
+        if (!staff) continue;
+        StaffDef *staffDef = scoreDef.GetStaffDef(staff->GetN());
+        if (staffDef) staffDef->SetCurrentKeySig(keySig);
+    }
+    // The change before the measure is drawn there, as ScoreDefSetCurrentFunctor::VisitMeasure clears it
+    scoreDef.SetRedrawFlags(StaffDefRedrawFlags::FORCE_REDRAW);
+}
+
+//----------------------------------------------------------------------------
 // CastOffSystemsFunctor
 //----------------------------------------------------------------------------
 
@@ -108,16 +585,12 @@ FunctorCode CastOffSystemsFunctor::VisitDiv(Div *div)
     return FUNCTOR_SIBLINGS;
 }
 
-CastOffSystemsFunctor::CastOffSystemsFunctor(Page *page, Doc *doc, bool smart) : DocFunctor(doc)
+CastOffSystemsFunctor::CastOffSystemsFunctor(Page *page, Doc *doc, bool smart) : CastOffLinesFunctor(doc)
 {
     m_page = page;
-    m_contentSystem = NULL;
     m_currentSystem = NULL;
     m_leftoverSystem = NULL;
-    m_shift = 0;
-    m_systemWidth = 0;
     m_currentScoreDefWidth = 0;
-    m_nextScoreDefWidth = 0;
     m_heldLineStartWidth = 0;
     m_heldCautionaryWidth = 0;
     m_waitingSbSystem = NULL;
@@ -164,11 +637,8 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
     const bool hasCache = measure->HasCachedHorizontalLayout();
     int overflow = hasCache ? measure->GetCachedOverflow() : measure->GetDrawingOverflow();
     int drawingXRel = measure->GetDrawingXRel();
-    // How far right the measure's harms reach on the one-line layout, for each line it is counted in (MuseNote RC231)
-    const int harmReach = hasCache ? measure->GetCachedHarmReach() : measure->GetDrawingHarmReach();
-    m_harmRights[measure] = (harmReach == VRV_UNSET) ? VRV_UNSET : drawingXRel + harmReach;
-    // The room a line ending with the measure takes for its control events, on the one-line layout (MuseNote RC240)
-    m_overflowRooms[measure] = hasCache ? measure->GetCachedOverflowRoom() : measure->GetDrawingOverflowRoom();
+    // The measure on the one-line layout, for each line it is counted in (MuseNote RC231, RC240)
+    this->ReadMeasure(measure);
 
     Object *nextMeasure = m_contentSystem->GetNext(measure, MEASURE);
     const bool isLeftoverMeasure = ((NULL == nextMeasure) && m_doc->GetOptions()->m_breaksNoWidow.GetValue()
@@ -186,15 +656,9 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
             m_page->AddChild(m_currentSystem);
             m_currentLineEnded = false;
         }
-        // The score's first measure begins the first line as a measure begins every line: the line is counted from
-        // it, with what it draws before it, its labels, as its start; its clefs, keys and meter are laid out in the
-        // measure, whose width holds them (MuseNote RC216). Counted from before its labels (upstream's shift of
-        // -labels) and with the labels in its start too (MuseNote RC215), the first line held them twice where its
-        // start is read with its measures: the room for what overhangs its last barline, and the overfull mark
-        // (CountOverflowRoom, MuseNote RC453, W391)
-        m_shift = drawingXRel;
-        m_currentScoreDefWidth = m_contentSystem->GetDrawingLabelsWidth();
-        m_currentSystem->m_castOffScoreDefWidth = m_currentScoreDefWidth;
+        // The score's first measure begins the first line as a measure begins every line, with its labels as its
+        // start (MuseNote RC453, W391)
+        m_currentScoreDefWidth = this->BeginLine(m_currentSystem, measure);
     }
     else {
         // The measures held so far, the first and the last of them
@@ -242,8 +706,7 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
             }
             // move as pending since we want it not to be broken with the next measure
             m_pendingElements.push_back(measure);
-            this->ApplyMeasure(m_upcomingScoreDef, measure);
-            m_nextScoreDefWidth = this->CalcLineStartWidth();
+            this->PassMeasure(measure);
             // continue
             return FUNCTOR_SIBLINGS;
         }
@@ -315,8 +778,7 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
     measure = dynamic_cast<Measure *>(m_contentSystem->Relinquish(measure->GetIdx()));
     assert(measure);
     m_currentSystem->AddChild(measure);
-    this->ApplyMeasure(m_upcomingScoreDef, measure);
-    m_nextScoreDefWidth = this->CalcLineStartWidth();
+    this->PassMeasure(measure);
 
     return FUNCTOR_SIBLINGS;
 }
@@ -404,134 +866,27 @@ FunctorCode CastOffSystemsFunctor::VisitScoreDef(ScoreDef *scoreDef)
     // move as pending since we want it at the beginning of the system in case of system break coming
     m_pendingElements.push_back(scoreDef);
     // The scoreDef a line starting after this one draws, kept apart from the start of the current line (MuseNote
-    // RC216: the current line was counted with this intermediate scoreDef's own width), and set as
-    // ScoreDefSetCurrentFunctor sets it: its draw flags are the change the next measure draws
-    if (scoreDef->HasClefInfo(UNLIMITED_DEPTH) || scoreDef->HasKeySigInfo(UNLIMITED_DEPTH)
-        || scoreDef->HasMensurInfo(UNLIMITED_DEPTH) || scoreDef->HasMeterSigGrpInfo(UNLIMITED_DEPTH)
-        || scoreDef->HasMeterSigInfo(UNLIMITED_DEPTH)) {
-        m_upcomingScoreDef.ReplaceDrawingValues(scoreDef);
-    }
-    ListOfObjects staffDefs = scoreDef->FindAllDescendantsByType(STAFFDEF);
-    for (Object *object : staffDefs) {
-        m_upcomingScoreDef.ReplaceDrawingValues(vrv_cast<StaffDef *>(object));
-    }
-    m_nextScoreDefWidth = this->CalcLineStartWidth();
+    // RC216: the current line was counted with this intermediate scoreDef's own width)
+    this->ReadScoreDef(scoreDef);
 
     return FUNCTOR_SIBLINGS;
 }
 
 FunctorCode CastOffSystemsFunctor::VisitSystem(System *system)
 {
-    // We are starting a new system we need to cast off
-    m_contentSystem = system;
+    // We are starting a new system we need to cast off: counted from its start (MuseNote RC216, RC453)
+    this->BeginContent(system);
     // We also need to create a new target system and add it to the page
     System *targetSystem = new System();
     m_page->AddChild(targetSystem);
     m_currentSystem = targetSystem;
 
-    // No line is counted before the score's first measure, which begins the first line with its labels as its start
-    // (VisitMeasure, MuseNote RC453); a later line's start is counted when it begins, from the scoreDef in effect
-    // there (MuseNote RC216)
-    m_shift = 0;
     m_currentScoreDefWidth = 0;
     m_currentLineEnded = false;
-    const Page *contentPage = vrv_cast<const Page *>(system->GetFirstAncestor(PAGE));
-    assert(contentPage);
-    if (contentPage) m_upcomingScoreDef = contentPage->m_drawingScoreDef;
-    // No change is pending before the first measure
-    m_upcomingScoreDef.SetRedrawFlags(StaffDefRedrawFlags::FORCE_REDRAW);
-    // The following systems need room for it at their start
-    m_nextScoreDefWidth = this->CalcLineStartWidth();
     m_heldLineStartWidth = 0;
     m_heldCautionaryWidth = 0;
 
     return FUNCTOR_CONTINUE;
-}
-
-int CastOffSystemsFunctor::CalcScoreDefEnd(const std::vector<StaffScoreDefExtents> &staves) const
-{
-    // As AdjustXPosFunctor::VisitMeasure runs, an alignment after another, each for every staff in turn (MuseNote
-    // RC223): each alignment first takes the shift the alignments before it made; a staff's element drawn there moves
-    // it, and every one after it, so that its left margin clears what the staff drew before, and leaves its right
-    // margin clear after it; one drawn empty clears that with no margin and takes no room; the alignment after the
-    // run, drawn empty, takes the shift and is moved clear of every staff
-    std::vector<int> minPos;
-    for (const StaffScoreDefExtents &staff : staves) minPos.push_back(staff.minPos);
-    int shift = 0;
-    const size_t slots = StaffScoreDefExtents().elements.size();
-    for (size_t i = 0; i < slots; ++i) {
-        int x = shift;
-        for (size_t s = 0; s < staves.size(); ++s) {
-            const ScoreDefExtent &element = staves.at(s).elements.at(i);
-            if (!element.present) continue;
-            const int left = element.drawn ? (x + element.left - element.leftMargin) : x;
-            if (left < minPos.at(s)) x += minPos.at(s) - left;
-        }
-        shift = x;
-        for (size_t s = 0; s < staves.size(); ++s) {
-            const ScoreDefExtent &element = staves.at(s).elements.at(i);
-            if (!element.present) continue;
-            minPos.at(s) = element.drawn ? (x + element.right + element.rightMargin) : x;
-        }
-    }
-    int end = shift;
-    for (const int pos : minPos) end = std::max(end, pos);
-    return end;
-}
-
-int CastOffSystemsFunctor::CalcLineStartWidth() const
-{
-    // What the line's start draws, and what the first measure's stored width holds already: the change right before
-    // it, as drawn within the line, where the measure is not the first of its system
-    std::vector<StaffScoreDefExtents> start;
-    std::vector<StaffScoreDefExtents> change;
-    const bool hasSystemStartLine = m_upcomingScoreDef.HasSystemStartLine();
-    const ListOfConstObjects staffDefs = m_upcomingScoreDef.FindAllDescendantsByType(STAFFDEF);
-    for (const Object *object : staffDefs) {
-        const StaffDef *staffDef = vrv_cast<const StaffDef *>(object);
-        assert(staffDef);
-        if (staffDef->GetDrawingVisibility() == OPTIMIZATION_HIDDEN) continue;
-        StaffScoreDefExtents staffStart = this->CalcStaffScoreDefExtents(staffDef, true);
-        // The room a line's first measure keeps clear of a system start line (AdjustXPosFunctor::VisitMeasure), which
-        // the one-line layout keeps on its first measure only
-        if (hasSystemStartLine) {
-            const int staffSize = staffDef->HasScale() ? staffDef->GetScale() : 100;
-            staffStart.minPos = m_doc->GetDrawingBarLineWidth(staffSize);
-        }
-        start.push_back(staffStart);
-        change.push_back(this->CalcStaffScoreDefExtents(staffDef, false));
-    }
-    return this->CalcScoreDefEnd(start) - this->CalcScoreDefEnd(change)
-        + m_contentSystem->GetDrawingAbbrLabelsWidth();
-}
-
-int CastOffSystemsFunctor::CalcChangeWidth(const ScoreDef &scoreDef, const Measure *measure) const
-{
-    // A staff's cautionary elements start where its right barline ends: the barline's right and its right margin,
-    // from the barline's alignment, where they all start (AdjustXPosFunctor::VisitLayerElement); without them the
-    // measure ends there
-    std::vector<StaffScoreDefExtents> staves;
-    int barLineEnd = 0;
-    bool hasChange = false;
-    const ListOfConstObjects staffDefs = scoreDef.FindAllDescendantsByType(STAFFDEF);
-    for (const Object *object : staffDefs) {
-        const StaffDef *staffDef = vrv_cast<const StaffDef *>(object);
-        assert(staffDef);
-        if (staffDef->GetDrawingVisibility() == OPTIMIZATION_HIDDEN) continue;
-        StaffScoreDefExtents extents = this->CalcStaffScoreDefExtents(staffDef, false);
-        for (const ScoreDefExtent &element : extents.elements) {
-            hasChange = hasChange || element.present;
-        }
-        if (measure) {
-            const BarLine *barLine = measure->GetRightBarLine();
-            const int staffSize = staffDef->HasScale() ? staffDef->GetScale() : 100;
-            const int right = (barLine->HasSelfBB() && !barLine->HasEmptyBB()) ? barLine->GetSelfX2() : 0;
-            extents.minPos = right + m_doc->GetRightMargin(barLine) * m_doc->GetDrawingUnit(staffSize);
-        }
-        barLineEnd = std::max(barLineEnd, extents.minPos);
-        staves.push_back(extents);
-    }
-    return hasChange ? (this->CalcScoreDefEnd(staves) - barLineEnd) : 0;
 }
 
 int CastOffSystemsFunctor::CalcCautionaryWidth(Measure *measure) const
@@ -561,325 +916,13 @@ int CastOffSystemsFunctor::CalcCautionaryWidth(Measure *measure) const
     return hasChange ? this->CalcChangeWidth(changed, measure) : 0;
 }
 
-int CastOffSystemsFunctor::CalcHarmRight(const System *system, bool held, const Measure *measure) const
-{
-    int right = VRV_UNSET;
-    const auto take = [this, &right](const Object *object) {
-        if (!object->Is(MEASURE)) return;
-        const auto found = m_harmRights.find(vrv_cast<const Measure *>(object));
-        if (found != m_harmRights.end()) right = std::max(right, found->second);
-    };
-    if (system) {
-        for (const Object *child : system->GetChildren()) take(child);
-    }
-    if (held) {
-        for (const Object *element : m_pendingElements) take(element);
-    }
-    if (measure) take(measure);
-    return right;
-}
-
-int CastOffSystemsFunctor::CalcHarmEndWidth(int harmRight, const Measure *measure) const
-{
-    // As AdjustHarmGrpsSpacingFunctor::VisitSystemEnd: the furthest a harm reaches, against the line's last barline,
-    // where the one-line layout put it (the cache restores it with the layout)
-    if ((harmRight == VRV_UNSET) || !measure) return 0;
-    return std::max(0, harmRight - (measure->GetDrawingXRel() + measure->GetRightBarLineXRel()));
-}
-
-int CastOffSystemsFunctor::CalcSylRoom(const System *system, bool held, const Measure *measure) const
-{
-    // As AdjustSylSpacingFunctor lays the line out: each line of verses' first verse on the line keeps its place,
-    // where the one-line layout moved it back into the measures before it, and its measure takes that room
-    std::set<std::tuple<int, bool, int>> lines;
-    int room = 0;
-    const auto take = [&lines, &room](const Object *object) {
-        if (!object->Is(MEASURE)) return;
-        const Measure *current = vrv_cast<const Measure *>(object);
-        const std::map<std::tuple<int, bool, int>, int> &moveBacks = current->HasCachedHorizontalLayout()
-            ? current->GetCachedSylMoveBacks()
-            : current->GetDrawingSylMoveBacks();
-        for (const auto &[line, moveBack] : moveBacks) {
-            // The first verse on the line in this line of verses: those after it keep the room before them
-            if (lines.insert(line).second) room = std::max(room, moveBack);
-        }
-    };
-    if (system) {
-        for (const Object *child : system->GetChildren()) take(child);
-    }
-    if (held) {
-        for (const Object *element : m_pendingElements) take(element);
-    }
-    if (measure) take(measure);
-    return room;
-}
-
-int CastOffSystemsFunctor::CalcOverflowRoom(int harmRight, const Measure *measure, int lineWidth) const
-{
-    // As AdjustXOverflowFunctor::VisitSystemEnd, after AdjustHarmGrpsSpacingFunctor gave the line's harms their room
-    // past its last barline: what the measure's control events take beyond that, as far as the line has room
-    if (!measure) return 0;
-    const auto found = m_overflowRooms.find(measure);
-    if (found == m_overflowRooms.end()) return 0;
-    assert(found->second >= 0);
-    int room = std::max(0, found->second - this->CalcHarmEndWidth(harmRight, measure));
-    if (lineWidth != VRV_UNSET) room = std::min(room, std::max(0, m_systemWidth - lineWidth));
-    return room;
-}
-
-void CastOffSystemsFunctor::CountOverflowRoom(System *system)
-{
-    Measure *last = vrv_cast<Measure *>(system->GetLast(MEASURE));
-    if (!last) return;
-    // The line as counted: what it holds beyond its measures, and its measures on the one-line layout from its first
-    // (m_shift), the first line's too (MuseNote RC453)
-    const int width = last->HasCachedHorizontalLayout() ? last->GetCachedWidth() : last->GetWidth();
-    const int lineWidth
-        = system->m_castOffScoreDefWidth + system->m_castOffRoomWidth + last->GetDrawingXRel() + width - m_shift;
-    // A line counted wider than the page, which no break can shorten (MuseNote W212)
-    system->m_castOffOverfull = (lineWidth > m_systemWidth);
-    system->m_castOffRoomWidth += this->CalcOverflowRoom(this->CalcHarmRight(system, false, NULL), last, lineWidth);
-}
-
-void CastOffSystemsFunctor::CountLineEnd(System *line, int changeWidth)
-{
-    // The change before the next line's first measure, cautionary (MuseNote RC216), the room past its last barline
-    // that its harms take (MuseNote RC231), and the room its first syllables take (MuseNote RC239)
-    line->m_castOffRoomWidth += changeWidth
-        + this->CalcHarmEndWidth(
-            this->CalcHarmRight(line, false, NULL), vrv_cast<const Measure *>(line->GetLast(MEASURE)))
-        + this->CalcSylRoom(line, false, NULL);
-    // ...and the room its last measure's control events take, as far as it has room (MuseNote RC240)
-    this->CountOverflowRoom(line);
-}
-
-CastOffSystemsFunctor::StaffScoreDefExtents CastOffSystemsFunctor::CalcStaffScoreDefExtents(
-    const StaffDef *staffDef, bool lineStart) const
-{
-    assert(staffDef);
-    // At a system's start every staff draws its clef and key (ScoreDef::SetRedrawFlags), a meter where its draw flags
-    // set one, as within a line
-    StaffScoreDefExtents extents;
-    if (lineStart || staffDef->DrawClef()) extents.elements.at(0) = this->CalcClefExtent(staffDef);
-    if (lineStart || staffDef->DrawKeySig()) extents.elements.at(1) = this->CalcKeyExtent(staffDef, lineStart);
-    if (staffDef->DrawMeterSig()) extents.elements.at(2) = this->CalcMeterExtent(staffDef);
-    return extents;
-}
-
-CastOffSystemsFunctor::ScoreDefExtent CastOffSystemsFunctor::CalcClefExtent(const StaffDef *staffDef) const
-{
-    assert(staffDef);
-    ScoreDefExtent extent;
-    extent.present = true;
-    const Clef *clef = staffDef->GetCurrentClef();
-    if (!clef || (clef->GetVisible() == BOOLEAN_false)) return extent;
-    const bool tablature = IsTablatureType(staffDef->GetNotationtype());
-    // View::DrawClef draws no clef without a line to stand on, but a percussion clef
-    if (!tablature && !clef->HasLine() && (clef->GetShape() != CLEFSHAPE_perc)) return extent;
-    const int staffSize = staffDef->HasScale() ? staffDef->GetScale() : 100;
-    // The staffDef's clef is in no document: its glyph is looked up in the document's resources
-    const char32_t glyph = clef->GetClefGlyph(staffDef->GetNotationtype(), &m_doc->GetResources());
-    if (glyph == 0) return extent;
-    this->AddGlyphsExtent(
-        std::u32string(1, glyph), 0, tablature ? StaffNotationSize(staffDef, staffSize) : staffSize, extent);
-    const int unit = m_doc->GetDrawingUnit(staffSize);
-    extent.leftMargin = m_doc->GetLeftMargin(CLEF) * unit;
-    extent.rightMargin = m_doc->GetRightMargin(CLEF) * unit;
-    return extent;
-}
-
-CastOffSystemsFunctor::ScoreDefExtent CastOffSystemsFunctor::CalcKeyExtent(
-    const StaffDef *staffDef, bool lineStart) const
-{
-    assert(staffDef);
-    ScoreDefExtent extent;
-    extent.present = true;
-    // View::DrawKeySig draws no key on tablature
-    if (IsTablatureType(staffDef->GetNotationtype())) return extent;
-    const KeySig *keySig = staffDef->GetCurrentKeySig();
-    if (!keySig || (keySig->GetVisible() == BOOLEAN_false)) return extent;
-    const int count = keySig->GetAccidCount();
-    // The naturals cancelling the key before, where View::DrawKeySig draws them: within a line or at its end, for a
-    // key with @cancelaccid or a key of none
-    int naturals = 0;
-    bool naturalsAfter = false;
-    if (!lineStart && !keySig->m_skipCancellation
-        && ((keySig->HasCancelaccid() && (keySig->GetCancelaccid() != CANCELACCID_none)) || (count == 0))) {
-        const bool sameType = (keySig->GetAccidType() == keySig->m_drawingCancelAccidType);
-        naturalsAfter = sameType && (keySig->GetCancelaccid() == CANCELACCID_after);
-        naturals = std::max(0, keySig->m_drawingCancelAccidCount - (sameType ? count : 0));
-    }
-    if ((count <= 0) && (naturals == 0)) return extent;
-    const int staffSize = staffDef->HasScale() ? staffDef->GetScale() : 100;
-    const int unit = m_doc->GetDrawingUnit(staffSize);
-    // As View::DrawKeySig steps: a natural by its width and a step of its own (View::DrawKeySigCancellation), an
-    // accidental by its advance and a step (View::DrawKeyAccid)
-    const std::u32string natural(1, SMUFL_E261_accidentalNatural);
-    const int naturalStep
-        = m_doc->GetGlyphWidth(SMUFL_E261_accidentalNatural, staffSize, false) + unit * TEMP_KEYSIG_NATURAL_STEP;
-    const std::u32string accid(1,
-        (keySig->GetAccidType() == ACCIDENTAL_WRITTEN_f) ? SMUFL_E260_accidentalFlat : SMUFL_E262_accidentalSharp);
-    const int accidStep = this->CalcGlyphsAdvance(accid, staffSize) + unit * TEMP_KEYSIG_STEP;
-    int x = 0;
-    for (int i = 0; !naturalsAfter && (i < naturals); ++i) {
-        this->AddGlyphsExtent(natural, x, staffSize, extent);
-        x += naturalStep;
-    }
-    for (int i = 0; i < count; ++i) {
-        this->AddGlyphsExtent(accid, x, staffSize, extent);
-        x += accidStep;
-    }
-    for (int i = 0; naturalsAfter && (i < naturals); ++i) {
-        this->AddGlyphsExtent(natural, x, staffSize, extent);
-        x += naturalStep;
-    }
-    extent.leftMargin = m_doc->GetLeftMargin(KEYSIG) * unit;
-    extent.rightMargin = m_doc->GetRightMargin(KEYSIG) * unit;
-    return extent;
-}
-
-CastOffSystemsFunctor::ScoreDefExtent CastOffSystemsFunctor::CalcMeterExtent(const StaffDef *staffDef) const
-{
-    assert(staffDef);
-    ScoreDefExtent extent;
-    extent.present = true;
-    const MeterSig *meterSig = staffDef->GetCurrentMeterSig();
-    if (!meterSig || (meterSig->GetVisible() == BOOLEAN_false)) return extent;
-    const int staffSize = staffDef->HasScale() ? staffDef->GetScale() : 100;
-    const int glyphSize = StaffNotationSize(staffDef, staffSize);
-    // As View::DrawMeterSig draws it: an enclosing glyph and a symbol each stepped by its width; or its lines of
-    // figures (View::DrawMeterSigFigures), the summands joined by their sign, each centred on the advance of the line
-    // with the more glyphs
-    const auto figures = [](int number) {
-        std::u32string glyphs;
-        for (const char digit : std::to_string(number)) {
-            glyphs += (char32_t)(SMUFL_E080_timeSig0 + (digit - '0'));
-        }
-        return glyphs;
-    };
-    const bool smallEnclosing = (meterSig->HasSym() || (meterSig->GetForm() == METERFORM_num));
-    const auto [front, back] = meterSig->GetEnclosingGlyphs(smallEnclosing);
-    int x = 0;
-    if (front) {
-        this->AddGlyphsExtent(std::u32string(1, front), x, glyphSize, extent);
-        x += m_doc->GetGlyphWidth(front, glyphSize, false);
-    }
-    if (meterSig->HasSym() || meterSig->HasGlyphNum() || meterSig->HasGlyphName()) {
-        const char32_t code = meterSig->GetSymbolGlyph(&m_doc->GetResources());
-        this->AddGlyphsExtent(std::u32string(1, code), x, glyphSize, extent);
-        x += m_doc->GetGlyphWidth(code, glyphSize, false);
-    }
-    else if (meterSig->HasCount()) {
-        const auto [summands, sign] = meterSig->GetCount();
-        std::u32string numerator;
-        for (const int summand : summands) {
-            if (!numerator.empty()) {
-                switch (sign) {
-                    case MeterCountSign::Slash: numerator += SMUFL_E08E_timeSigFractionalSlash; break;
-                    case MeterCountSign::Minus: numerator += SMUFL_E090_timeSigMinus; break;
-                    case MeterCountSign::Asterisk: numerator += SMUFL_E091_timeSigMultiply; break;
-                    case MeterCountSign::Plus: numerator += SMUFL_E08D_timeSigPlusSmall; break;
-                    case MeterCountSign::None:
-                    default: break;
-                }
-            }
-            numerator += figures(summand);
-        }
-        const std::u32string denominator
-            = ((meterSig->GetForm() == METERFORM_num) || !meterSig->HasUnit()) ? U"" : figures(meterSig->GetUnit());
-        const int width = this->CalcGlyphsAdvance(
-            (numerator.length() > denominator.length()) ? numerator : denominator, glyphSize);
-        const int centre = x + width / 2;
-        this->AddGlyphsExtent(numerator, centre - this->CalcGlyphsAdvance(numerator, glyphSize) / 2, glyphSize, extent);
-        if (!denominator.empty()) {
-            this->AddGlyphsExtent(
-                denominator, centre - this->CalcGlyphsAdvance(denominator, glyphSize) / 2, glyphSize, extent);
-        }
-        x += width;
-    }
-    if (back) {
-        this->AddGlyphsExtent(std::u32string(1, back), x, glyphSize, extent);
-    }
-    const int unit = m_doc->GetDrawingUnit(staffSize);
-    extent.leftMargin = m_doc->GetLeftMargin(METERSIG) * unit;
-    extent.rightMargin = m_doc->GetRightMargin(METERSIG) * unit;
-    return extent;
-}
-
-void CastOffSystemsFunctor::AddGlyphsExtent(
-    const std::u32string &glyphs, int x, int staffSize, ScoreDefExtent &extent) const
-{
-    const int pointSize = m_doc->GetDrawingSmuflFont(staffSize, false)->GetPointSize();
-    for (const char32_t code : glyphs) {
-        const Glyph *glyph = m_doc->GetResources().GetGlyph(code);
-        if (!glyph || (glyph->GetUnitsPerEm() <= 0)) continue;
-        int glyphX, glyphY, glyphWidth, glyphHeight;
-        glyph->GetBoundingBox(glyphX, glyphY, glyphWidth, glyphHeight);
-        const int left = x + glyphX * pointSize / glyph->GetUnitsPerEm();
-        const int right = left + glyphWidth * pointSize / glyph->GetUnitsPerEm();
-        extent.left = extent.drawn ? std::min(extent.left, left) : left;
-        extent.right = extent.drawn ? std::max(extent.right, right) : right;
-        extent.drawn = true;
-        x += glyph->GetHorizAdvX() * pointSize / glyph->GetUnitsPerEm();
-    }
-}
-
-int CastOffSystemsFunctor::CalcGlyphAdvance(char32_t code, int staffSize) const
-{
-    const Glyph *glyph = m_doc->GetResources().GetGlyph(code);
-    if (!glyph || (glyph->GetUnitsPerEm() <= 0)) return 0;
-    const double pointSize = m_doc->GetDrawingSmuflFont(staffSize, false)->GetPointSize();
-    const int advance = std::ceil(glyph->GetHorizAdvX() * pointSize / glyph->GetUnitsPerEm());
-    if (advance > 0) return advance;
-    int x, y, width, height;
-    glyph->GetBoundingBox(x, y, width, height);
-    return std::ceil(width * pointSize / glyph->GetUnitsPerEm());
-}
-
-int CastOffSystemsFunctor::CalcGlyphsAdvance(const std::u32string &glyphs, int staffSize) const
-{
-    int advance = 0;
-    for (const char32_t code : glyphs) {
-        advance += this->CalcGlyphAdvance(code, staffSize);
-    }
-    return advance;
-}
-
-void CastOffSystemsFunctor::ApplyMeasure(ScoreDef &scoreDef, Measure *measure) const
-{
-    // As ScoreDefSetCurrentFunctor::VisitClef and VisitKeySig set them
-    ListOfObjects clefs = measure->FindAllDescendantsByType(CLEF);
-    for (Object *object : clefs) {
-        LayerElement *elementOrLink = vrv_cast<LayerElement *>(object)->ThisOrSameasLink();
-        if (!elementOrLink || !elementOrLink->Is(CLEF)) continue;
-        Clef *clef = vrv_cast<Clef *>(elementOrLink);
-        if (clef->IsScoreDefElement()) continue;
-        const Staff *staff = vrv_cast<const Staff *>(object->GetFirstAncestor(STAFF));
-        if (!staff) continue;
-        const int n = clef->m_crossStaff ? clef->m_crossStaff->GetN() : staff->GetN();
-        StaffDef *staffDef = scoreDef.GetStaffDef(n);
-        if (staffDef) staffDef->SetCurrentClef(clef);
-    }
-    ListOfObjects keySigs = measure->FindAllDescendantsByType(KEYSIG);
-    for (Object *object : keySigs) {
-        KeySig *keySig = vrv_cast<KeySig *>(object);
-        if (keySig->IsScoreDefElement()) continue;
-        const Staff *staff = vrv_cast<const Staff *>(object->GetFirstAncestor(STAFF));
-        if (!staff) continue;
-        StaffDef *staffDef = scoreDef.GetStaffDef(staff->GetN());
-        if (staffDef) staffDef->SetCurrentKeySig(keySig);
-    }
-    // The change before the measure is drawn there, as ScoreDefSetCurrentFunctor::VisitMeasure clears it
-    scoreDef.SetRedrawFlags(StaffDefRedrawFlags::FORCE_REDRAW);
-}
-
 int CastOffSystemsFunctor::CalcLineWidth(const System *line, int startWidth, int shift, Measure *measure) const
 {
     const int width = measure->HasCachedHorizontalLayout() ? measure->GetCachedWidth() : measure->GetWidth();
-    const int harmRight = this->CalcHarmRight(line, true, measure);
+    const int harmRight = this->CalcHarmRight(line, &m_pendingElements, measure);
     return measure->GetDrawingXRel() + width + startWidth - shift + this->CalcCautionaryWidth(measure)
         + this->CalcHarmEndWidth(harmRight, measure) + this->CalcOverflowRoom(harmRight, measure, VRV_UNSET)
-        + this->CalcSylRoom(line, true, measure);
+        + this->CalcSylRoom(line, &m_pendingElements, measure);
 }
 
 std::pair<int, int> CastOffSystemsFunctor::FindHeld() const
@@ -927,22 +970,18 @@ void CastOffSystemsFunctor::PlacePendingAtBreak(bool fitLine)
 FunctorCode CastOffSystemsFunctor::VisitSystemEnd(System *system)
 {
     // The last line ends here, the line holding the content's last measure: the current line, or the line a smart
-    // break or a text division after it ended (MuseNote RC452, RC454). The room its first syllables take, with the
-    // measures still held, which go to the current line, is counted with its widths for the spacing estimate (MuseNote
-    // RC239)
+    // break or a text division after it ended (MuseNote RC452, RC454)
     System *lastLine = m_endedLine ? m_endedLine : m_currentSystem;
-    lastLine->m_castOffRoomWidth += this->CalcSylRoom(lastLine, (lastLine == m_currentSystem), NULL);
 
-    // Add all pending objects
+    // Add all pending objects: the measures still held go to the current line
     for (Object *pendingElement : m_pendingElements) {
         m_currentSystem->AddChild(pendingElement);
     }
     m_pendingElements.clear();
     m_waitingSbSystem = NULL;
 
-    // And the room its last measure's control events take, as far as it has room: the one-line layout made none for
-    // it (MuseNote RC240)
-    this->CountOverflowRoom(lastLine);
+    // The last line counted at its end, with the measures held it now holds (MuseNote RC239, RC240)
+    this->CountLastLineEnd(lastLine);
     m_endedLine = NULL;
     m_currentLineEnded = false;
 
@@ -1113,13 +1152,13 @@ int CastOffPagesFunctor::GetAvailableDrawingHeight() const
 // CastOffEncodingFunctor
 //----------------------------------------------------------------------------
 
-CastOffEncodingFunctor::CastOffEncodingFunctor(Doc *doc, Page *currentPage, bool usePages) : DocFunctor(doc)
+CastOffEncodingFunctor::CastOffEncodingFunctor(Doc *doc, Page *currentPage, bool usePages) : CastOffLinesFunctor(doc)
 {
     m_currentPage = currentPage;
     m_currentSystem = NULL;
-    m_contentSystem = NULL;
-    m_scoreDefWidth = 0;
+    m_measureLine = NULL;
     m_usePages = usePages;
+    m_countLines = false;
 }
 
 FunctorCode CastOffEncodingFunctor::VisitDiv(Div *div)
@@ -1132,12 +1171,10 @@ FunctorCode CastOffEncodingFunctor::VisitDiv(Div *div)
     if ((m_currentSystem->GetChildCount(MEASURE) > 0) || (m_currentSystem->GetChildCount(DIV) > 0)) {
         m_currentPage->AddChild(m_currentSystem);
         m_currentSystem = new System();
-        m_currentSystem->m_castOffScoreDefWidth = m_scoreDefWidth;
     }
     div->MoveItselfTo(m_currentSystem);
     m_currentPage->AddChild(m_currentSystem);
     m_currentSystem = new System();
-    m_currentSystem->m_castOffScoreDefWidth = m_scoreDefWidth;
 
     return FUNCTOR_SIBLINGS;
 }
@@ -1164,7 +1201,29 @@ FunctorCode CastOffEncodingFunctor::VisitEnding(Ending *ending)
 FunctorCode CastOffEncodingFunctor::VisitMeasure(Measure *measure)
 {
     assert(m_currentSystem);
+    // Only a score laid out on one line has a layout to count its lines from. A transcription is laid out from its
+    // facsimile: its measure is cast off as upstream casts it off, with no line counted (MuseNote RC459)
+    if (!m_countLines) {
+        measure->MoveItselfTo(m_currentSystem);
+        return FUNCTOR_CONTINUE;
+    }
+    // The measure on the one-line layout, as the line breaker reads it (MuseNote RC231, RC240)
+    this->ReadMeasure(measure);
+    // A line is counted from its first measure, as the line breaker counts it (CastOffSystemsFunctor::VisitMeasure):
+    // the line before it ends here, with the change before this measure, cautionary, and this measure begins the line
+    // with its start. Each line was counted with upstream's scoreDef width alone, from where its system was made, and
+    // the room past its last barline not at all: the same lines were spaced otherwise than by the line breaker
+    // (MuseNote RC459, W399)
+    if (m_currentSystem->GetChildCount(MEASURE) == 0) {
+        if (m_measureLine) {
+            this->CountLineEnd(m_measureLine,
+                this->CalcChangeWidth(m_upcomingScoreDef, vrv_cast<const Measure *>(m_measureLine->GetLast(MEASURE))));
+        }
+        this->BeginLine(m_currentSystem, measure);
+    }
     measure->MoveItselfTo(m_currentSystem);
+    m_measureLine = m_currentSystem;
+    this->PassMeasure(measure);
 
     return FUNCTOR_CONTINUE;
 }
@@ -1180,6 +1239,9 @@ FunctorCode CastOffEncodingFunctor::VisitPageElement(PageElement *pageElement)
 FunctorCode CastOffEncodingFunctor::VisitPageMilestone(PageMilestoneEnd *pageMilestoneEnd)
 {
     if (pageMilestoneEnd->GetStart() && pageMilestoneEnd->GetStart()->Is(SCORE)) {
+        // The score's last line ends with it, counted as the line breaker counts its last line (MuseNote RC459)
+        if (m_measureLine) this->CountLastLineEnd(m_measureLine);
+        m_measureLine = NULL;
         // This is the end of a score, which means that the current system has to be added
         // to the current page: where it is a line. The line a system break after the score's last measure began holds
         // no measure, and is none: what it holds ends the line before it, the page's last (MuseNote RC455, W394)
@@ -1214,7 +1276,6 @@ FunctorCode CastOffEncodingFunctor::VisitPb(Pb *pb)
         if (IsEncodedLine(m_currentSystem, m_usePages)) {
             m_currentPage->AddChild(m_currentSystem);
             m_currentSystem = new System();
-            m_currentSystem->m_castOffScoreDefWidth = m_scoreDefWidth;
         }
         if (m_usePages) {
             m_currentPage = new Page();
@@ -1237,7 +1298,6 @@ FunctorCode CastOffEncodingFunctor::VisitSb(Sb *sb)
     if (m_currentSystem->GetChildCount(MEASURE) > 0 || m_currentSystem->GetChildCount(DIV) > 0) {
         m_currentPage->AddChild(m_currentSystem);
         m_currentSystem = new System();
-        m_currentSystem->m_castOffScoreDefWidth = m_scoreDefWidth;
     }
 
     assert(m_currentSystem);
@@ -1249,7 +1309,9 @@ FunctorCode CastOffEncodingFunctor::VisitSb(Sb *sb)
 FunctorCode CastOffEncodingFunctor::VisitScoreDef(ScoreDef *scoreDef)
 {
     assert(m_currentSystem);
-    m_scoreDefWidth = scoreDef->CalcDrawingWidth(m_doc) + m_contentSystem->GetDrawingAbbrLabelsWidth();
+    // The scoreDef a line starting after it draws, as the line breaker reads it, where the lines are counted (MuseNote
+    // RC216, RC459)
+    if (m_countLines) this->ReadScoreDef(scoreDef);
     scoreDef->MoveItselfTo(m_currentSystem);
 
     return FUNCTOR_SIBLINGS;
@@ -1264,16 +1326,15 @@ FunctorCode CastOffEncodingFunctor::VisitStaff(Staff *staff)
 
 FunctorCode CastOffEncodingFunctor::VisitSystem(System *system)
 {
-    // We are starting a new system we need to cast off
-    m_contentSystem = system;
+    // We are starting a new system we need to cast off: counted from its start, as the line breaker counts it, where
+    // the lines are counted (MuseNote RC459)
+    if (m_countLines) this->BeginContent(system);
     // Create the new system but do not add it to the page yet.
     // It will be added when reaching a pb / sb or at the end of the score in PageMilestoneEnd::CastOffEncoding
     assert(!m_currentSystem);
     m_currentSystem = new System();
-    // The first system has the initial scoreDef in its first measure, the following ones need room for it
-    const Page *contentPage = vrv_cast<const Page *>(system->GetFirstAncestor(PAGE));
-    const int scoreDefWidth = (contentPage) ? contentPage->m_drawingScoreDef.CalcDrawingWidth(m_doc) : 0;
-    m_scoreDefWidth = scoreDefWidth + system->GetDrawingAbbrLabelsWidth();
+    // Each line is counted from its first measure (VisitMeasure)
+    m_measureLine = NULL;
 
     return FUNCTOR_CONTINUE;
 }

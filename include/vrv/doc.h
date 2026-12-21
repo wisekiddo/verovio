@@ -586,6 +586,18 @@ private:
     void ResetFocus();
 
     /**
+     * Lays the page to cast off out on one line, as a cast-off counts its lines on it: from the cached horizontal
+     * layout where it holds, else anew, and cached (MuseNote RC459)
+     */
+    void LayOutHorizontallyForCastOff(Page *unCastOffPage);
+
+    /**
+     * Stores the widths of each line cast off in [castOff] (a page, or the pages), which its spacing is estimated by
+     * (System::EstimateJustificationRatio, MuseNote RC459)
+     */
+    void StoreCastOffSystemWidths(Object *castOff);
+
+    /**
      * Records how the score drawn as it is written is played on from each measure (ExpansionMap::RecordPlayedOn), by
      * the orders ExpandExpansions follows where it plays them out, walked and written nowhere: a lyric's connectors
      * are drawn by it (MuseNote RC306)

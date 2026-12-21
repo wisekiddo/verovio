@@ -18,62 +18,123 @@
 namespace vrv {
 
 //----------------------------------------------------------------------------
-// CastOffSystemsFunctor
+// CastOffLinesFunctor
 //----------------------------------------------------------------------------
 
 /**
- * This class fills a page by adding systems with the appropriate length.
- * Adds all the pending objects when reaching the end.
+ * The base of the functors casting a score off into lines: each line is counted on the score laid out on one line, as
+ * the line breaker counts it, for its spacing estimate (System::EstimateJustificationRatio) and its fit
+ * (Page::FitHorizontally): what its start draws (MuseNote RC216, RC453), what it ends with (MuseNote RC216), the room
+ * past its last barline that its harms (MuseNote RC231) and its control events (MuseNote RC240) take, and the room its
+ * first syllables take (MuseNote RC239). The line breaker (CastOffSystemsFunctor) and the layouts keeping the score's
+ * breaks (CastOffEncodingFunctor) count with it alike: these counted their lines otherwise, and spaced the same lines
+ * otherwise (MuseNote RC459, W399).
  */
-class CastOffSystemsFunctor : public DocFunctor {
+class CastOffLinesFunctor : public DocFunctor {
 public:
     /**
      * @name Constructors, destructors
      */
     ///@{
-    CastOffSystemsFunctor(Page *page, Doc *doc, bool smart);
-    virtual ~CastOffSystemsFunctor() = default;
+    CastOffLinesFunctor(Doc *doc);
+    virtual ~CastOffLinesFunctor() = default;
     ///@}
-
-    /*
-     * Abstract base implementation
-     */
-    bool ImplementsEndInterface() const override { return true; }
-
-    /*
-     * Retrieve the leftover system
-     */
-    System *GetLeftoverSystem() const { return m_leftoverSystem; }
 
     /*
      * Set the system width
      */
     void SetSystemWidth(int width) { m_systemWidth = width; }
 
-    /*
-     * Functor interface
-     */
-    ///@{
-    FunctorCode VisitDiv(Div *div) override;
-    FunctorCode VisitEditorialElement(EditorialElement *editorialElement) override;
-    FunctorCode VisitEnding(Ending *ending) override;
-    FunctorCode VisitMeasure(Measure *measure) override;
-    FunctorCode VisitPageElement(PageElement *pageElement) override;
-    FunctorCode VisitPageMilestone(PageMilestoneEnd *pageMilestoneEnd) override;
-    FunctorCode VisitSb(Sb *sb) override;
-    FunctorCode VisitScoreDef(ScoreDef *scoreDef) override;
-    FunctorCode VisitSystem(System *system) override;
-    FunctorCode VisitSystemEnd(System *system) override;
-    FunctorCode VisitSystemElement(SystemElement *systemElement) override;
-    FunctorCode VisitSystemMilestone(SystemMilestoneEnd *systemMilestoneEnd) override;
-    ///@}
-
 protected:
-    //
-private:
-    //
-public:
-    //
+    /**
+     * The content system [system] begins to be cast off: no line is counted yet, the scoreDef in effect at its start
+     * is the content page's, no change pending, and a line after the first starts as it draws it (MuseNote RC216,
+     * RC453).
+     */
+    void BeginContent(System *system);
+
+    /**
+     * A scoreDef of the content: the scoreDef a line starting after it draws, set as ScoreDefSetCurrentFunctor sets it,
+     * its draw flags the change the next measure draws (MuseNote RC216).
+     */
+    void ReadScoreDef(const ScoreDef *scoreDef);
+
+    /**
+     * A measure of the content, as the one-line layout has it: how far right its harms reach (MuseNote RC231), and the
+     * room a line ending with it takes for its control events (MuseNote RC240).
+     */
+    void ReadMeasure(Measure *measure);
+
+    /**
+     * The line [line] begins with [measure]: it is counted from the measure on the one-line layout, with what its start
+     * draws, the score's first measure's labels, a later measure's clefs, keys and abbreviated labels (MuseNote RC216,
+     * RC453). The start counted is returned.
+     */
+    int BeginLine(System *line, const Measure *measure);
+
+    /**
+     * The measure [measure] is cast off, in a line or held to begin one: the scoreDef after it holds its clefs and
+     * keys, its change drawn in it, and a line after it starts as it draws it (MuseNote RC216).
+     */
+    void PassMeasure(Measure *measure);
+
+    /**
+     * The width a change of clef, key or meter takes at the end of a line closing with the measure, cautionary: what
+     * each staff whose draw flags the scoreDef set draws after the measure's right barline (MuseNote RC216).
+     */
+    int CalcChangeWidth(const ScoreDef &scoreDef, const Measure *measure) const;
+
+    /**
+     * How far right, on the one-line layout, the harms of a line's measures reach: those of the system given, of the
+     * measures among the elements [held] (where given: the line breaker's pending elements) and of the measure given
+     * (where any). VRV_UNSET for none (MuseNote RC231).
+     */
+    int CalcHarmRight(const System *system, const ArrayOfObjects *held, const Measure *measure) const;
+
+    /**
+     * The room past the measure's right barline that harms reaching as far right as given take where a line ends with
+     * the measure (AdjustHarmGrpsSpacingFunctor::VisitSystemEnd), on the one-line layout: 0 where they reach no
+     * further, or none is drawn (MuseNote RC231).
+     */
+    int CalcHarmEndWidth(int harmRight, const Measure *measure) const;
+
+    /**
+     * The room a line's first syllables take on it, where they never move back (AdjustSylSpacingFunctor): for each
+     * line of verses, the move back its first verse on the line made on the one-line layout, the largest of them; the
+     * line held in [system], the measures among the elements [held] (where given), and [measure] (MuseNote RC239).
+     */
+    int CalcSylRoom(const System *system, const ArrayOfObjects *held, const Measure *measure) const;
+
+    /**
+     * The room past a line's last barline that the measure's control events (Dir, Dynam, Tempo) take where the line
+     * ends with it, beyond the room its harms reaching as far right as given take (AdjustXOverflowFunctor::
+     * VisitSystemEnd, after AdjustHarmGrpsSpacingFunctor), on the one-line layout; only as far as a line [lineWidth]
+     * wide has room, where given (MuseNote RC240).
+     */
+    int CalcOverflowRoom(int harmRight, const Measure *measure, int lineWidth) const;
+
+    /**
+     * A line ending, as every line ends, where the line breaker breaks it, at a smart break or at a text division: with
+     * the change before the next line's first measure, cautionary, as given (MuseNote RC216), the room past its last
+     * barline that its harms take (MuseNote RC231), the room its first syllables take (MuseNote RC239) and its control
+     * events', as far as it has room (MuseNote RC240), counted with its widths for the spacing estimate (MuseNote
+     * RC452, RC454).
+     */
+    void CountLineEnd(System *line, int changeWidth);
+
+    /**
+     * A measure's clefs and keys into a scoreDef, as ScoreDefSetCurrentFunctor::VisitClef and VisitKeySig set them,
+     * and its draw flags cleared, the change before the measure being drawn there (MuseNote RC216).
+     */
+    void ApplyMeasure(ScoreDef &scoreDef, Measure *measure) const;
+
+    /**
+     * The content's last line, [line], ends with the content: with the room its first syllables take (MuseNote RC239),
+     * and its last measure's control events', as far as it has room: the one-line layout made none for it (MuseNote
+     * RC240).
+     */
+    void CountLastLineEnd(System *line);
+
 private:
     /**
      * What a staff has in one of a measure's scoreDef alignments, as AdjustXPosFunctor places it (MuseNote RC216):
@@ -114,89 +175,10 @@ private:
     int CalcLineStartWidth() const;
 
     /**
-     * The width a change of clef, key or meter takes at the end of a line closing with the measure, cautionary: what
-     * each staff whose draw flags the scoreDef set draws after the measure's right barline (MuseNote RC216).
-     */
-    int CalcChangeWidth(const ScoreDef &scoreDef, const Measure *measure) const;
-
-    /**
-     * The width of what a line ending with this measure ends with: the change right after it, if any, cautionary
-     * (MuseNote RC216).
-     */
-    int CalcCautionaryWidth(Measure *measure) const;
-
-    /**
-     * How far right, on the one-line layout, the harms of a line's measures reach: those of the system given, of the
-     * measures held (where asked) and of the measure given (where any). VRV_UNSET for none (MuseNote RC231).
-     */
-    int CalcHarmRight(const System *system, bool held, const Measure *measure) const;
-
-    /**
-     * The room past the measure's right barline that harms reaching as far right as given take where a line ends with
-     * the measure (AdjustHarmGrpsSpacingFunctor::VisitSystemEnd), on the one-line layout: 0 where they reach no
-     * further, or none is drawn (MuseNote RC231).
-     */
-    int CalcHarmEndWidth(int harmRight, const Measure *measure) const;
-
-    /**
-     * The room a line's first syllables take on it, where they never move back (AdjustSylSpacingFunctor): for each
-     * line of verses, the move back its first verse on the line made on the one-line layout, the largest of them; the
-     * line held in [system], the measures held where [held] (151), and [measure] (MuseNote RC239).
-     */
-    int CalcSylRoom(const System *system, bool held, const Measure *measure) const;
-
-    /**
-     * The room past a line's last barline that the measure's control events (Dir, Dynam, Tempo) take where the line
-     * ends with it, beyond the room its harms reaching as far right as given take (AdjustXOverflowFunctor::
-     * VisitSystemEnd, after AdjustHarmGrpsSpacingFunctor), on the one-line layout; only as far as a line [lineWidth]
-     * wide has room, where given (MuseNote RC240).
-     */
-    int CalcOverflowRoom(int harmRight, const Measure *measure, int lineWidth) const;
-
-    /**
      * A line closing: the room its last measure's control events take, as far as the line has room, counted with its
      * widths for the spacing estimate (MuseNote RC240).
      */
     void CountOverflowRoom(System *system);
-
-    /**
-     * A line ending, as every line ends, where the line breaker breaks it, at a smart break or at a text division: with
-     * the change before the next line's first measure, cautionary, as given (MuseNote RC216), the room past its last
-     * barline that its harms take (MuseNote RC231), the room its first syllables take (MuseNote RC239) and its control
-     * events', as far as it has room (MuseNote RC240), counted with its widths for the spacing estimate (MuseNote
-     * RC452, RC454).
-     */
-    void CountLineEnd(System *line, int changeWidth);
-
-    /**
-     * The width of a line ending with [measure], as the line breaker counts it: its measures on the one-line layout
-     * from its first ([shift]) to [measure], with its start ([startWidth]), and what a line ending with [measure] ends
-     * with: the change after it, cautionary (MuseNote RC216), the room past its last barline that its harms take, the
-     * harms of the line held in [line] (none where NULL) and of the measures held included (MuseNote RC231), and its
-     * control events' (MuseNote RC240); and the room its first syllables take (MuseNote RC239). One count for every
-     * place a line ends: where the line breaker breaks it, where the measures held begin one, where the score breaks
-     * after them (MuseNote RC444).
-     */
-    int CalcLineWidth(const System *line, int startWidth, int shift, Measure *measure) const;
-
-    /**
-     * The first and the last of the measures held, as their places among the pending elements; -1 where none is held.
-     */
-    std::pair<int, int> FindHeld() const;
-
-    /**
-     * Whether the measures held, the last of them [lastHeld], fit the current line, ending it: a line taking more
-     * measures, and holding one (MuseNote RC444).
-     */
-    bool HeldFitLine(Measure *lastHeld) const;
-
-    /**
-     * The pending elements placed where the score breaks after them (a break the engine takes, a text division), in
-     * their order: on the current line where [fitLine]; else the measures held begin a line of their own, with what
-     * waits with them, as the line breaker begins a line with them. No measure comes after them on their side of the
-     * break for them to begin a line with (MuseNote RC444, W393, W395).
-     */
-    void PlacePendingAtBreak(bool fitLine);
 
     /**
      * What a staff draws in the scoreDef alignments of a line's start (its clef and key, and a meter where its draw
@@ -230,43 +212,129 @@ private:
     int CalcGlyphsAdvance(const std::u32string &glyphs, int staffSize) const;
     ///@}
 
-    /**
-     * A measure's clefs and keys into a scoreDef, as ScoreDefSetCurrentFunctor::VisitClef and VisitKeySig set them,
-     * and its draw flags cleared, the change before the measure being drawn there (MuseNote RC216).
-     */
-    void ApplyMeasure(ScoreDef &scoreDef, Measure *measure) const;
-
-private:
+protected:
     // The system we are taking the content from
     System *m_contentSystem;
-    // The page we are adding the system to
-    Page *m_page;
-    // The current system
-    System *m_currentSystem;
     // The cumulated shift (m_drawingXRel of the first measure of the current system), the first line's too (MuseNote
     // RC453: it was -labels, before the first line's labels, which its start counts), and a line's a smart break or a
     // text division begins (MuseNote RC452, RC454: it was where the line before ended, or that line's shift)
     int m_shift;
     // The system width
     int m_systemWidth;
-    // The scoreDef width reserved in the current system
-    int m_currentScoreDefWidth;
     // The scoreDef width to reserve at the start of the next system
     int m_nextScoreDefWidth;
     // The scoreDef in effect at this point of the content; its draw flags, the change right before the next measure.
     // Both widths are the start a line draws, counted from it (CalcLineStartWidth, MuseNote RC216); the first line's
     // start is its labels (MuseNote RC453)
     ScoreDef m_upcomingScoreDef;
-    // For a line starting with the first measure held: its start, and the change the line before it ends with
-    // (MuseNote RC216)
-    int m_heldLineStartWidth;
-    int m_heldCautionaryWidth;
-    // How far right each measure's harms reach on the one-line layout, as the breaker met it: VRV_UNSET for none
+    // How far right each measure's harms reach on the one-line layout, as the cast-off met it: VRV_UNSET for none
     // (MuseNote RC231)
     std::map<const Measure *, int> m_harmRights;
     // How far each measure's control events run past one unit before its right barline on the one-line layout, which a
     // line ending with it takes as room (MuseNote RC240)
     std::map<const Measure *, int> m_overflowRooms;
+};
+
+//----------------------------------------------------------------------------
+// CastOffSystemsFunctor
+//----------------------------------------------------------------------------
+
+/**
+ * This class fills a page by adding systems with the appropriate length.
+ * Adds all the pending objects when reaching the end.
+ */
+class CastOffSystemsFunctor : public CastOffLinesFunctor {
+public:
+    /**
+     * @name Constructors, destructors
+     */
+    ///@{
+    CastOffSystemsFunctor(Page *page, Doc *doc, bool smart);
+    virtual ~CastOffSystemsFunctor() = default;
+    ///@}
+
+    /*
+     * Abstract base implementation
+     */
+    bool ImplementsEndInterface() const override { return true; }
+
+    /*
+     * Retrieve the leftover system
+     */
+    System *GetLeftoverSystem() const { return m_leftoverSystem; }
+
+    /*
+     * Functor interface
+     */
+    ///@{
+    FunctorCode VisitDiv(Div *div) override;
+    FunctorCode VisitEditorialElement(EditorialElement *editorialElement) override;
+    FunctorCode VisitEnding(Ending *ending) override;
+    FunctorCode VisitMeasure(Measure *measure) override;
+    FunctorCode VisitPageElement(PageElement *pageElement) override;
+    FunctorCode VisitPageMilestone(PageMilestoneEnd *pageMilestoneEnd) override;
+    FunctorCode VisitSb(Sb *sb) override;
+    FunctorCode VisitScoreDef(ScoreDef *scoreDef) override;
+    FunctorCode VisitSystem(System *system) override;
+    FunctorCode VisitSystemEnd(System *system) override;
+    FunctorCode VisitSystemElement(SystemElement *systemElement) override;
+    FunctorCode VisitSystemMilestone(SystemMilestoneEnd *systemMilestoneEnd) override;
+    ///@}
+
+protected:
+    //
+private:
+    //
+public:
+    //
+private:
+    /**
+     * The width of what a line ending with this measure ends with: the change right after it, if any, cautionary
+     * (MuseNote RC216).
+     */
+    int CalcCautionaryWidth(Measure *measure) const;
+
+    /**
+     * The width of a line ending with [measure], as the line breaker counts it: its measures on the one-line layout
+     * from its first ([shift]) to [measure], with its start ([startWidth]), and what a line ending with [measure] ends
+     * with: the change after it, cautionary (MuseNote RC216), the room past its last barline that its harms take, the
+     * harms of the line held in [line] (none where NULL) and of the measures held included (MuseNote RC231), and its
+     * control events' (MuseNote RC240); and the room its first syllables take (MuseNote RC239). One count for every
+     * place a line ends: where the line breaker breaks it, where the measures held begin one, where the score breaks
+     * after them (MuseNote RC444).
+     */
+    int CalcLineWidth(const System *line, int startWidth, int shift, Measure *measure) const;
+
+    /**
+     * The first and the last of the measures held, as their places among the pending elements; -1 where none is held.
+     */
+    std::pair<int, int> FindHeld() const;
+
+    /**
+     * Whether the measures held, the last of them [lastHeld], fit the current line, ending it: a line taking more
+     * measures, and holding one (MuseNote RC444).
+     */
+    bool HeldFitLine(Measure *lastHeld) const;
+
+    /**
+     * The pending elements placed where the score breaks after them (a break the engine takes, a text division), in
+     * their order: on the current line where [fitLine]; else the measures held begin a line of their own, with what
+     * waits with them, as the line breaker begins a line with them. No measure comes after them on their side of the
+     * break for them to begin a line with (MuseNote RC444, W393, W395).
+     */
+    void PlacePendingAtBreak(bool fitLine);
+
+private:
+    // The page we are adding the system to
+    Page *m_page;
+    // The current system
+    System *m_currentSystem;
+    // The scoreDef width reserved in the current system
+    int m_currentScoreDefWidth;
+    // For a line starting with the first measure held: its start, and the change the line before it ends with
+    // (MuseNote RC216)
+    int m_heldLineStartWidth;
+    int m_heldCautionaryWidth;
     // The pending elements (ScoreDef, Endings, etc.) to be placed at the beginning of a system
     ArrayOfObjects m_pendingElements;
     // The line a system break was read in while it waits with the pending elements, to be written after them in the
@@ -365,8 +433,10 @@ private:
 
 /**
  * This class casts off the document according to the encoding provided (pb and sb).
+ * Where the score was laid out on one line before it is cast off, each line is counted as the line breaker counts it
+ * (CastOffLinesFunctor, MuseNote RC459).
  */
-class CastOffEncodingFunctor : public DocFunctor {
+class CastOffEncodingFunctor : public CastOffLinesFunctor {
 public:
     /**
      * @name Constructors, destructors
@@ -375,6 +445,14 @@ public:
     CastOffEncodingFunctor(Doc *doc, Page *currentPage, bool usePages = true);
     virtual ~CastOffEncodingFunctor() = default;
     ///@}
+
+    /*
+     * Count each line as the line breaker counts it, from the one-line layout the score was laid out on before it is
+     * cast off (Doc::LayOutHorizontallyForCastOff). A score not so laid out (a transcription, laid out from its
+     * facsimile) has no layout to count from, and is cast off with no line counted, as upstream casts it off. Not
+     * counted unless set (MuseNote RC459).
+     */
+    void SetCountLines(bool countLines) { m_countLines = countLines; }
 
     /*
      * Abstract base implementation
@@ -408,14 +486,15 @@ public:
 private:
     // The current page
     Page *m_currentPage;
-    // The system we are taking the content from
-    System *m_contentSystem;
     // The current system
     System *m_currentSystem;
-    // The scoreDef width at the start of the systems following the current one
-    int m_scoreDefWidth;
+    // The line holding the last measure cast off: it ends where the next line's first measure comes, or with the score
+    // (MuseNote RC459)
+    System *m_measureLine;
     // Indicates if we want to use the pageBreaks from the document
     bool m_usePages;
+    // Indicates if each line is counted, from the score laid out on one line (MuseNote RC459)
+    bool m_countLines;
 };
 
 //----------------------------------------------------------------------------

@@ -1082,22 +1082,16 @@ void Doc::CastOffDocBase(bool useSb, bool usePb, bool smart)
     Page *unCastOffPage = this->SetDrawingPage(0);
     assert(unCastOffPage);
 
-    // Check if the the horizontal layout is cached by looking at the first measure
-    // The cache is not set the first time, or can be reset by Doc::UnCastOffDoc
-    // If the cache cannot be restored, the horizontal layout is done again
-    Measure *firstMeasure = vrv_cast<Measure *>(unCastOffPage->FindDescendantByType(MEASURE));
-    if (!firstMeasure || !firstMeasure->HasCachedHorizontalLayout()
-        || !unCastOffPage->LayOutHorizontallyWithCache(true)) {
-        // LogDebug("Performing the horizontal layout");
-        unCastOffPage->LayOutHorizontally();
-        unCastOffPage->LayOutHorizontallyWithCache();
-    }
+    this->LayOutHorizontallyForCastOff(unCastOffPage);
 
     Page *castOffSinglePage = new Page();
 
     System *leftoverSystem = NULL;
     if (useSb && !usePb && !smart) {
+        // Each line counted as the line breaker counts it (MuseNote RC459)
         CastOffEncodingFunctor castOffEncoding(this, castOffSinglePage, false);
+        castOffEncoding.SetSystemWidth(m_drawingPageContentWidth);
+        castOffEncoding.SetCountLines(true);
         unCastOffPage->Process(castOffEncoding);
     }
     else {
@@ -1114,9 +1108,7 @@ void Doc::CastOffDocBase(bool useSb, bool usePb, bool smart)
 
     // Store the cast off system widths => these are used to adjust the horizontal spacing
     // for a given duration during page layout
-    AlignMeasuresFunctor alignMeasures(this);
-    alignMeasures.StoreCastOffSystemWidths(true);
-    castOffSinglePage->Process(alignMeasures);
+    this->StoreCastOffSystemWidths(castOffSinglePage);
 
     // Replace it with the castOffSinglePage
     pages->AddChild(castOffSinglePage);
@@ -1215,7 +1207,18 @@ void Doc::CastOffEncodingDoc()
 
     Page *unCastOffPage = this->SetDrawingPage(0);
     assert(unCastOffPage);
-    unCastOffPage->ResetAligners();
+    // The score is laid out on one line before it is cast off, as the line breaker's layouts lay it out
+    // (CastOffDocBase), each line counted on it as the line breaker counts its lines, with its widths stored for its
+    // spacing estimate. Cast off from the score not laid out, every line was estimated at 1.0, and spaced otherwise
+    // than the line breaker's same line (MuseNote RC459, W399). A transcription is laid out from its facsimile
+    // (Page::LayOutTranscription), which estimates no spacing: its aligners are reset, as before
+    const bool laidOutInLines = !this->IsTranscription() && !this->IsFacs();
+    if (laidOutInLines) {
+        this->LayOutHorizontallyForCastOff(unCastOffPage);
+    }
+    else {
+        unCastOffPage->ResetAligners();
+    }
 
     // Detach the contentPage
     pages->DetachChild(0);
@@ -1225,8 +1228,12 @@ void Doc::CastOffEncodingDoc()
     pages->AddChild(castOffFirstPage);
 
     CastOffEncodingFunctor castOffEncoding(this, castOffFirstPage);
+    castOffEncoding.SetSystemWidth(m_drawingPageContentWidth);
+    castOffEncoding.SetCountLines(laidOutInLines);
     unCastOffPage->Process(castOffEncoding);
     delete unCastOffPage;
+
+    if (laidOutInLines) this->StoreCastOffSystemWidths(pages);
 
     // We need to reset the drawing page to NULL
     // because idx will still be 0 but contentPage is dead!
@@ -1246,7 +1253,39 @@ void Doc::CastOffEncodingDoc()
         this->ScoreDefOptimizeDoc(optimize, hasHiddenStaff);
     }
 
+    // The layout on one line drew the score, each floating object drawn taking a positioner on that line
+    // (Page::LayOutHorizontally), and the line went with its page (each staff's alignment on it, the cast-off clears
+    // itself: CastOffEncodingFunctor::VisitStaff). Reset here, where the line breaker resets them, its pages' scores
+    // set: first of its vertical layout (CastOffDocBase, Page::LayOutVertically). Kept, they pointed to the deleted
+    // line, and an arpeggio read its own at the next layout (Arpeg::SetDrawingXRel), which crashed the engine
+    // (MuseNote RC459)
+    if (laidOutInLines) {
+        ResetVerticalAlignmentFunctor resetVerticalAlignment;
+        pages->Process(resetVerticalAlignment);
+    }
+
     m_isCastOff = true;
+}
+
+void Doc::LayOutHorizontallyForCastOff(Page *unCastOffPage)
+{
+    // Check if the the horizontal layout is cached by looking at the first measure
+    // The cache is not set the first time, or can be reset by Doc::UnCastOffDoc
+    // If the cache cannot be restored, the horizontal layout is done again
+    Measure *firstMeasure = vrv_cast<Measure *>(unCastOffPage->FindDescendantByType(MEASURE));
+    if (!firstMeasure || !firstMeasure->HasCachedHorizontalLayout()
+        || !unCastOffPage->LayOutHorizontallyWithCache(true)) {
+        // LogDebug("Performing the horizontal layout");
+        unCastOffPage->LayOutHorizontally();
+        unCastOffPage->LayOutHorizontallyWithCache();
+    }
+}
+
+void Doc::StoreCastOffSystemWidths(Object *castOff)
+{
+    AlignMeasuresFunctor alignMeasures(this);
+    alignMeasures.StoreCastOffSystemWidths(true);
+    castOff->Process(alignMeasures);
 }
 
 void Doc::InitSelectionDoc(DocSelection &selection, bool resetCache)
