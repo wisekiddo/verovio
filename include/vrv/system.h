@@ -147,7 +147,8 @@ public:
 
     /**
      * @name Check if the system is the first or last in page or of a selection or of an mdiv by looking at the next
-     * sibling
+     * sibling. Of an mdiv: the first or last holding a measure, a line holding none (a text division's) passed over
+     * (MuseNote RC456)
      */
     ///@{
     bool IsFirstInPage() const;

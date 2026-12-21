@@ -117,6 +117,9 @@ FunctorCode CalcAlignmentXPosFunctor::VisitMeasureAligner(MeasureAligner *measur
 
 FunctorCode CalcAlignmentXPosFunctor::VisitSystem(System *system)
 {
+    // A line holding no measure (a text division's) spaces nothing: the line after it is estimated after the line of
+    // music before it, as without it (MuseNote RC456)
+    if (system->GetChildCount(MEASURE) == 0) return FUNCTOR_CONTINUE;
     const double ratio = system->EstimateJustificationRatio(m_doc);
     if ((!system->IsLastOfMdiv() && !system->IsLastOfSelection()) || (ratio < m_estimatedJustificationRatio)) {
         m_estimatedJustificationRatio = ratio;

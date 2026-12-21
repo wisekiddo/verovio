@@ -403,14 +403,22 @@ bool System::IsLastInPage() const
 bool System::IsFirstOfMdiv() const
 {
     assert(this->GetParent());
-    const Object *nextSibling = this->GetParent()->GetPrevious(this);
-    return (nextSibling && nextSibling->IsPageElement());
+    // A line holding no measure (a text division's) is no line of the movement's music (MuseNote RC456)
+    const Object *previousSibling = this->GetParent()->GetPrevious(this);
+    while (previousSibling && previousSibling->Is(SYSTEM) && (previousSibling->GetChildCount(MEASURE) == 0)) {
+        previousSibling = this->GetParent()->GetPrevious(previousSibling);
+    }
+    return (previousSibling && previousSibling->IsPageElement());
 }
 
 bool System::IsLastOfMdiv() const
 {
     assert(this->GetParent());
+    // A line holding no measure (a text division's) is no line of the movement's music (MuseNote RC456)
     const Object *nextSibling = this->GetParent()->GetNext(this);
+    while (nextSibling && nextSibling->Is(SYSTEM) && (nextSibling->GetChildCount(MEASURE) == 0)) {
+        nextSibling = this->GetParent()->GetNext(nextSibling);
+    }
     return (nextSibling && nextSibling->IsPageElement());
 }
 

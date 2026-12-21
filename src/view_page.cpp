@@ -1638,26 +1638,26 @@ void View::DrawSystemDivider(DeviceContext *dc, System *system, Measure *firstMe
     // No system divider if we are on the first system of a page or of an mdiv
     if (system->IsFirstInPage() || system->IsFirstOfMdiv()) return;
 
-    // initialize to zero, first measure is not supposed to have system divider
-    int previousSystemBottomMarginY = 0;
+    // A divider separates two lines of music, midway between them: none after a line holding no measure (a text
+    // division's), nor after one showing no staff, where it was drawn as after a line at 0, at the page's foot. As
+    // engraving has it: Gould (Behind Bars, "midway between the systems"), MusicXML (<left-divider>, half the system
+    // distance above the system below it), LilyPond and MuseScore (none beside a text system or a frame) (MuseNote
+    // RC460)
+    Staff *bottomStaff = NULL;
     Object *currentPage = system->GetFirstAncestor(PAGE);
     if (currentPage) {
         Object *previousSystem = currentPage->GetPrevious(system);
         if (previousSystem) {
             Measure *previousSystemMeasure = vrv_cast<Measure *>(previousSystem->FindDescendantByType(MEASURE, 1));
-            if (previousSystemMeasure) {
-                Staff *bottomStaff = previousSystemMeasure->GetBottomVisibleStaff();
-                // set Y position to that of lowest (bottom) staff, substact space taken by staff lines and
-                // substract offset of the system divider symbol itself (added to y2 and y4)
-                if (bottomStaff) {
-                    previousSystemBottomMarginY = bottomStaff->GetDrawingY()
-                        - (bottomStaff->m_drawingLines - 1)
-                            * m_doc->GetDrawingDoubleUnit(bottomStaff->m_drawingStaffSize)
-                        - m_doc->GetDrawingUnit(100) * 5;
-                }
-            }
+            if (previousSystemMeasure) bottomStaff = previousSystemMeasure->GetBottomVisibleStaff();
         }
     }
+    if (!bottomStaff) return;
+    // set Y position to that of lowest (bottom) staff, substact space taken by staff lines and
+    // substract offset of the system divider symbol itself (added to y2 and y4)
+    const int previousSystemBottomMarginY = bottomStaff->GetDrawingY()
+        - (bottomStaff->m_drawingLines - 1) * m_doc->GetDrawingDoubleUnit(bottomStaff->m_drawingStaffSize)
+        - m_doc->GetDrawingUnit(100) * 5;
 
     if ((system->IsDrawingOptimized() || (m_options->m_systemDivider.GetValue() > SYSTEMDIVIDER_auto))) {
         int y = system->GetDrawingY();

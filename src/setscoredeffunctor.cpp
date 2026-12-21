@@ -541,7 +541,9 @@ FunctorCode ScoreDefOptimizeFunctor::VisitSystem(System *system)
     m_condenseSystem = m_condense;
     if (m_condense) system->IsDrawingOptimized(true);
 
-    if (m_firstScoreDef) {
+    // The score's first line of music keeps every staff: a line holding no measure (a text division's) before it
+    // passes the flag on (MuseNote RC465)
+    if (m_firstScoreDef && (system->GetChildCount(MEASURE) > 0)) {
         m_firstScoreDef = false;
         if (!m_doc->GetOptions()->m_condenseFirstPage.GetValue()) {
             m_condenseSystem = false;
