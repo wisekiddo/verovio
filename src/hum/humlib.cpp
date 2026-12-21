@@ -108405,6 +108405,58 @@ void Tool_mei2hum::buildIdLinkMap(xml_document& doc) {
 
 //////////////////////////////
 //
+// textWords -- MuseNote W378: [words] as a Humdrum layout text writes
+//    them, a square bracket as its character reference, "&#91;" and
+//    "&#93;".  A bracket is the syntax of a sign in a layout text ("[coda]",
+//    "[segno]", a metronome mark's "[quarter]"), which Verovio's Humdrum
+//    reader draws as the glyph it names; a character the syntax uses is
+//    written as its reference, as a colon is ("&colon;", cleanDirText()),
+//    which the reader gives back as the character (unescapeHtmlEntities()).
+//    (A bracket was written as it is: words in brackets, "[Instrumental]",
+//    were read as signs, and drawn in no style of their own.)
+//
+
+static string textWords(const string& words) {
+	string output;
+	output.reserve(words.size());
+	for (char c : words) {
+		if (c == '[') {
+			output += "&#91;";
+		} else if (c == ']') {
+			output += "&#93;";
+		} else {
+			output += c;
+		}
+	}
+	return output;
+}
+
+
+
+//////////////////////////////
+//
+// holdsWords -- MuseNote W378: whether [node] (a <rend> of a direction)
+//    holds words: a character other than a space in its text or in a
+//    <rend> inside it.  Its signs (<symbol>) and line breaks are none.
+//
+
+static bool holdsWords(xml_node node) {
+	for (xml_node child : node.children()) {
+		if ((child.type() == pugi::node_pcdata) || (child.type() == pugi::node_cdata)) {
+			if (string(child.value()).find_first_not_of(" \t\r\n") != string::npos) {
+				return true;
+			}
+		} else if ((strcmp(child.name(), "rend") == 0) && holdsWords(child)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+
+
+//////////////////////////////
+//
 // musicFontSigns -- MuseNote RC401: the text of a run in the music font
 //    (<rend glyph.auth="smufl">), its coda and segno (U+E048, U+E047) as the
 //    signs are written in a text, "[coda]" and "[segno]", which a reader
@@ -108480,6 +108532,9 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 	}
 
 	string text;
+	// whether the text holds words, by what the MEI holds: a text of signs
+	// alone has no style of its own (MuseNote W378)
+	bool words = false;
 
 	if (!children.empty()) { // also includes the above text node, but only looking at <rend>.
 		int count = 0;
@@ -108502,11 +108557,13 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 					text += musicFontSigns(dirText(children[i]), other);
 					if (other) {
 						cerr << "Warning: a music-font character other than a coda or a segno is written as it is" << CURRLOC << endl;
+						words = true;
 					}
 				} else {
 					// all of its words, its line breaks too (dirText(), MuseNote
 					// RC318)
 					text += dirText(children[i]);
+					words = words || holdsWords(children[i]);
 				}
 				if (strcmp(children[i].attribute("fontstyle").value(), "normal") == 0) {
 					font = "";  // normal is default in Humdrum layout
@@ -108515,12 +108572,14 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 					font += "B";  // normal is default in Humdrum layout
 				}
 			} else if (nodename == "") {
-				// text node
+				// text node: words (a bracket as its reference, textWords(),
+				// MuseNote W378)
 				if (count) {
 					text += " ";
 				}
 				count++;
-				text += children[i].value();
+				text += textWords(children[i].value());
+				words = words || (string(children[i].value()).find_first_not_of(" \t\r\n") != string::npos);
 			} else if (nodename == "lb") {
 				// a line break, as \n, which the Humdrum reader breaks the
 				// line at; the words after it are no new word.  (It was not
@@ -108530,9 +108589,12 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 				count = 0;
 			} else if ((nodename == "symbol") && ((glyph == "segno") || (glyph == "coda"))) {
 				// the sign as it is written here and as a reader gives
-				// it back: it is written again
+				// it back: it is written again.  It has no style of its
+				// own: the words beside it keep theirs.  (The style of the
+				// whole text was cleared: "To Coda" beside its sign came
+				// back upright, a bold one neither bold nor italic.
+				// MuseNote W378, RC442.)
 				text += "[" + glyph + "]";
-				font = "";
 			} else {
 				cerr << DKHTP << dir.name() << "/" << nodename << CURRLOC << endl;
 			}
@@ -108549,13 +108611,13 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 	string func = dir.attribute("func").value();
 	if (text.empty() && sign && (func == "fine")) {
 		text = "Fine";
+		words = true;
 	} else if (text.empty() && sign && !func.empty()) {
 		string glyph = dir.attribute("glyph.name").value();
 		if (glyph.empty()) {
 			glyph = ((func == "coda") || (func == "daCapo") || (func == "dalSegno")) ? func : "segno";
 		}
 		text = "[" + glyph + "]";
-		font = "";
 	}
 
 	// A direction with no words is written when it has a type, as an empty
@@ -108576,8 +108638,16 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 
 	string message = "!LO:TX:";
 	message += placement;
-	// (the style of its words: an empty text has none)
-	if (!font.empty() && !text.empty()) {
+	// The style of its words, "i" italic and "B" bold, as Humdrum's text
+	// layout gives them (roman where neither is said): written where it
+	// holds words.  A text of signs alone has none: a sign has no style of
+	// its own (Verovio draws a <symbol> in its own font, View::DrawSymbol()),
+	// and Verovio's Humdrum reader draws a text of signs alone in none.  Its
+	// words are told from its signs by what the MEI holds, never by the text
+	// written: words in brackets are words (textWords()).  (A text written
+	// wholly in brackets was taken for signs alone: "[Instrumental]" lost its
+	// italic.  MuseNote W378, RC442.)
+	if (!font.empty() && words) {
 		message += font + ":";
 	}
 	// What the MEI says of a direction or a repeat mark beyond its words, one
@@ -108860,7 +108930,9 @@ string Tool_mei2hum::cleanWhiteSpace(const string& input) {
 //    segno or a coda sign among the words, as the Humdrum reader gives back
 //    one it read in words ("To [coda]"), is written as it is outside them,
 //    "[segno]" or "[coda]".  (It was said and lost: a To Coda read from
-//    Humdrum lost its sign when written again.  MuseNote RC401.)
+//    Humdrum lost its sign when written again.  MuseNote RC401.)  A bracket
+//    in its words is written as its reference, so that only a sign is
+//    written in brackets (textWords(), MuseNote W378).
 //
 
 string Tool_mei2hum::dirText(xml_node node) {
@@ -108868,7 +108940,7 @@ string Tool_mei2hum::dirText(xml_node node) {
 	for (xml_node child : node.children()) {
 		string name = child.name();
 		if ((child.type() == pugi::node_pcdata) || (child.type() == pugi::node_cdata)) {
-			text += child.value();
+			text += textWords(child.value());
 		} else if (name == "lb") {
 			text += "\\n";
 		} else if (name == "rend") {
