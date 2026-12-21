@@ -365,8 +365,9 @@ private:
      */
     void KeepWhatTheSoundSays(ControlElement *mark, const pugi::xml_node sound, const std::string &kind) const;
     /**
-     * A mark for each jump [sound] gives that no mark carries ([carried] is the kind the direction's own mark is): a
-     * direction of its kind with nothing to draw, at [tstamp] of [measure] (MuseNote RC41)
+     * A mark for each jump, segno or coda [sound] gives that no mark carries ([carried] is the kind the direction's own
+     * mark is): a direction of its kind with nothing to draw, at [tstamp] of [measure] (MuseNote RC41; a segno or coda,
+     * MuseNote RC412)
      */
     void MarkJumpsOfSound(const pugi::xml_node sound, const Measure *measure, const std::string &carried, double tstamp);
     /**

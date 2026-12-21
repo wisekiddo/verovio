@@ -3238,6 +3238,8 @@ void MusicXmlInput::ReadMusicXmlDirection(
         mark->SetFunc(ConvertJumpType(xmlJump.node().name()));
         if (!name.empty() && (name != kind)) mark->SetLabel(name);
         if (soundNode) this->KeepWhatTheSoundSays(mark, soundNode, xmlJump.node().name());
+        // (the sign carries its target: its sound gives it no second mark)
+        carried = kind;
         mark->SetStaff(mark->AttStaffIdent::StrToXsdPositiveIntegerList("1"));
         if (xmlJump.node().attribute("smufl")) {
             mark->SetGlyphAuth("smufl");
@@ -5305,7 +5307,10 @@ void MusicXmlInput::KeepWhatTheSoundSays(ControlElement *mark, const pugi::xml_n
 void MusicXmlInput::MarkJumpsOfSound(
     const pugi::xml_node sound, const Measure *measure, const std::string &carried, double tstamp)
 {
-    for (const std::string kind : { "dacapo", "dalsegno", "tocoda", "fine" }) {
+    // (A segno or coda a sound gives with no sign or words for it was not marked: the order the reader writes had it,
+    // but not the MEI, and the order worked out from its marks found no target for its D.S. or To Coda. MuseNote
+    // RC412)
+    for (const std::string kind : { "dacapo", "dalsegno", "tocoda", "fine", "segno", "coda" }) {
         if (!sound.attribute(kind.c_str()) || (kind == carried)) continue;
         if ((kind == "dacapo") && !HasAttributeWithValue(sound, "dacapo", "yes")) continue;
         Dir *dir = new Dir();
