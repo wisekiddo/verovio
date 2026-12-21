@@ -13,6 +13,7 @@
 #include <cassert>
 #include <cctype>
 #include <climits>
+#include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -20,6 +21,7 @@
 
 //----------------------------------------------------------------------------
 
+#include "alignfunctor.h"
 #include "clef.h"
 #include "dir.h"
 #include "editorial.h"
@@ -34,7 +36,9 @@
 #include "linkinginterface.h"
 #include "measure.h"
 #include "metersig.h"
+#include "metersiggrp.h"
 #include "plistinterface.h"
+#include "preparedatafunctor.h"
 #include "rdg.h"
 #include "repeatmark.h"
 #include "score.h"
@@ -44,6 +48,7 @@
 #include "staffdef.h"
 #include "staffgrp.h"
 #include "timeinterface.h"
+#include "timestamp.h"
 #include "vrv.h"
 
 namespace vrv {
@@ -1099,6 +1104,9 @@ namespace {
     struct PlayMarks {
         std::string m_segno;
         std::string m_coda;
+        // the marks that give them: where they stand in the measure (MuseNote RC281)
+        const ControlElement *m_segnoMark = NULL;
+        const ControlElement *m_codaMark = NULL;
         bool m_fine = false;
         std::list<int> m_fineTimes; // (the passes a Fine names: MuseNote RC79)
         std::vector<play::JumpInfo> m_jumps;
@@ -1136,7 +1144,10 @@ namespace {
             if (child->Is(REPEATMARK)) {
                 const RepeatMark *mark = vrv_cast<const RepeatMark *>(child);
                 switch (mark->GetFunc()) {
-                    case repeatMarkLog_FUNC_segno: marks.m_segno = labelOf(mark, "segno"); break;
+                    case repeatMarkLog_FUNC_segno:
+                        marks.m_segno = labelOf(mark, "segno");
+                        marks.m_segnoMark = mark;
+                        break;
                     case repeatMarkLog_FUNC_coda: {
                         const std::vector<std::string> tokens = order::TokensOf(mark->GetType());
                         std::string kind = tokens.empty() ? "" : tokens.front();
@@ -1147,6 +1158,7 @@ namespace {
                         }
                         else {
                             marks.m_coda = labelOf(mark, "coda");
+                            marks.m_codaMark = mark;
                         }
                         break;
                     }
@@ -1177,12 +1189,176 @@ namespace {
                         if (const auto named = order::TimesOf(token)) marks.m_fineTimes = *named;
                     }
                 }
-                if (kind == "coda") marks.m_coda = labelOf(dir, "coda");
-                if (kind == "segno") marks.m_segno = labelOf(dir, "segno");
+                if (kind == "coda") {
+                    marks.m_coda = labelOf(dir, "coda");
+                    marks.m_codaMark = dir;
+                }
+                if (kind == "segno") {
+                    marks.m_segno = labelOf(dir, "segno");
+                    marks.m_segnoMark = dir;
+                }
             }
         }
         return marks;
     }
+
+    /**
+     * Where each measure's music ends, and the unit each of its staves counts beats in at its end, as the drawing times
+     * them (AlignHorizontallyFunctor; the units as PrepareTimestampsFunctor files the marks by them, MuseNote RC277).
+     * The order of play is worked out before the drawing gives any staff a meter (Doc::ExpandExpansions, the readers),
+     * so the meters are followed here through the score's definitions as the drawing follows them: a scoreDef's is
+     * every staff's, a staffDef's its staff's (ScoreDef::ReplaceDrawingValues), a meterSig of a layer that layer's for
+     * the rest of its measure; a meterSigGrp's is its simplified meterSig, an alternating one's first (as RC277 takes
+     * it). Each element takes the time the aligner gives it; mensur and proportion are mensural music's, which has no
+     * order of play. MuseNote RC281
+     */
+    class MeasureEndsFunctor : public ConstFunctor {
+    public:
+        bool ImplementsEndInterface() const override { return true; }
+
+        /**
+         * Whether [mark], placed by its @tstamp in [measure], is timed after all of the measure's music, in every
+         * layer: at its right barline, where the aligner puts such a time (MuseNote RC5). Its time is its @tstamp: a
+         * visual shift (@to) moves where it is drawn, not where it stands (MuseNote RC385)
+         */
+        bool IsAfterMusic(const ControlElement *mark, const Measure *measure) const
+        {
+            const TimePointInterface *point = mark->GetTimePointInterface();
+            if (!point || point->HasStartid() || !point->HasTstamp()) return false;
+            const auto end = m_ends.find(measure);
+            if (end == m_ends.end()) return false;
+            const auto unit = end->second.m_staffUnits.find(PrepareTimestampsFunctor::TimestampStaffN(mark, measure));
+            const data_DURATION meterUnit
+                = (unit != end->second.m_staffUnits.end()) ? unit->second : end->second.m_lastUnit;
+            return (TimestampAttr::GetAlignmentDurationAt(point->GetTstamp() - 1.0, meterUnit) >= end->second.m_music);
+        }
+
+        FunctorCode VisitScore(const Score *score) override
+        {
+            // its own scoreDef, which is not one of its children (PrepareTimestampsFunctor::VisitScore)
+            if (const ScoreDef *scoreDef = score->GetScoreDef()) scoreDef->Process(*this);
+            return FUNCTOR_CONTINUE;
+        }
+
+        FunctorCode VisitScoreDef(const ScoreDef *scoreDef) override
+        {
+            if (const auto meter = this->OwnMeterOf(scoreDef)) {
+                m_scoreDefMeter = *meter;
+                m_staffDefMeters.clear();
+            }
+            return FUNCTOR_CONTINUE;
+        }
+
+        FunctorCode VisitStaffDef(const StaffDef *staffDef) override
+        {
+            if (const auto meter = this->OwnMeterOf(staffDef)) m_staffDefMeters[staffDef->GetN()] = *meter;
+            return FUNCTOR_CONTINUE;
+        }
+
+        FunctorCode VisitMeasure(const Measure *measure) override
+        {
+            m_end = &m_ends[measure];
+            m_metcon = (measure->GetMetcon() != BOOLEAN_false);
+            return FUNCTOR_CONTINUE;
+        }
+
+        FunctorCode VisitMeasureEnd(const Measure *measure) override
+        {
+            m_end = NULL;
+            return FUNCTOR_CONTINUE;
+        }
+
+        FunctorCode VisitLayer(const Layer *layer) override
+        {
+            // A layer starts in its staff's meter: its staffDef's, else the last scoreDef's (Layer::GetCurrentMeterSig)
+            const Staff *staff = vrv_cast<const Staff *>(layer->GetFirstAncestor(STAFF));
+            assert(staff);
+            const auto own = m_staffDefMeters.find(staff->GetN());
+            m_params = AlignMeterParams();
+            m_params.meterSig = (own != m_staffDefMeters.end()) ? own->second : m_scoreDefMeter;
+            m_params.metcon = m_metcon;
+            m_layerTime = Fraction(0);
+            m_inLayer = true;
+            return FUNCTOR_CONTINUE;
+        }
+
+        FunctorCode VisitLayerEnd(const Layer *layer) override
+        {
+            m_inLayer = false;
+            if (!m_end) return FUNCTOR_CONTINUE;
+            const Staff *staff = vrv_cast<const Staff *>(layer->GetFirstAncestor(STAFF));
+            assert(staff);
+            const data_DURATION unit = MeterSig::GetAlignmentUnit(m_params.meterSig);
+            m_end->m_staffUnits[staff->GetN()] = unit;
+            m_end->m_lastUnit = unit;
+            return FUNCTOR_CONTINUE;
+        }
+
+        FunctorCode VisitLayerElement(const LayerElement *element) override
+        {
+            // (a definition's elements are no layer's)
+            if (!m_inLayer || !m_end) return FUNCTOR_CONTINUE;
+            // As AlignHorizontallyFunctor::VisitLayerElement times it: what stands in a chord, a note, a rest or a
+            // tablature group takes its time; a beam, a tremolo or a tuplet takes the time of the one it is the same
+            // as, and its elements theirs
+            if (element->GetFirstAncestor(CHORD, MAX_CHORD_DEPTH) || element->GetFirstAncestor(NOTE, MAX_NOTE_DEPTH)
+                || element->GetFirstAncestor(REST, MAX_NOTE_DEPTH)
+                || element->GetFirstAncestor(TABGRP, MAX_TABGRP_DEPTH)) {
+                return FUNCTOR_CONTINUE;
+            }
+            if (element->Is({ BEAM, FTREM, TUPLET })) {
+                this->Pass(element->GetSameAsContentAlignmentDuration(m_params, true, NOTATIONTYPE_cmn));
+                return FUNCTOR_CONTINUE;
+            }
+            if (element->Is(GRACEGRP)) return FUNCTOR_CONTINUE;
+            // a meterSig of the layer's own is its meter from there (one in a meterSigGrp is not)
+            if (element->Is(METERSIG) && !(element->GetParent() && element->GetParent()->Is(METERSIGGRP))) {
+                m_params.meterSig = vrv_cast<const MeterSig *>(element);
+            }
+            this->Pass(element->GetAlignmentDuration(m_params, true, NOTATIONTYPE_cmn));
+            return FUNCTOR_CONTINUE;
+        }
+
+    private:
+        /** A measure's: the time its music ends at, each of its staves' units at their layers' end, its last layer's */
+        struct End {
+            Fraction m_music;
+            std::map<int, data_DURATION> m_staffUnits;
+            data_DURATION m_lastUnit = DURATION_4;
+        };
+
+        /**
+         * The meter [element], a scoreDef or a staffDef, gives its staves (ScoreDef::ReplaceDrawingValues); none where
+         * it gives none. A meterSigGrp's is its simplified meterSig, kept here (NULL for a group with none to give: a
+         * meter of nothing given, which the aligner takes as 4/4)
+         */
+        std::optional<const MeterSig *> OwnMeterOf(const ScoreDefElement *element)
+        {
+            if (element->HasMeterSigGrpInfo()) {
+                m_simplified.emplace_back(element->GetMeterSigGrp()->GetSimplifiedMeterSig());
+                return m_simplified.back().get();
+            }
+            if (element->HasMeterSigInfo()) return element->GetMeterSig();
+            return std::nullopt;
+        }
+
+        /** The layer's time moved on by [duration], and its measure's music's end (MeasureAligner::SetMaxTime) */
+        void Pass(const Fraction &duration)
+        {
+            m_layerTime = m_layerTime + duration;
+            m_end->m_music = std::max(m_end->m_music, m_layerTime);
+        }
+
+        std::map<const Measure *, End> m_ends;
+        End *m_end = NULL;
+        bool m_metcon = true;
+        const MeterSig *m_scoreDefMeter = NULL;
+        std::map<int, const MeterSig *> m_staffDefMeters;
+        std::list<std::unique_ptr<const MeterSig>> m_simplified;
+        AlignMeterParams m_params;
+        Fraction m_layerTime;
+        bool m_inLayer = false;
+    };
 
     /** A measure in score order, the ending it stands in (or none) and the element it is a child of */
     struct PlayedMeasure {
@@ -1276,10 +1452,50 @@ namespace {
         bool startsPart = true;
         bool startsRepeat = false;
         const size_t count = measures.size();
+        // Where the music of each measure ends, measured where a segno or a coda may stand after it (MuseNote RC281),
+        // in the durations the drawing reads: one not given is its scoreDef's or staffDef's @dur.default
+        // (PrepareDurationFunctor, which preparing the document runs again)
+        std::optional<MeasureEndsFunctor> ends;
+        // the segno and the coda the measure before ends with, by kind
+        std::map<std::string, std::string> endedBefore;
         for (size_t i = 0; i < count; ++i) {
             const PlayedMeasure &current = measures[i];
             Measure *measure = current.m_measure;
-            const PlayMarks marks = MarksOf(measure);
+            PlayMarks marks = MarksOf(measure);
+            // MuseNote RC281: a segno or a coda after all of its measure's music, in every layer, stands at its right
+            // barline, which is the next measure's start, and a jump returns there: the rule of the MusicXML reader
+            // (MusicXmlInput::StartPartsAtTargets). It was this measure's start, a D.S. to it played the measure again.
+            // The last measure keeps its own
+            std::map<std::string, std::string> endsWith;
+            const auto atEnd = [&](const char *kind, std::string &label, const ControlElement *mark) {
+                if (!mark || (i + 1 == count)) return;
+                if (!ends) {
+                    PrepareDurationFunctor prepareDuration;
+                    score->Process(prepareDuration);
+                    ends.emplace();
+                    score->Process(*ends);
+                }
+                if (!ends->IsAfterMusic(mark, measure)) return;
+                endsWith[kind] = label;
+                label.clear();
+            };
+            atEnd("segno", marks.m_segno, marks.m_segnoMark);
+            atEnd("coda", marks.m_coda, marks.m_codaMark);
+            // the measure before's, at this measure's start. Where it has one of its own of the kind, they are one
+            // target if they are named alike; otherwise its own is kept, as a part of the order has one segno and one
+            // coda
+            for (const auto &[kind, label] : endedBefore) {
+                std::string &own = (kind == "segno") ? marks.m_segno : marks.m_coda;
+                if (own.empty()) {
+                    own = label;
+                }
+                else if ((own != label) && says) {
+                    LogWarning("The %s '%s' after the music of the measure before measure '%s', and that measure's own "
+                               "'%s', stand at its start: its own is kept",
+                        kind.c_str(), label.c_str(), measure->GetID().c_str(), own.c_str());
+                }
+            }
+            endedBefore = std::move(endsWith);
             const bool isNewContainer = (i == 0) || (measures[i - 1].m_parent != current.m_parent);
             const bool isRepeatStart = startsRepeat || ExpansionMap::IsRepeatStart(measure);
             const bool afterListedEnd = (i > 0) && listedEnds.contains(measures[i - 1].m_measure);

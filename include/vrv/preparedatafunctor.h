@@ -546,6 +546,13 @@ public:
     void InsertObjectBeatPair(Object *object, const data_MEASUREBEAT &beat);
     ///@}
 
+    /**
+     * The staff whose meter counts the beats of [object], a mark placed by its @tstamp in [measure]
+     * (TimePointInterface::GetTstampStaves): the first of its staves, a figure's its harm's; the top staff for one with
+     * none or with @part="%all" (MuseNote RC277). The order of play counts them so (MuseNote RC281)
+     */
+    static int TimestampStaffN(const Object *object, const Measure *measure);
+
     /*
      * Functor interface
      */

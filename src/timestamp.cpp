@@ -39,8 +39,13 @@ void TimestampAttr::Reset()
 
 Fraction TimestampAttr::GetTimestampAttrAlignmentDuration(data_DURATION meterUnit) const
 {
+    return GetAlignmentDurationAt(m_actualDurPos, meterUnit);
+}
+
+Fraction TimestampAttr::GetAlignmentDurationAt(double pos, data_DURATION meterUnit)
+{
     Fraction duration(meterUnit);
-    return (duration * Fraction(m_actualDurPos * DUR_MAX, DUR_MAX));
+    return (duration * Fraction(pos * DUR_MAX, DUR_MAX));
 }
 
 FunctorCode TimestampAttr::Accept(Functor &functor)

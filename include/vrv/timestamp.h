@@ -59,6 +59,13 @@ public:
      */
     Fraction GetTimestampAttrAlignmentDuration(data_DURATION meterUnit) const;
 
+    /**
+     * The time from its measure's start of a place [pos] beats after the first (MEI's @tstamp less 1) in a meter of
+     * [meterUnit]: a timestamp's (GetTimestampAttrAlignmentDuration), and a mark's in the order of play, which is
+     * worked out before any timestamp is made (MuseNote RC281)
+     */
+    static Fraction GetAlignmentDurationAt(double pos, data_DURATION meterUnit);
+
     //----------//
     // Functors //
     //----------//

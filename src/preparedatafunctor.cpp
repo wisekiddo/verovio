@@ -807,9 +807,7 @@ static data_DURATION OwnMeterUnit(const ScoreDefElement *element)
     return DURATION_NONE;
 }
 
-// MuseNote RC277: the staff a mark with a timestamp is drawn on (TimePointInterface::GetTstampStaves), the first of
-// them; the top staff for one with none or with @part="%all"
-static int TimestampStaffN(const Object *object, const Measure *measure)
+int PrepareTimestampsFunctor::TimestampStaffN(const Object *object, const Measure *measure)
 {
     std::vector<int> staves;
     if (const TimePointInterface *interface = object->GetTimePointInterface()) {
