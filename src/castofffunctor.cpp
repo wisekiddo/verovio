@@ -96,6 +96,7 @@ CastOffSystemsFunctor::CastOffSystemsFunctor(Page *page, Doc *doc, bool smart) :
     m_nextScoreDefWidth = 0;
     m_heldLineStartWidth = 0;
     m_heldCautionaryWidth = 0;
+    m_waitingSbSystem = NULL;
     m_smart = smart;
 }
 
@@ -147,7 +148,8 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
     Object *nextMeasure = m_contentSystem->GetNext(measure, MEASURE);
     const bool isLeftoverMeasure = ((NULL == nextMeasure) && m_doc->GetOptions()->m_breaksNoWidow.GetValue()
         && (m_doc->GetOptions()->m_breaks.GetValue() != BREAKS_encoded));
-    if (m_currentSystem->GetChildCount() > 0) {
+    // A line holding a system break that waits (MuseNote RC444) holds it as it did when the break was put in it
+    if ((m_currentSystem->GetChildCount() > 0) || (m_waitingSbSystem == m_currentSystem)) {
         // The change a line ending before this measure ends with (MuseNote RC216)
         const int cautionaryWidth = this->CalcChangeWidth(
             m_upcomingScoreDef, vrv_cast<const Measure *>(m_currentSystem->GetLast(MEASURE)));
@@ -260,6 +262,7 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
         m_currentSystem->AddChild(pendingElement);
     }
     m_pendingElements.clear();
+    m_waitingSbSystem = NULL;
 
     // Special case where we use the Relinquish method.
     measure = dynamic_cast<Measure *>(m_contentSystem->Relinquish(measure->GetIdx()));
@@ -290,8 +293,11 @@ FunctorCode CastOffSystemsFunctor::VisitPageMilestone(PageMilestoneEnd *pageMile
 FunctorCode CastOffSystemsFunctor::VisitSb(Sb *sb)
 {
     if (m_smart) {
-        // Get the last measure of the currentSystem
-        Measure *measure = dynamic_cast<Measure *>(m_currentSystem->GetChild(m_currentSystem->GetChildCount() - 1));
+        // Get the last measure of the currentSystem: none after a system break that waits there, its last element as it
+        // was when the break was put in it at once (MuseNote RC444)
+        Measure *measure = (m_waitingSbSystem == m_currentSystem)
+            ? NULL
+            : dynamic_cast<Measure *>(m_currentSystem->GetChild(m_currentSystem->GetChildCount() - 1));
         if (measure != NULL) {
             int measureRightX = measure->GetDrawingX() + measure->GetWidth() - m_shift;
             double smartSbThresh = m_doc->GetOptions()->m_breaksSmartSb.GetValue();
@@ -305,8 +311,21 @@ FunctorCode CastOffSystemsFunctor::VisitSb(Sb *sb)
             }
         }
     }
-    // Keep the <sb> in the internal MEI, even if we're not using it to break the system.
-    sb->MoveItselfTo(m_currentSystem);
+    // Keep the <sb> in the internal MEI, even if we're not using it to break the system: in the score's order. While
+    // elements before it wait to join a line (a measure held to begin one with the next measure, a scoreDef, a
+    // section's start, an expansion, a page break), it waits after them and joins the line they join, as an end
+    // milestone does (VisitSystemMilestone). Moved into the current system at once, it stood before them: getMEI wrote
+    // it bars early, or before the section it begins (MuseNote RC444, W381). The lines are cast off as they were: the
+    // line it is read in is read as holding it (VisitMeasure, and the smart break above)
+    if (m_pendingElements.empty()) {
+        sb->MoveItselfTo(m_currentSystem);
+    }
+    else {
+        sb = vrv_cast<Sb *>(m_contentSystem->Relinquish(sb->GetIdx()));
+        assert(sb);
+        m_pendingElements.push_back(sb);
+        m_waitingSbSystem = m_currentSystem;
+    }
     return FUNCTOR_SIBLINGS;
 }
 
@@ -790,6 +809,7 @@ FunctorCode CastOffSystemsFunctor::VisitSystemEnd(System *system)
         m_currentSystem->AddChild(pendingElement);
     }
     m_pendingElements.clear();
+    m_waitingSbSystem = NULL;
 
     // And the room its last measure's control events take, as far as it has room: the one-line layout made none for
     // it (MuseNote RC240)

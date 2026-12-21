@@ -226,6 +226,10 @@ private:
     std::map<const Measure *, int> m_overflowRooms;
     // The pending elements (ScoreDef, Endings, etc.) to be placed at the beginning of a system
     ArrayOfObjects m_pendingElements;
+    // The line a system break was read in while it waits with the pending elements, to be written after them in the
+    // line they join: the line is read as holding it, as it held it when the break was put in it at once (MuseNote
+    // RC444)
+    System *m_waitingSbSystem;
     // Indicates to smartly use encoded system breaks
     bool m_smart;
     // The leftover system (last system with only one measure)
