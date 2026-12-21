@@ -30731,6 +30731,13 @@ void HumdrumInput::setupSystemMeasure(int startline, int endline)
         }
         endingid = "label-" + endingid;
         setN(m_currentending, endnum, m_sectionlabels[startline]);
+        // The text its bracket prints where it differs from its number (MEI's @label, drawn before @n): the pop= of its
+        // label's layout, as the Humdrum export writes it (Tool_mei2hum) and as a direction's label is read. (It was
+        // not read: an ending came back drawn as its number. MuseNote RC414)
+        if (m_sectionlabels[startline]) {
+            const std::string printed = m_sectionlabels[startline]->getLayoutParameter("TX", "pop");
+            if (!printed.empty()) m_currentending->SetLabel(printed);
+        }
         // sanitize id if not valid:
         m_currentending->SetID(endingid);
         if (m_sections.size() > 1) {

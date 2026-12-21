@@ -104042,9 +104042,13 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 	// named with letters (A to Z, then AA), and an ending with the
 	// letters of the section before it and its place among that section's
 	// endings.  What its bracket says is written apart when it is not
-	// that number, as the text of the label.  An ending with no section
-	// before it is named as a section: played in its turn, with no
-	// bracket.
+	// that number, as the text of the label; and the text the bracket
+	// prints (@label, where it differs from the number), as the label's
+	// pop=, the key a direction's label is written with, which the fork's
+	// reader reads into the ending's @label.  (It was not written: an
+	// ending came back drawn as its number.  MuseNote RC414.)  An ending
+	// with no section before it is named as a section: played in its
+	// turn, with no bracket.
 	//
 	// The parts of an ending a sign or a repeat divides (its sections) are
 	// each labelled, for the list names them: the first with the ending's
@@ -104056,12 +104060,14 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 	map<string, string> labels;
 	vector<string> names;
 	vector<string> brackets;
+	vector<string> printed;
 	vector<pair<GridMeasure*, string>> partLabels;
 	string letters;
 	int sections = 0;
 	int endings = 0;
 	for (auto& part : written) {
 		string bracket;
+		string text;
 		string number;
 		if ((strcmp(part.first.name(), "ending") == 0) && !letters.empty()) {
 			number = to_string(++endings);
@@ -104070,6 +104076,7 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 			if (bracket == to_string(endings)) {
 				bracket.clear();
 			}
+			text = cleanDirText(part.first.attribute("label").value());
 		} else {
 			letters.clear();
 			for (int k = ++sections; k > 0; k = (k - 1) / 26) {
@@ -104079,6 +104086,7 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 			endings = 0;
 		}
 		brackets.push_back(bracket);
+		printed.push_back(text);
 		labels[part.first.attribute("xml:id").value()] = names.back();
 		auto divided = m_endingParts.find(part.first.attribute("xml:id").value());
 		if (divided == m_endingParts.end()) {
@@ -104115,11 +104123,11 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 	}
 
 	// At the start of its first measure: the label, and above it the
-	// bracket's text, a layout parameter of the label.  The list once,
-	// above the first label: before any note.  Each in the first spine
-	// (the last staff's), where a reader looks for them; a label and the
-	// list are written as a tempo is, which the grid copies into every
-	// other spine.
+	// bracket's text and the text it prints, layout parameters of the
+	// label.  The list once, above the first label: before any note.
+	// Each in the first spine (the last staff's), where a reader looks
+	// for them; a label and the list are written as a tempo is, which the
+	// grid copies into every other spine.
 	// Each later part of a divided ending: its label at its first measure.
 	for (auto& part : partLabels) {
 		GridSlice* gs = new GridSlice(part.first, part.first->getTimestamp(), SliceType::Tempos, m_staffcount);
@@ -104129,8 +104137,15 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 	for (int i=(int)written.size()-1; i>=0; i--) {
 		GridMeasure* gm = written[i].second;
 		vector<string> lines(1, "*>" + names[i]);
+		string layout;
+		if (!printed[i].empty()) {
+			layout += ":pop=" + printed[i];
+		}
 		if (!brackets[i].empty()) {
-			lines.push_back("!LO:TX:t=" + brackets[i]);
+			layout += ":t=" + brackets[i];
+		}
+		if (!layout.empty()) {
+			lines.push_back("!LO:TX" + layout);
 		}
 		if (i == 0) {
 			lines.push_back(expansion + "]");
