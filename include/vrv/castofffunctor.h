@@ -203,7 +203,8 @@ private:
     Page *m_page;
     // The current system
     System *m_currentSystem;
-    // The cumulated shift (m_drawingXRel of the first measure of the current system)
+    // The cumulated shift (m_drawingXRel of the first measure of the current system), the first line's too (MuseNote
+    // RC453: it was -labels, before the first line's labels, which its start counts)
     int m_shift;
     // The system width
     int m_systemWidth;
@@ -212,7 +213,8 @@ private:
     // The scoreDef width to reserve at the start of the next system
     int m_nextScoreDefWidth;
     // The scoreDef in effect at this point of the content; its draw flags, the change right before the next measure.
-    // Both widths are the start a line draws, counted from it (CalcLineStartWidth, MuseNote RC216)
+    // Both widths are the start a line draws, counted from it (CalcLineStartWidth, MuseNote RC216); the first line's
+    // start is its labels (MuseNote RC453)
     ScoreDef m_upcomingScoreDef;
     // For a line starting with the first measure held: its start, and the change the line before it ends with
     // (MuseNote RC216)

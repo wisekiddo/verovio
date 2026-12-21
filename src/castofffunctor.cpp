@@ -153,7 +153,18 @@ FunctorCode CastOffSystemsFunctor::VisitMeasure(Measure *measure)
     // score's first measure begins no line of its own, in the first line or after a text division (MuseNote RC448,
     // W386)
     const bool firstMeasure = (m_contentSystem->GetPrevious(measure, MEASURE) == NULL);
-    if (!firstMeasure && ((m_currentSystem->GetChildCount() > 0) || (m_waitingSbSystem == m_currentSystem))) {
+    if (firstMeasure) {
+        // The score's first measure begins the first line as a measure begins every line: the line is counted from
+        // it, with what it draws before it, its labels, as its start; its clefs, keys and meter are laid out in the
+        // measure, whose width holds them (MuseNote RC216). Counted from before its labels (upstream's shift of
+        // -labels) and with the labels in its start too (MuseNote RC215), the first line held them twice where its
+        // start is read with its measures: the room for what overhangs its last barline, and the overfull mark
+        // (CountOverflowRoom, MuseNote RC453, W391)
+        m_shift = drawingXRel;
+        m_currentScoreDefWidth = m_contentSystem->GetDrawingLabelsWidth();
+        m_currentSystem->m_castOffScoreDefWidth = m_currentScoreDefWidth;
+    }
+    else if ((m_currentSystem->GetChildCount() > 0) || (m_waitingSbSystem == m_currentSystem)) {
         // The change a line ending before this measure ends with (MuseNote RC216)
         const int cautionaryWidth = this->CalcChangeWidth(
             m_upcomingScoreDef, vrv_cast<const Measure *>(m_currentSystem->GetLast(MEASURE)));
@@ -311,7 +322,9 @@ FunctorCode CastOffSystemsFunctor::VisitSb(Sb *sb)
         if (measure != NULL) {
             int measureRightX = measure->GetDrawingX() + measure->GetWidth() - m_shift;
             double smartSbThresh = m_doc->GetOptions()->m_breaksSmartSb.GetValue();
-            if (measureRightX > m_systemWidth * smartSbThresh) {
+            // The line measured with its start, as the line breaker counts it: the first line's labels, which its
+            // shift held before (MuseNote RC453), and a later line's clefs, keys and abbreviated labels
+            if (measureRightX + m_currentScoreDefWidth > m_systemWidth * smartSbThresh) {
                 // Use this system break.
                 m_currentSystem = new System();
                 m_currentScoreDefWidth = m_nextScoreDefWidth;
@@ -377,9 +390,10 @@ FunctorCode CastOffSystemsFunctor::VisitSystem(System *system)
     m_page->AddChild(targetSystem);
     m_currentSystem = targetSystem;
 
-    m_shift = -system->GetDrawingLabelsWidth();
-    // The first line's start (clefs, keys, meter) is laid out in its first measure, whose width holds it; a later
-    // line's is counted when it begins, from the scoreDef in effect there (MuseNote RC216)
+    // No line is counted before the score's first measure, which begins the first line with its labels as its start
+    // (VisitMeasure, MuseNote RC453); a later line's start is counted when it begins, from the scoreDef in effect
+    // there (MuseNote RC216)
+    m_shift = 0;
     m_currentScoreDefWidth = 0;
     const Page *contentPage = vrv_cast<const Page *>(system->GetFirstAncestor(PAGE));
     assert(contentPage);
@@ -390,8 +404,6 @@ FunctorCode CastOffSystemsFunctor::VisitSystem(System *system)
     m_nextScoreDefWidth = this->CalcLineStartWidth();
     m_heldLineStartWidth = 0;
     m_heldCautionaryWidth = 0;
-    // What the first line is counted with beyond its measures: its labels (MuseNote RC215)
-    targetSystem->m_castOffScoreDefWidth = system->GetDrawingLabelsWidth();
 
     return FUNCTOR_CONTINUE;
 }
@@ -579,7 +591,8 @@ void CastOffSystemsFunctor::CountOverflowRoom(System *system)
 {
     Measure *last = vrv_cast<Measure *>(system->GetLast(MEASURE));
     if (!last) return;
-    // The line as counted: what it holds beyond its measures, and its measures on the one-line layout
+    // The line as counted: what it holds beyond its measures, and its measures on the one-line layout from its first
+    // (m_shift), the first line's too (MuseNote RC453)
     const int width = last->HasCachedHorizontalLayout() ? last->GetCachedWidth() : last->GetWidth();
     const int lineWidth
         = system->m_castOffScoreDefWidth + system->m_castOffRoomWidth + last->GetDrawingXRel() + width - m_shift;
