@@ -108527,23 +108527,24 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 	if (!font.empty()) {
 		message += font + ":";
 	}
-	// What the MEI says of a repeat mark beyond its words, one layout key per
-	// attribute: its function (func=, which Verovio's Humdrum reader makes a
-	// <repeatMark> of), its @type (type=) and its @label (pop=), the keys the
-	// reader reads into them.  (A segno or a coda came back as words with a
-	// symbol, a jump as words.  MuseNote RC310.)
-	if (sign) {
-		if (!func.empty()) {
-			message += "func=" + func + ":";
-		}
-		string type = cleanDirText(dir.attribute("type").value());
-		if (!type.empty()) {
-			message += "type=" + type + ":";
-		}
-		string label = cleanDirText(dir.attribute("label").value());
-		if (!label.empty()) {
-			message += "pop=" + label + ":";
-		}
+	// What the MEI says of a direction or a repeat mark beyond its words, one
+	// layout key per attribute: a repeat mark's function (func=, which
+	// Verovio's Humdrum reader makes a <repeatMark> of), and its @type
+	// (type=) and its @label (pop=), the keys the reader reads into them.  (A
+	// segno or a coda came back as words with a symbol, a jump as words:
+	// MuseNote RC310.  A direction's type and label were lost: a jump in words,
+	// as the MusicXML reader types one ("dalsegno", "tocoda times-2"), came
+	// back words alone, its target's name lost: MuseNote RC379.)
+	if (sign && !func.empty()) {
+		message += "func=" + func + ":";
+	}
+	string type = cleanDirText(dir.attribute("type").value());
+	if (!type.empty()) {
+		message += "type=" + type + ":";
+	}
+	string label = cleanDirText(dir.attribute("label").value());
+	if (!label.empty()) {
+		message += "pop=" + label + ":";
 	}
 	message += "t=" + cleanDirText(text);
 
