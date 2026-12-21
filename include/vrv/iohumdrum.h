@@ -671,7 +671,7 @@ protected:
         int staffindex, int justification = 0, const std::string &color = "", int vgroup = -1,
         const std::string &label = "");
     bool addTempoDirection(const std::string &text, const std::string &placement, bool bold, bool italic,
-        hum::HTp token, int staffindex, int justification, const std::string &color);
+        hum::HTp token, int staffindex, int justification, const std::string &color, const std::string &to = "");
     bool setTempoContent(Tempo *tempo, const std::string &text, bool bold, bool italic);
     void setMetronome(Tempo *tempo, const std::string &text);
     bool setLabelContent(Label *label, const std::string &text);

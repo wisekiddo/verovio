@@ -9458,7 +9458,9 @@ class Tool_mei2hum : public HumTool {
 		void       addHiddenVoices   (void);
 		vector<pair<HumNum, HumNum>> hiddenRests(const vector<HumNum>& times);
 		void       insertTempoLine   (GridMeasure* gm, HumNum timestamp, const string& token, bool atLine);
-		bool       insertLayoutBefore(GridMeasure* gm, GridSlice* anchor, int staffnum, const string& message);
+		bool       insertLayoutBefore(GridMeasure* gm, GridSlice* anchor, int staffnum, const string& message,
+		                              bool dynamics = false);
+		string     shiftKeys         (xml_node element, bool end);
 
 		// static functions
 		static string accidToKern(const string& accid);

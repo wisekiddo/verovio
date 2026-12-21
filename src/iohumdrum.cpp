@@ -18000,6 +18000,51 @@ bool HumdrumInput::isFirstTokenOnStaff(hum::HTp token)
 
 //////////////////////////////
 //
+// readShift -- The beats a layout key [key] moves a mark's drawing by: a mark's @to, @startto or @endto, as the
+//    Humdrum export writes them (to=, startto=, endto=: Tool_mei2hum::shiftKeys()). False where [value] is empty, and
+//    where it is no number, which is reported. (They were not read: a mark the MusicXML reader draws away from its time
+//    came back drawn at its time. MuseNote RC425.)
+//
+
+static bool readShift(const std::string &key, const std::string &value, double &shift)
+{
+    if (value.empty()) {
+        return false;
+    }
+    char *after = NULL;
+    const double beats = std::strtod(value.c_str(), &after);
+    if ((after == value.c_str()) || (*after != '\0') || !std::isfinite(beats)) {
+        LogWarning("Humdrum input: the layout key %s=%s is no number of beats, and is not read", key.c_str(),
+            value.c_str());
+        return false;
+    }
+    shift = beats;
+    return true;
+}
+
+//////////////////////////////
+//
+// readHairpinShifts -- Where [hairpin] is drawn away from its times, as the Humdrum export writes it: its start's
+//    shift (to=, startto=) on its opening sign [opener], its end's (endto=) on its closing one [closer]
+//    (Tool_mei2hum::writeHairpins(), MuseNote RC425).
+//
+
+static void readHairpinShifts(Hairpin *hairpin, hum::HTp opener, hum::HTp closer)
+{
+    double shift = 0.0;
+    if (readShift("to", opener->getLayoutParameter("HP", "to"), shift)) {
+        hairpin->SetTo(shift);
+    }
+    if (readShift("startto", opener->getLayoutParameter("HP", "startto"), shift)) {
+        hairpin->SetStartto(shift);
+    }
+    if (readShift("endto", closer->getLayoutParameter("HP", "endto"), shift)) {
+        hairpin->SetEndto(shift);
+    }
+}
+
+//////////////////////////////
+//
 // HumdrumInput::processLinkedDirection --
 //
 
@@ -18072,6 +18117,9 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
     std::string svalue;
     std::string color;
     std::string funcvalue;
+    // where it is drawn away from its time (readShift(), MuseNote RC425)
+    std::string tovalue;
+    std::string starttovalue;
     bool wordless = false;
     Dir *dir = NULL;
     Tempo *tempo = NULL;
@@ -18153,6 +18201,12 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
         }
         if (key == "func") {
             funcvalue = value;
+        }
+        if (key == "to") {
+            tovalue = value;
+        }
+        if (key == "startto") {
+            starttovalue = value;
         }
         if (key == "tempo") {
             tempoQ = true;
@@ -18289,13 +18343,14 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
 
     hum::HumRegex hre;
     if (hre.search(text, "\\[[^=]*\\]\\s*=\\s*\\d+")) {
-        int status = addTempoDirection(text, placement, bold, italic, token, staffindex, justification, color);
+        int status
+            = addTempoDirection(text, placement, bold, italic, token, staffindex, justification, color, tovalue);
         if (status) {
             return;
         }
     }
     if (token->isTimeSignature()) {
-        addTempoDirection(text, placement, bold, italic, token, staffindex, justification, color);
+        addTempoDirection(text, placement, bold, italic, token, staffindex, justification, color, tovalue);
         return;
     }
 
@@ -18349,6 +18404,10 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
         if (!typevalue.empty()) {
             appendTypeTag(tempo, typevalue);
         }
+        double shift = 0.0;
+        if (readShift("to", tovalue, shift)) {
+            tempo->SetTo(shift);
+        }
         addChildMeasureOrSection(tempo);
         if (placement == "above") {
             setPlaceRelStaff(tempo, "above", showplace);
@@ -18396,6 +18455,10 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
         }
         if (!typevalue.empty()) {
             appendTypeTag(mark, typevalue);
+        }
+        double shift = 0.0;
+        if (readShift("to", tovalue, shift)) {
+            mark->SetTo(shift);
         }
         addChildMeasureOrSection(mark);
         if (placement == "above") {
@@ -18450,6 +18513,13 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
         }
         if (!typevalue.empty()) {
             appendTypeTag(dir, typevalue);
+        }
+        double shift = 0.0;
+        if (readShift("to", tovalue, shift)) {
+            dir->SetTo(shift);
+        }
+        if (readShift("startto", starttovalue, shift)) {
+            dir->SetStartto(shift);
         }
         addChildMeasureOrSection(dir);
         if (placement == "above") {
@@ -18687,10 +18757,11 @@ double HumdrumInput::getMmTempoForward(hum::HTp token)
 
 //////////////////////////////
 //
-// HumdrumInput::addTempoDirection --
+// HumdrumInput::addTempoDirection -- [to]: where the tempo is drawn away from its time, the layout key to= of its
+//     text (readShift(); MuseNote RC425: a metronome mark came back drawn at its time).
 //
 bool HumdrumInput::addTempoDirection(const std::string &text, const std::string &placement, bool bold, bool italic,
-    hum::HTp token, int staffindex, int justification, const std::string &color)
+    hum::HTp token, int staffindex, int justification, const std::string &color, const std::string &to)
 {
     Tempo *tempo = new Tempo();
     double midibpm = getMmTempo(token);
@@ -18713,6 +18784,10 @@ bool HumdrumInput::addTempoDirection(const std::string &text, const std::string 
     }
     else {
         tempo->SetTstamp(tstamp.getFloat());
+    }
+    double shift = 0.0;
+    if (readShift("to", to, shift)) {
+        tempo->SetTo(shift);
     }
 
     if (placement == "above") {
@@ -19655,6 +19730,8 @@ void HumdrumInput::processDynamics(hum::HTp token, int staffindex)
                 pair<int, double> ts2(measures, tstamp2.getFloat());
                 hairpin->SetTstamp2(ts2);
                 hairpin->SetForm(hairpinLog_FORM_cres);
+                // (its closing sign: on the token it opens on, or the one that closes it)
+                readHairpinShifts(hairpin, dyntok, endline ? dyntok : endtok);
                 addChildMeasureOrSection(hairpin);
 
                 std::string verticalgroup = dyntok->getLayoutParameter("HP", "vg");
@@ -19807,6 +19884,8 @@ void HumdrumInput::processDynamics(hum::HTp token, int staffindex)
                 pair<int, double> ts2(measures, tstamp2.getFloat());
                 hairpin->SetTstamp2(ts2);
                 hairpin->SetForm(hairpinLog_FORM_dim);
+                // (its closing sign: on the token it opens on, or the one that closes it)
+                readHairpinShifts(hairpin, dyntok, endline ? dyntok : endtok);
 
                 addChildMeasureOrSection(hairpin);
 
@@ -20163,6 +20242,15 @@ void HumdrumInput::addDynamicsMark(hum::HTp dyntok, hum::HTp token, hum::HLp lin
             // spine's (*above:2, *below:2)
             hum::HumNum barstamp = getMeasureTstamp(token, getWrittenStaffIndex(dynam));
             dynam->SetTstamp(barstamp.getFloat());
+        }
+        // where it is drawn away from its time, as the Humdrum export writes it (Tool_mei2hum::parseDynam(), MuseNote
+        // RC425)
+        double shift = 0.0;
+        if (readShift("to", dyntok->getLayoutParameter("DY", "to"), shift)) {
+            dynam->SetTo(shift);
+        }
+        if (readShift("startto", dyntok->getLayoutParameter("DY", "startto"), shift)) {
+            dynam->SetStartto(shift);
         }
 
         std::string verticalgroup = dyntok->getLayoutParameter("DY", "vg");

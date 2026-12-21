@@ -102726,6 +102726,19 @@ void Tool_mei2hum::writeHairpins(void) {
 		return line;
 	};
 	for (hairpin_info& info : m_hairpins) {
+		// Where its start and its end are drawn away from their times, on
+		// layout lines of its staff's dynamics, which a reader gives to its
+		// signs: the start's (@to, @startto) on its opening sign's line, the
+		// end's (@endto) on its closing sign's, one line where both signs are on
+		// one (shiftKeys(), MuseNote RC425).  (One with no end in the score is
+		// read back as words.)
+		string startShift = shiftKeys(info.hairpin, false);
+		string endShift = shiftKeys(info.hairpin, true);
+		auto drawnAway = [&](GridMeasure* measure, GridSlice* line, const string& shift) {
+			if (!shift.empty() && !insertLayoutBefore(measure, line, info.staffnum, "!LO:HP:" + shift, true)) {
+				cerr << "Warning: where a hairpin is drawn is not converted" << CURRLOC << endl;
+			}
+		};
 		GridSlice* opened = info.openedAtEnd ? lastLine(info.gm) : info.opened;
 		if (opened) {
 			GridPart* part = opened->at(info.staffnum-1);
@@ -102748,6 +102761,16 @@ void Tool_mei2hum::writeHairpins(void) {
 				part->setDynamics(info.close + " " + (string)*there);
 			}
 			m_outdata.setDynamicsPresent(info.staffnum-1);
+		}
+		if (opened && (closed == opened)) {
+			drawnAway(info.gm, opened, startShift + ((startShift.empty() || endShift.empty()) ? "" : ":") + endShift);
+		} else {
+			if (opened) {
+				drawnAway(info.gm, opened, startShift);
+			}
+			if (closed) {
+				drawnAway(info.closedIn, closed, endShift);
+			}
 		}
 	}
 }
@@ -108575,6 +108598,12 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 	if (!label.empty()) {
 		message += "pop=" + label + ":";
 	}
+	// and where it is drawn away from its time (to=, startto=: shiftKeys(),
+	// MuseNote RC425)
+	string shift = shiftKeys(dir, false);
+	if (!shift.empty()) {
+		message += shift + ":";
+	}
 	message += "t=" + cleanDirText(text);
 
 	// Where it stands: at the beat and on the staff it names (@tstamp,
@@ -108675,10 +108704,13 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 //    the measure [gm]: the layout line before it, where that staff's place
 //    in it is free, or a line of its own.  False when [anchor] is not one of
 //    the measure's lines.  (It was parseDir()'s own: a tempo's text needs it
-//    too, MuseNote RC308.)
+//    too, MuseNote RC308.)  With [dynamics], in the staff's dynamics, where a
+//    reader gives it to the dynamic or the hairpin sign of [anchor]
+//    (shiftKeys(), MuseNote RC425).
 //
 
-bool Tool_mei2hum::insertLayoutBefore(GridMeasure* gm, GridSlice* anchor, int staffnum, const string& message) {
+bool Tool_mei2hum::insertLayoutBefore(GridMeasure* gm, GridSlice* anchor, int staffnum, const string& message,
+		bool dynamics) {
 	for (auto gsit = gm->begin(); gsit != gm->end(); gsit++) {
 		if (*gsit != anchor) {
 			continue;
@@ -108693,7 +108725,17 @@ bool Tool_mei2hum::insertLayoutBefore(GridMeasure* gm, GridSlice* anchor, int st
 			previousit = gsit;
 		}
 		auto previous = *previousit;
-		if (previous->isLayoutSlice()) {
+		if (previous->isLayoutSlice() && dynamics) {
+			GridPart* part = previous->at(staffnum-1);
+			HTp tok = part->getDynamics();
+			if (tok == NULL) {
+				part->setDynamics(message);
+				return true;
+			} else if (tok->isNull()) {
+				tok->setText(message);
+				return true;
+			}
+		} else if (previous->isLayoutSlice()) {
 			GridVoice* voice = previous->at(staffnum-1)->at(0)->at(0);
 			HTp tok = voice->getToken();
 			if (tok == NULL) {
@@ -108711,11 +108753,57 @@ bool Tool_mei2hum::insertLayoutBefore(GridMeasure* gm, GridSlice* anchor, int st
 		// the staff they are for had no place in the line made for them,
 		// and that line had too few fields.)
 		GridSlice* ngs = new GridSlice(gm, anchor->getTimestamp(), SliceType::Layouts, m_staffcount);
-		ngs->addToken(message, staffnum - 1, 0, 0);
+		if (dynamics) {
+			ngs->at(staffnum-1)->setDynamics(message);
+		} else {
+			ngs->addToken(message, staffnum - 1, 0, 0);
+		}
 		gm->insert(gsit, ngs);
 		return true;
 	}
 	return false;
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::shiftKeys -- Where [element] is drawn away from its time,
+//    as the layout keys a reader reads back: its start's shift in beats,
+//    @to as to= and @startto as startto=, or with [end] its end's, @endto as
+//    endto=; joined by colons, empty where it says none.  The fork's own keys,
+//    one per MEI attribute, as func= and pop= are (MuseNote RC310, RC379).
+//    (They were not written: a mark the MusicXML reader keeps at its time and
+//    draws elsewhere (MuseNote RC385) came back drawn at its time, words over
+//    the note they stood before, a wedge's end at the beat it ends on.
+//    MuseNote RC425.)
+//
+
+string Tool_mei2hum::shiftKeys(xml_node element, bool end) {
+	string keys;
+	HumRegex hre;
+	for (const char* name : end ? vector<const char*>{"endto"} : vector<const char*>{"to", "startto"}) {
+		xml_attribute shift = element.attribute(name);
+		if (!shift) {
+			continue;
+		}
+		// MEI's decimal (data.TSTAMPOFFSET is an xsd:decimal: a sign, digits and one point, with the white space
+		// around it set aside), written as the file writes it. The engine's MEI gives a number as the shortest
+		// decimal that reads back as that number (MuseNote RC104), so the reader gets the same number; and it holds
+		// nothing a layout line takes for its own (a colon, a tab). (It was written again from its value to 15
+		// digits: a 24th of a beat, -0.041666666666666664, came back as -0.0416666666666667, another number.
+		// MuseNote RC425.)
+		string value = shift.value();
+		hre.replaceDestructive(value, "", "^[ \t\r\n]+");
+		hre.replaceDestructive(value, "", "[ \t\r\n]+$");
+		if (!hre.match(value, "[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)")) {
+			cerr << "Warning: a " << element.name() << "'s @" << name
+			     << " that is no decimal number of beats is not converted" << CURRLOC << endl;
+			continue;
+		}
+		keys += (keys.empty() ? "" : ":") + string(name) + "=" + value;
+	}
+	return keys;
 }
 
 
@@ -109063,6 +109151,12 @@ void Tool_mei2hum::parseTempo(xml_node tempo, HumNum starttime) {
 				message += font + ":";
 			}
 			break;
+		}
+		// where it is drawn away from its time (to=: shiftKeys(), MuseNote
+		// RC425)
+		string shift = shiftKeys(tempo, false);
+		if (!shift.empty()) {
+			message += shift + ":";
 		}
 		message += "tempo:t=" + text;
 	}
@@ -109846,6 +109940,15 @@ void Tool_mei2hum::parseDynam(xml_node dynam, HumNum starttime) {
 	// was moved to the next that did, or to the last of the measure: read
 	// back late, or early.  MuseNote RC228.)
 	GridMeasure* gm = m_outdata.back();
+	// Where it is drawn away from its time (@to, @startto), on a layout line
+	// of its staff's dynamics, which a reader gives to the dynamic
+	// (shiftKeys(), MuseNote RC425).
+	string shift = shiftKeys(dynam, false);
+	auto drawnAway = [&](GridSlice* line) {
+		if (!shift.empty() && !insertLayoutBefore(gm, line, staffnum, "!LO:DY:" + shift, true)) {
+			cerr << "Warning: where a dynamic is drawn is not converted" << CURRLOC << endl;
+		}
+	};
 	HumNum offset = timeOfBeat(gm, beat, (int)meterunit);
 	GridSlice* target = (offset < 0) ? NULL : sliceAtTime(gm, staffnum - 1, offset);
 	if (target != NULL) {
@@ -109856,6 +109959,7 @@ void Tool_mei2hum::parseDynam(xml_node dynam, HumNum starttime) {
 		}
 		part->setDynamics(text);
 		m_outdata.setDynamicsPresent(staffnum-1);
+		drawnAway(target);
 		return;
 	}
 	// Before the measure's first beat, on its first note or rest; at its end
@@ -109882,6 +109986,7 @@ void Tool_mei2hum::parseDynam(xml_node dynam, HumNum starttime) {
 		GridPart* part = nextgs->at(staffnum-1);
 		part->setDynamics(text);
 		m_outdata.setDynamicsPresent(staffnum-1);
+		drawnAway(nextgs);
 	}
 }
 
