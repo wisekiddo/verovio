@@ -106,6 +106,7 @@ using namespace std;
 #include "reg.h"
 #include "reh.h"
 #include "rend.h"
+#include "repeatmark.h"
 #include "rest.h"
 #include "sb.h"
 #include "score.h"
@@ -18065,8 +18066,10 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
     std::string ovalue;
     std::string svalue;
     std::string color;
+    std::string funcvalue;
     Dir *dir = NULL;
     Tempo *tempo = NULL;
+    RepeatMark *mark = NULL;
 
     for (int i = 0; i < hps->getCount(); ++i) {
         key = hps->getParameterName(i);
@@ -18145,6 +18148,9 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
         if (key == "type") {
             typevalue = value;
         }
+        if (key == "func") {
+            funcvalue = value;
+        }
         if (key == "tempo") {
             tempoQ = true;
         }
@@ -18162,6 +18168,16 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
 
     if ((namespace2 == "SIC") && !verboseQ) {
         return;
+    }
+
+    // A text with func= is a repeat mark of that function (a segno, a coda, a jump), as the Humdrum export writes one
+    // (Tool_mei2hum::parseDir): it is read as a <repeatMark>, not as words. A function MEI does not know is reported,
+    // and the text read as words. (A repeat mark came back as words, a segno or a coda as words holding the sign:
+    // MuseNote RC310.)
+    repeatMarkLog_FUNC func = repeatMarkLog_FUNC_NONE;
+    if (!funcvalue.empty()) {
+        AttConverter converter;
+        func = converter.StrToRepeatMarkLogFunc(funcvalue);
     }
 
     if (sicQ) {
@@ -18334,6 +18350,54 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
             setPlaceRelStaff(tempo, "between", showplace);
         }
     }
+    else if (func != repeatMarkLog_FUNC_NONE) {
+        mark = new RepeatMark();
+        mark->SetFunc(func);
+        if (!label.empty()) {
+            mark->SetLabel(label);
+        }
+        if (placement == "between") {
+            setStaffBetween(mark, m_currentstaff);
+        }
+        else {
+            setStaff(mark, m_currentstaff);
+        }
+        hum::HTp marktok = hps->getToken();
+        if (marktok != NULL) {
+            setLocationId(mark, marktok);
+        }
+        else {
+            std::stringstream warning;
+            warning << "In HumdrumInput::processLinkedDirection: (3) dirtok for ";
+            warning << token << " is empty";
+            LogWarning("%s", warning.str().c_str());
+        }
+        if (token->isMensLike()) {
+            attachToToken(mark, token);
+        }
+        else {
+            setAttachmentType(mark, token);
+        }
+        if (problemQ) {
+            appendTypeTag(mark, "problem");
+        }
+        if (sicQ) {
+            appendTypeTag(mark, "sic");
+        }
+        if (!typevalue.empty()) {
+            appendTypeTag(mark, typevalue);
+        }
+        addChildMeasureOrSection(mark);
+        if (placement == "above") {
+            setPlaceRelStaff(mark, "above", showplace);
+        }
+        else if (placement == "below") {
+            setPlaceRelStaff(mark, "below", showplace);
+        }
+        else if (placement == "between") {
+            setPlaceRelStaff(mark, "between", showplace);
+        }
+    }
     else {
         dir = new Dir();
         if (!label.empty()) {
@@ -18398,6 +18462,26 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
         text = "&#9888;";
     }
 
+    // A repeat mark's sign alone ("[coda]") is the mark drawn as its sign, which its function gives
+    // (RepeatMark::GetMarkGlyph()), or the glyph it names: it holds no text. (A Fine is drawn as its word whatever its
+    // glyph: one in a sign is a Fine holding the sign.)
+    if (mark && (func != repeatMarkLog_FUNC_fine) && hre.search(text, "^\\[([^\\[\\]]+)\\]$")) {
+        const std::string glyph = hre.getMatch(1);
+        std::string drawn = "segno";
+        if ((func == repeatMarkLog_FUNC_coda) || (func == repeatMarkLog_FUNC_daCapo)
+            || (func == repeatMarkLog_FUNC_dalSegno)) {
+            drawn = funcvalue;
+        }
+        if (glyph != drawn) {
+            mark->SetGlyphAuth("smufl");
+            mark->SetGlyphName(glyph);
+        }
+        if (!color.empty()) {
+            mark->SetColor(color);
+        }
+        return;
+    }
+
     bool plain = !(italic || bold);
     bool needrend = italic || plain || bold || justification || color.size();
     bool onlysmufl = false;
@@ -18422,6 +18506,9 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
         }
         else if (dir) {
             dir->AddChild(rend);
+        }
+        else if (mark) {
+            mark->AddChild(rend);
         }
         addTextElement(rend, text, "", false, label);
         if (!italic) {
@@ -18515,6 +18602,9 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
             else {
                 addTextElement(dir, text, "", false, label);
             }
+        }
+        else if (mark) {
+            addTextElement(mark, text, "", false, label);
         }
     }
 }

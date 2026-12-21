@@ -108367,6 +108367,37 @@ void Tool_mei2hum::buildIdLinkMap(xml_document& doc) {
 
 //////////////////////////////
 //
+// musicFontSigns -- MuseNote RC401: the text of a run in the music font
+//    (<rend glyph.auth="smufl">), its coda and segno (U+E048, U+E047) as the
+//    signs are written in a text, "[coda]" and "[segno]", which a reader
+//    draws as the signs.  [other] tells that it holds another character
+//    than these and spaces, which is kept as it is.
+//
+
+static string musicFontSigns(const string& run, bool& other) {
+	string output;
+	other = false;
+	for (int i=0; i<(int)run.size(); i++) {
+		if (run.compare(i, 3, "\xEE\x81\x88") == 0) {
+			output += "[coda]";
+			i += 2;
+		} else if (run.compare(i, 3, "\xEE\x81\x87") == 0) {
+			output += "[segno]";
+			i += 2;
+		} else {
+			if (!std::isspace((unsigned char)run[i])) {
+				other = true;
+			}
+			output += run[i];
+		}
+	}
+	return output;
+}
+
+
+
+//////////////////////////////
+//
 // Tool_mei2hum::parseDir -- Meter cannot change in middle of measure.
 //     Need to implement @startid version.
 //
@@ -108417,9 +108448,23 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 					text += " ";
 				}
 				count++;
-				// all of its words, its line breaks too (dirText(), MuseNote
-				// RC318)
-				text += dirText(children[i]);
+				if (strcmp(children[i].attribute("glyph.auth").value(), "smufl") == 0) {
+					// a run in the music font, as Verovio draws one (a tempo's
+					// is so known below): its coda and segno as the signs are
+					// written (a <symbol> of them is so written below).  (Its
+					// characters were written as they are, which a reader draws
+					// in the text font: the editor's To Coda came back as "To"
+					// and a missing glyph.  MuseNote RC401.)
+					bool other = false;
+					text += musicFontSigns(dirText(children[i]), other);
+					if (other) {
+						cerr << "Warning: a music-font character other than a coda or a segno is written as it is" << CURRLOC << endl;
+					}
+				} else {
+					// all of its words, its line breaks too (dirText(), MuseNote
+					// RC318)
+					text += dirText(children[i]);
+				}
 				if (strcmp(children[i].attribute("fontstyle").value(), "normal") == 0) {
 					font = "";  // normal is default in Humdrum layout
 				}
@@ -108451,15 +108496,28 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 		}
 	}
 
+	// A repeat mark with no words is written as Verovio draws it: a Fine as
+	// the word it is given (PrepareDataInitializationFunctor::
+	// VisitRepeatMark()), any other as its sign, named as the glyph it is
+	// drawn with (RepeatMark::GetMarkGlyph()): its glyph.name, else its
+	// function's, "[segno]", "[coda]", "[daCapo]", "[dalSegno]", and the
+	// segno for any other function.  (One of another function than a segno
+	// or a coda was left out.  MuseNote RC310.)
 	string func = dir.attribute("func").value();
-	if (text.empty() && ((func == "segno") || (func == "coda"))) {
-		text = "[" + func + "]";
+	if (text.empty() && sign && (func == "fine")) {
+		text = "Fine";
+	} else if (text.empty() && sign && !func.empty()) {
+		string glyph = dir.attribute("glyph.name").value();
+		if (glyph.empty()) {
+			glyph = ((func == "coda") || (func == "daCapo") || (func == "dalSegno")) ? func : "segno";
+		}
+		text = "[" + glyph + "]";
 		font = "";
 	}
 
 	if (text.empty()) {
 		if (sign) {
-			cerr << "Warning: a repeatMark that is no segno or coda and has no words is not converted" << CURRLOC << endl;
+			cerr << "Warning: a repeatMark with no function and no words is not converted" << CURRLOC << endl;
 		}
 		return;
 	}
@@ -108468,6 +108526,24 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 	message += placement;
 	if (!font.empty()) {
 		message += font + ":";
+	}
+	// What the MEI says of a repeat mark beyond its words, one layout key per
+	// attribute: its function (func=, which Verovio's Humdrum reader makes a
+	// <repeatMark> of), its @type (type=) and its @label (pop=), the keys the
+	// reader reads into them.  (A segno or a coda came back as words with a
+	// symbol, a jump as words.  MuseNote RC310.)
+	if (sign) {
+		if (!func.empty()) {
+			message += "func=" + func + ":";
+		}
+		string type = cleanDirText(dir.attribute("type").value());
+		if (!type.empty()) {
+			message += "type=" + type + ":";
+		}
+		string label = cleanDirText(dir.attribute("label").value());
+		if (!label.empty()) {
+			message += "pop=" + label + ":";
+		}
 	}
 	message += "t=" + cleanDirText(text);
 
@@ -108662,7 +108738,11 @@ string Tool_mei2hum::cleanWhiteSpace(const string& input) {
 //    all of them: each line break (<lb>) as \n, which the Humdrum reader
 //    breaks the line at, and the words of a <rend> inside it.  An element of
 //    another kind is said.  (Only the words before the first line break or
-//    element were written, and the rest lost unsaid.  MuseNote RC318.)
+//    element were written, and the rest lost unsaid.  MuseNote RC318.)  A
+//    segno or a coda sign among the words, as the Humdrum reader gives back
+//    one it read in words ("To [coda]"), is written as it is outside them,
+//    "[segno]" or "[coda]".  (It was said and lost: a To Coda read from
+//    Humdrum lost its sign when written again.  MuseNote RC401.)
 //
 
 string Tool_mei2hum::dirText(xml_node node) {
@@ -108679,6 +108759,9 @@ string Tool_mei2hum::dirText(xml_node node) {
 				cerr << "Warning: the font of a rend inside a rend is not converted" << CURRLOC << endl;
 			}
 			text += dirText(child);
+		} else if ((name == "symbol") && ((strcmp(child.attribute("glyph.name").value(), "segno") == 0)
+				|| (strcmp(child.attribute("glyph.name").value(), "coda") == 0))) {
+			text += "[" + string(child.attribute("glyph.name").value()) + "]";
 		} else if (child.type() == pugi::node_element) {
 			cerr << DKHTP << node.name() << "/" << name << CURRLOC << endl;
 		}
