@@ -39,6 +39,16 @@ public:
     virtual ~SyncFromFacsimileFunctor() = default;
     ///@}
 
+    /**
+     * @name Whether the functor reads the place of the object in the facsimile, and whether the object has it: the
+     * zone of each element it places, a page break's surface of a size given standing for its zone (MuseNote RC464).
+     * MEI makes an element's zone optional; the functor reads the zone of each element it places.
+     */
+    ///@{
+    static bool Places(const Object *object);
+    static bool IsPlaced(const Object *object);
+    ///@}
+
     /*
      * Abstract base implementation
      */

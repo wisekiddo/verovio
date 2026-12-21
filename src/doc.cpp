@@ -1630,6 +1630,26 @@ void Doc::SyncFromFacsimileDoc()
     this->Process(syncFromFacsimileFunctor);
 }
 
+namespace {
+
+    // An element SyncFromFacsimileFunctor reads the place of that has none (MuseNote RC464)
+    class UnplacedInFacsimileComparison : public Comparison {
+    public:
+        bool operator()(const Object *object) override { return !SyncFromFacsimileFunctor::IsPlaced(object); }
+    };
+
+} // namespace
+
+const Object *Doc::FindFacsimileUnplaced()
+{
+    PrepareFacsimileFunctor prepareFacsimile(this->GetFacsimile());
+    this->Process(prepareFacsimile);
+
+    // Over the objects the sync visits: the same traversal, a hidden reading passed over
+    UnplacedInFacsimileComparison unplaced;
+    return this->FindDescendantByComparison(&unplaced);
+}
+
 void Doc::SyncToFacsimileDoc()
 {
     double ppuFactor = 1.0;

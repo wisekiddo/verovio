@@ -421,6 +421,12 @@ public:
     void SyncFromFacsimileDoc();
 
     /**
+     * The first element SyncFromFacsimileDoc reads the place of in the facsimile that has none, or NULL, the zones
+     * linked as it links them (MuseNote RC464)
+     */
+    const Object *FindFacsimileUnplaced();
+
+    /**
      * Sync the coordinate provided in rendering to a <facsimile>.
      * The document must have encoded layout and the option --break encoded must have enabled.
      */

@@ -3597,6 +3597,7 @@ MEIInput::MEIInput(Doc *doc) : Input(doc)
     m_hasScoreDef = false;
     m_readingScoreBased = false;
     m_deserializing = false;
+    m_transcriptionReadAsScore = false;
     m_meiversion = meiVersion_MEIVERSION_NONE;
 }
 
@@ -3604,6 +3605,10 @@ MEIInput::~MEIInput() {}
 
 bool MEIInput::Import(const std::string &mei)
 {
+    // Where the sequence of ids stands before the file is read, and the comment the reader holds for the element after
+    // it, for a transcription read again (MuseNote RC464)
+    const uint32_t idCounter = Object::GetIDCounter();
+    const std::string comment = m_comment;
     try {
         pugi::xml_document doc;
         doc.load_string(mei.c_str(), (pugi::parse_comments | pugi::parse_default) & ~pugi::parse_eol);
@@ -3624,13 +3629,29 @@ bool MEIInput::Import(const std::string &mei)
         else {
             m_doc->Reset();
             m_doc->SetType(Raw);
-            return this->ReadDoc(root);
+            if (!this->ReadDoc(root)) return false;
         }
     }
     catch (char *str) {
         LogError("%s", str);
         return false;
     }
+    // A transcription is laid out from its facsimile (Doc::SyncFromFacsimileDoc), and MEI makes an element's zone
+    // optional: one that leaves an element it places without one is read again as a score, its facsimile kept, as a
+    // layout a file asks for is not kept where it cannot be (Toolkit::LoadData) (MuseNote RC464)
+    if (!m_doc->IsFacTranscription() || !m_doc->HasFacsimile()) return true;
+    const Object *unplaced = m_doc->FindFacsimileUnplaced();
+    if (!unplaced) return true;
+    LogWarning("The transcription's facsimile gives %s '%s' no zone: the document is read as a score",
+        unplaced->GetClassName().c_str(), unplaced->GetID().c_str());
+    // Read again from where the first read began: the ids where they stood, and no comment the first read left waiting
+    // for an element (the reader's other state a read sets from the file, as either read reads it)
+    Object::ContinueIDs(idCounter);
+    m_comment = comment;
+    m_transcriptionReadAsScore = true;
+    const bool read = this->Import(mei);
+    m_transcriptionReadAsScore = false;
+    return read;
 }
 
 bool MEIInput::IsAllowed(std::string element, Object *filterParent)
@@ -4186,9 +4207,10 @@ bool MEIInput::ReadDoc(pugi::xml_node root)
         this->ReadFacsimile(m_doc, facsimile);
         if (m_doc->HasFacsimile()) {
             const bool facsimileTranscriptionType = (m_doc->GetFacsimile()->GetType() == "transcription");
-            m_doc->SetType((facsimileTranscriptionType || m_doc->GetOptions()->m_useFacsimile.GetValue())
-                    ? FacTranscription
-                    : Raw);
+            // A transcription read again as a score is none (MuseNote RC464)
+            const bool transcription = (facsimileTranscriptionType || m_doc->GetOptions()->m_useFacsimile.GetValue())
+                && !m_transcriptionReadAsScore;
+            m_doc->SetType(transcription ? FacTranscription : Raw);
         }
         if (facsimile.next_sibling("facsimile")) {
             LogWarning("Only first <facsimile> is processed");

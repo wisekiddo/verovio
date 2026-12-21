@@ -41,10 +41,30 @@ SyncFromFacsimileFunctor::SyncFromFacsimileFunctor(Doc *doc) : Functor()
     m_ppuFactor = 1.0;
 }
 
+bool SyncFromFacsimileFunctor::Places(const Object *object)
+{
+    // The objects a visit below reads the zone of: a page break (VisitPb), a system break (VisitSb), a staff
+    // (VisitStaff), a measure but a neume line, which takes its place from its staff (VisitMeasure), and these layer
+    // elements (VisitLayerElement)
+    if (object->Is({ PB, SB, STAFF })) return true;
+    if (object->Is(MEASURE)) return !vrv_cast<const Measure *>(object)->IsNeumeLine();
+    return object->Is({ ACCID, BARLINE, CHORD, CLEF, CUSTOS, DIVLINE, DOT, LIQUESCENT, NC, NOTE, REST, SYL });
+}
+
+bool SyncFromFacsimileFunctor::IsPlaced(const Object *object)
+{
+    if (!SyncFromFacsimileFunctor::Places(object)) return true;
+    const FacsimileInterface *interface = object->GetFacsimileInterface();
+    assert(interface);
+    if (interface->GetZone()) return true;
+    // A page break placed by its surface alone, of a size given (VisitPb)
+    const Surface *surface = object->Is(PB) ? interface->GetSurface() : NULL;
+    return (surface && surface->HasLrx() && surface->HasLry());
+}
+
 FunctorCode SyncFromFacsimileFunctor::VisitLayerElement(LayerElement *layerElement)
 {
-    if (!layerElement->Is({ ACCID, BARLINE, CHORD, CLEF, CUSTOS, DIVLINE, DOT, LIQUESCENT, NC, NOTE, REST, SYL }))
-        return FUNCTOR_CONTINUE;
+    if (!SyncFromFacsimileFunctor::Places(layerElement)) return FUNCTOR_CONTINUE;
 
     Zone *zone = layerElement->GetZone();
     assert(zone);

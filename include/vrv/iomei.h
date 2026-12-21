@@ -1013,6 +1013,9 @@ private:
     /** A flag indicating we are deserializing page-based MEI */
     bool m_deserializing;
 
+    /** A flag indicating a transcription is read again as a score: an element it places has no zone (MuseNote RC464) */
+    bool m_transcriptionReadAsScore;
+
     //----------------//
     // Static members //
     //----------------//
