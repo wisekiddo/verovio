@@ -409,6 +409,13 @@ private:
     static bool MeasureHoldsJumpBack(const pugi::xml_node measure);
     /** Whether [measure] holds a [kind] sign (coda, segno) in a direction of its own, with no words (MuseNote W76) */
     static bool MeasureHoldsSign(const pugi::xml_node measure, const std::string &kind);
+    /**
+     * Whether a segno or coda of [kind], a sign or its words, in [measure] is the print of a jump the measure holds:
+     * any in a measure that holds a D.C. or D.S. ("D.S. § al Coda ⊕"), and a coda in one that holds a To Coda
+     * ("To Coda ⊕"). A D.S. never lands in its own bar, nor a To Coda in its own or in that of the jump back it
+     * leaves (MuseNote RC80; its words too, RC282)
+     */
+    static bool IsPrintOfJump(const pugi::xml_node measure, const std::string &kind);
     /** The label of the words in [measure] that name a [kind] sign (coda, segno); empty where none do (MuseNote W76) */
     static std::string NameOfSign(const pugi::xml_node measure, const std::string &kind);
     /**

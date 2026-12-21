@@ -2953,10 +2953,12 @@ void MusicXmlInput::ReadMusicXmlDirection(
                 // (where a sound of the score gives a jump of that kind, the sound is its playback, and these
                 // words its print: a Fine written beside the final bar whose sound ends the play is no second Fine.
                 // Words that name a coda or segno whose sign the measure holds are the sign's name, its print: they
-                // were a second target beside it, "coda" written by the coda sign of Livin' La Vida Loca: MuseNote W76)
+                // were a second target beside it, "coda" written by the coda sign of Livin' La Vida Loca: MuseNote W76.
+                // Words that name one in the measure of a jump are that jump's print, as its sign is there ("D.S.",
+                // "al", "Coda" written apart: the coda was a target in the bar the D.S. leaves, MuseNote RC282)
                 const auto jump = JumpOfWords(text);
                 if (jump && !SoundOfScoreGives(node, jump->kind) && !IsTailOfJump(node, text)
-                    && !MeasureHoldsSign(node.parent(), jump->kind)) {
+                    && !MeasureHoldsSign(node.parent(), jump->kind) && !IsPrintOfJump(node.parent(), jump->kind)) {
                     kind = jump->kind;
                     if (!jump->label.empty() && (jump->label != ((kind == "segno" || kind == "dalsegno") ? "segno" : "coda"))) {
                         dir->SetLabel(jump->label);
@@ -3038,9 +3040,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
     // is, untyped: a repeat mark would be a target in the MEI, and every export would play to it.
     const bool signIsPrint = xmlJump && !containsWords && !jumpOfSign
         && !(soundNode && soundNode.attribute(xmlJump.node().name()))
-        && (SoundOfScoreGives(node, xmlJump.node().name())
-            || (std::string(xmlJump.node().name()) == "coda" && MeasureHoldsToCoda(node.parent()))
-            || MeasureHoldsJumpBack(node.parent()));
+        && (SoundOfScoreGives(node, xmlJump.node().name()) || IsPrintOfJump(node.parent(), xmlJump.node().name()));
     if (jumpOfSign || signIsPrint) {
         Dir *dir = new Dir();
         // (a sign the file places nowhere is drawn above the staff, as a repeat mark is: a direction's own default is
@@ -5322,6 +5322,12 @@ bool MusicXmlInput::MeasureHoldsSign(const pugi::xml_node measure, const std::st
         }
     }
     return false;
+}
+
+bool MusicXmlInput::IsPrintOfJump(const pugi::xml_node measure, const std::string &kind)
+{
+    if ((kind != "segno") && (kind != "coda")) return false;
+    return MeasureHoldsJumpBack(measure) || ((kind == "coda") && MeasureHoldsToCoda(measure));
 }
 
 std::string MusicXmlInput::NameOfSign(const pugi::xml_node measure, const std::string &kind)
