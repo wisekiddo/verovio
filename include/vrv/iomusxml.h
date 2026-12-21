@@ -410,8 +410,8 @@ private:
     /**
      * The jump instructions (m_jumpWords) that stand after all of their bar's music, or after the start of its last
      * note or rest, with nothing starting between them and its barline, in any part, are drawn ending at their place,
-     * by its barline, where the jump is played: right-aligned, unless the file aligns them (halign) or their sound did
-     * (TextRendition). Once every part is read: a bar's music is all of its parts'.
+     * by its barline, where the jump is played: right-aligned, unless the file aligns them (HalignOf: its halign, or
+     * its justify) or their sound did (TextRendition). Once every part is read: a bar's music is all of its parts'.
      * (MuseNote RC426; W379: those written just before the barline, as Dolet for Sibelius writes them, were drawn from
      * there over the next bar)
      */
@@ -660,6 +660,12 @@ private:
     ///@{
     std::string GetWordsOrDynamicsText(const pugi::xml_node node) const;
     void TextRendition(const pugi::xpath_node_set words, ControlElement *element) const;
+    /**
+     * The horizontal alignment MusicXML gives the text of [node] (words, rehearsal, credit-words): its halign, or where
+     * it has none its justify ("For elements where the justify attribute is present but the halign attribute is not,
+     * the halign attribute has the same value as the justify attribute"); empty where it has neither (MuseNote RC439)
+     */
+    static std::string HalignOf(const pugi::xml_node node);
     std::string StyleLabel(pugi::xml_node display);
     void PrintMetronome(pugi::xml_node metronome, Tempo *tempo);
     ///@}

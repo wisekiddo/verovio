@@ -1236,13 +1236,14 @@ void MusicXmlInput::TextRendition(const pugi::xpath_node_set words, ControlEleme
             continue;
         }
         else if (textNode.attribute("xml:lang") || textNode.attribute("xml:space") || textNode.attribute("color")
-            || textNode.attribute("halign") || textNode.attribute("font-family") || textNode.attribute("font-style")
-            || textNode.attribute("font-weight") || textNode.attribute("enclosure")) {
+            || textNode.attribute("halign") || textNode.attribute("justify") || textNode.attribute("font-family")
+            || textNode.attribute("font-style") || textNode.attribute("font-weight")
+            || textNode.attribute("enclosure")) {
             Rend *rend = new Rend();
             rend->SetLang(textNode.attribute("xml:lang").as_string());
             rend->SetColor(textColor);
-            rend->SetHalign(
-                rend->AttHorizontalAlign::StrToHorizontalalignment(textNode.attribute("halign").as_string()));
+            // (its halign, or its justify where it has none: the justify was not read, MuseNote RC439)
+            rend->SetHalign(rend->AttHorizontalAlign::StrToHorizontalalignment(HalignOf(textNode)));
             rend->SetSpace(textNode.attribute("xml:space").as_string());
             rend->SetFontfam(textNode.attribute("font-family").as_string());
             rend->SetFontstyle(rend->AttTypography::StrToFontstyle(textNode.attribute("font-style").as_string()));
@@ -1278,6 +1279,12 @@ void MusicXmlInput::TextRendition(const pugi::xpath_node_set words, ControlEleme
             firstLine = false;
         }
     }
+}
+
+std::string MusicXmlInput::HalignOf(const pugi::xml_node node)
+{
+    const pugi::xml_attribute halign = node.attribute("halign");
+    return (halign ? halign : node.attribute("justify")).as_string();
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -1521,8 +1528,8 @@ bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
             text->SetText(UTF8to32(words.node().text().as_string()));
             std::string lang = words.node().attribute("xml:lang").as_string();
             rend->SetColor(words.node().attribute("color").as_string());
-            rend->SetHalign(
-                rend->AttHorizontalAlign::StrToHorizontalalignment(words.node().attribute("justify").as_string()));
+            // (its halign, or its justify where it has none: the justify alone was read, MuseNote RC439)
+            rend->SetHalign(rend->AttHorizontalAlign::StrToHorizontalalignment(HalignOf(words.node())));
             rend->SetValign(
                 rend->AttVerticalAlign::StrToVerticalalignment(words.node().attribute("valign").as_string()));
             rend->SetFontstyle(rend->AttTypography::StrToFontstyle(words.node().attribute("font-style").as_string()));
@@ -3658,7 +3665,8 @@ void MusicXmlInput::ReadMusicXmlDirection(
     if (rehearsal) {
         Reh *reh = new Reh();
         reh->SetPlace(reh->AttPlacementRelStaff::StrToStaffrel(placeStr.c_str()));
-        const std::string halign = rehearsal.attribute("halign").as_string();
+        // (its halign, or its justify where it has none: the justify was not read, MuseNote RC439)
+        const std::string halign = HalignOf(rehearsal);
         const std::string lang = rehearsal.attribute("xml:lang") ? rehearsal.attribute("xml:lang").as_string() : "it";
         const std::string textStr = GetContent(rehearsal);
         reh->SetColor(rehearsal.attribute("color").as_string());
