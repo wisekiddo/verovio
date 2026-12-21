@@ -324,8 +324,8 @@ public:
     void ClearBBoxesBelow() { m_overflowBelowBBoxes.clear(); }
     ArrayOfBoundingBoxes &GetBBoxesAboveForModification() { return m_overflowAboveBBoxes; }
     ArrayOfBoundingBoxes &GetBBoxesBelowForModification() { return m_overflowBelowBBoxes; }
-    const ArrayOfBoundingBoxes &GetBBoxesAbove() { return m_overflowAboveBBoxes; }
-    const ArrayOfBoundingBoxes &GetBBoxesBelow() { return m_overflowBelowBBoxes; }
+    const ArrayOfBoundingBoxes &GetBBoxesAbove() const { return m_overflowAboveBBoxes; }
+    const ArrayOfBoundingBoxes &GetBBoxesBelow() const { return m_overflowBelowBBoxes; }
     ///@}
 
     /**

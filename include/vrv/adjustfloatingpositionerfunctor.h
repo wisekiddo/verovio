@@ -100,6 +100,14 @@ private:
     void AdjustGroupsMonotone(const StaffAlignment *staffAlignment, const ArrayOfFloatingPositioners &positioners,
         ArrayOfIntPairs &grpIdYRel) const;
 
+    // Move each positioner to its group's yRel by MoveToGroupYRel, until none moves
+    void MoveToGroupYRels(const StaffAlignment *staffAlignment,
+        const std::vector<std::pair<FloatingPositioner *, int>> &positionerYRels) const;
+
+    // Move the positioner away from the staff to its group's yRel, unless it would land there on a box of the staff's
+    // overflow on its side (their drawn extents would overlap): it then stays where stacking put it. Whether it moved
+    bool MoveToGroupYRel(const StaffAlignment *staffAlignment, FloatingPositioner *positioner, int yRel) const;
+
 public:
     //
 private:

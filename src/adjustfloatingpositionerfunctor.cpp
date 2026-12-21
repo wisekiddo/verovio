@@ -9,6 +9,7 @@
 
 //----------------------------------------------------------------------------
 
+#include "beam.h"
 #include "doc.h"
 #include "pedal.h"
 #include "staff.h"
@@ -17,6 +18,47 @@
 //----------------------------------------------------------------------------
 
 namespace vrv {
+
+namespace {
+
+// Chained pedal line segments (e.g., joined at a bounce notch) share the same transition point, so their stroke caps
+// overlap horizontally by one line width. Neither stacking nor the alignment of a group takes that as a collision, so
+// successive segments stay on the same baseline instead of stair-stepping downward.
+bool IsChainedPedalLine(const FloatingPositioner *positioner, const BoundingBox *bbox)
+{
+    const FloatingPositioner *otherPos = dynamic_cast<const FloatingPositioner *>(bbox);
+    if (!otherPos || !positioner->GetObject()->Is(PEDAL) || !otherPos->GetObject()->Is(PEDAL)) return false;
+    const Pedal *currPedal = vrv_cast<const Pedal *>(positioner->GetObject());
+    const Pedal *otherPedal = vrv_cast<const Pedal *>(otherPos->GetObject());
+    return ((otherPedal->GetEndJoint() != PedalLineJoint::None) && (otherPedal->GetEnd() == currPedal->GetStart()))
+        || ((currPedal->GetEndJoint() != PedalLineJoint::None) && (currPedal->GetEnd() == otherPedal->GetStart()));
+}
+
+// Whether the positioner, moved away from the staff from where stacking put it, lands on the box: their drawn extents
+// overlap, a curve or a beam by its line as stacking tests them, another positioner by its content box. Nearer than
+// stacking's margin is not on it
+bool LandsOn(const Doc *doc, const FloatingPositioner *positioner, const BoundingBox *bbox)
+{
+    // No admissible margin (unit 0): the content boxes, with their extenders, overlap
+    if (!positioner->HasHorizontalOverlapWith(bbox, 0)) return false;
+    // A shift away from the staff, the only way stacking moves it, is what it overlaps by
+    const bool above = (positioner->GetDrawingPlace() == STAFFREL_above);
+    const FloatingCurvePositioner *curve = dynamic_cast<const FloatingCurvePositioner *>(bbox);
+    if (curve && curve->GetObject()->Is({ LV, PHRASE, SLUR, TIE })) {
+        const int shift = positioner->Intersects(curve, CONTENT, 0);
+        return above ? (shift > 0) : (shift < 0);
+    }
+    if (bbox->Is(BEAM)) {
+        const int shift = positioner->Intersects(vrv_cast<const Beam *>(bbox), CONTENT, 0);
+        return above ? (shift > 0) : (shift < 0);
+    }
+    // Any other layer element: stacking moved the positioner past its overflow, further from the staff it stays past
+    const Object *object = dynamic_cast<const Object *>(bbox);
+    if (object && object->IsLayerElement()) return false;
+    return positioner->HasVerticalContentOverlap(doc, bbox, 0);
+}
+
+} // namespace
 
 //----------------------------------------------------------------------------
 // AdjustFloatingPositionersFunctor
@@ -137,22 +179,7 @@ FunctorCode AdjustFloatingPositionersFunctor::VisitStaffAlignment(StaffAlignment
 
         // Find all the overflowing elements from the staff that overlap horizontally
         for (BoundingBox *bbox : overflowBoxes) {
-            if (m_classId == PEDAL) {
-                // Chained pedal line segments (e.g., joined at a bounce notch) share the same transition point,
-                // so their stroke caps overlap horizontally by one line width. Skip collision adjustment between
-                // them so successive segments stay on the same baseline instead of stair-stepping downward.
-                const FloatingPositioner *otherPos = dynamic_cast<const FloatingPositioner *>(bbox);
-                if (otherPos && otherPos->GetObject()->Is(PEDAL)) {
-                    const Pedal *currPedal = vrv_cast<const Pedal *>(positioner->GetObject());
-                    const Pedal *otherPedal = vrv_cast<const Pedal *>(otherPos->GetObject());
-                    if (((otherPedal->GetEndJoint() != PedalLineJoint::None)
-                            && (otherPedal->GetEnd() == currPedal->GetStart()))
-                        || ((currPedal->GetEndJoint() != PedalLineJoint::None)
-                            && (currPedal->GetEnd() == otherPedal->GetStart()))) {
-                        continue;
-                    }
-                }
-            }
+            if ((m_classId == PEDAL) && IsChainedPedalLine(positioner, bbox)) continue;
             if (positioner->HasHorizontalOverlapWith(bbox, drawingUnit)) {
                 // update the yRel accordingly
                 positioner->CalcDrawingYRel(m_doc, staffAlignment, bbox);
@@ -371,14 +398,16 @@ FunctorCode AdjustFloatingPositionerGrpsFunctor::VisitStaffAlignment(StaffAlignm
     }
     else {
         // Now go through all the positioners again and adjust the YRel with the value of the pair
+        std::vector<std::pair<FloatingPositioner *, int>> positionerYRels;
         for (FloatingPositioner *positioner : positioners) {
             int currentGrpId = positioner->GetObject()->GetDrawingGrpId();
             auto iter = std::find_if(grpIdYRel.begin(), grpIdYRel.end(),
                 [currentGrpId](std::pair<int, int> &pair) { return (pair.first == currentGrpId); });
             // We must have found it
             assert(iter != grpIdYRel.end());
-            positioner->SetDrawingYRel((*iter).second);
+            positionerYRels.push_back({ positioner, (*iter).second });
         }
+        this->MoveToGroupYRels(staffAlignment, positionerYRels);
     }
 
     //  Now update the staffAlignment max overflow (above or below)
@@ -411,6 +440,7 @@ void AdjustFloatingPositionerGrpsFunctor::AdjustGroupsMonotone(const StaffAlignm
 
     // For each grpId (sorted, see above), loop to find the highest / lowest position to put the next group
     // Then move the next group (if not already higher or lower)
+    std::vector<std::pair<FloatingPositioner *, int>> positionerYRels;
     for (const auto &grp : grpIdYRel) {
         // Check if the next group is not already higher or lower.
         if (m_place == STAFFREL_above) {
@@ -425,7 +455,7 @@ void AdjustFloatingPositionerGrpsFunctor::AdjustGroupsMonotone(const StaffAlignm
             // Not the grpId we are processing, skip it.
             if (currentGrpId != grp.first) continue;
             // Set its position
-            positioner->SetDrawingYRel(yRel);
+            positionerYRels.push_back({ positioner, yRel });
             // Then find the highest / lowest position for the next group
             if (m_place == STAFFREL_above) {
                 int positionerY = yRel - positioner->GetContentY2()
@@ -445,6 +475,41 @@ void AdjustFloatingPositionerGrpsFunctor::AdjustGroupsMonotone(const StaffAlignm
             }
         }
     }
+    this->MoveToGroupYRels(staffAlignment, positionerYRels);
+}
+
+void AdjustFloatingPositionerGrpsFunctor::MoveToGroupYRels(const StaffAlignment *staffAlignment,
+    const std::vector<std::pair<FloatingPositioner *, int>> &positionerYRels) const
+{
+    // Again until none moves: one kept back by a positioner that has moved away since is moved after all
+    bool moved = true;
+    while (moved) {
+        moved = false;
+        for (const auto &[positioner, yRel] : positionerYRels) {
+            if (this->MoveToGroupYRel(staffAlignment, positioner, yRel)) moved = true;
+        }
+    }
+}
+
+bool AdjustFloatingPositionerGrpsFunctor::MoveToGroupYRel(
+    const StaffAlignment *staffAlignment, FloatingPositioner *positioner, int yRel) const
+{
+    const int stackedYRel = positioner->GetDrawingYRel();
+    // Only away from the staff
+    positioner->SetDrawingYRel(yRel);
+    if (positioner->GetDrawingYRel() == stackedYRel) return false;
+
+    // At the group's yRel
+    const ArrayOfBoundingBoxes &overflowBoxes
+        = (m_place == STAFFREL_above) ? staffAlignment->GetBBoxesAbove() : staffAlignment->GetBBoxesBelow();
+    for (const BoundingBox *bbox : overflowBoxes) {
+        if ((bbox == positioner) || IsChainedPedalLine(positioner, bbox)) continue;
+        if (LandsOn(m_doc, positioner, bbox)) {
+            positioner->SetDrawingYRel(stackedYRel, true);
+            return false;
+        }
+    }
+    return true;
 }
 
 //----------------------------------------------------------------------------
