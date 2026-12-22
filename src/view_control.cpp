@@ -2253,6 +2253,10 @@ void View::DrawGliss(DeviceContext *dc, Gliss *gliss, int x1, int x2, Staff *sta
 
     // only half at system breaks
     if (spanningType != SPANNING_START_END) angle = angle / 2;
+    // Its height per width, at an accidental before its end: none where both its ends stand at one x, as they do while
+    // the page is measured, before its notes have their places. (There the angle is a right one, whose tangent is past
+    // any int: C++ [conv.fpint], undefined. MuseNote RC303)
+    const double heightPerWidth = (x1 != x2) ? tan(angle) : 0.0;
 
     // the normal case
     if (spanningType == SPANNING_START_END || spanningType == SPANNING_START) {
@@ -2273,7 +2277,7 @@ void View::DrawGliss(DeviceContext *dc, Gliss *gliss, int x1, int x2, Staff *sta
         if (accid && (accid->GetAccid() != ACCIDENTAL_WRITTEN_NONE)) {
             const int dist = x2 - accid->GetContentLeft() + 0.5 * unit;
             x2 -= dist;
-            y2 = note2->GetDrawingY() - dist * tan(angle);
+            y2 = note2->GetDrawingY() - dist * heightPerWidth;
             while (((firstLoc > secondLoc) && (y2 + 0.5 * unit * sin(angle) > accid->GetContentTop()))
                 || ((secondLoc > firstLoc) && (y2 + 0.5 * unit * sin(angle) < accid->GetContentBottom()))) {
                 y2 += unit * sin(angle);
