@@ -21286,15 +21286,16 @@ void HumdrumInput::addTextElement(
         std::string rawmusictext = hre.getMatch(2);
         std::vector<std::string> musictext = convertMusicSymbolNameToSmuflName(rawmusictext);
         std::string posttext = hre.getMatch(3);
-        if (pretext == "\\n") {
+        // The lines above the one the music symbol stands in, and the break after them. (Their words were dropped, and
+        // of two breaks one: "Swing\n[eighth] = ..." lost "Swing". MuseNote RC357)
+        const size_t lineBreak = pretext.rfind("\\n");
+        if (lineBreak != std::string::npos) {
+            if (lineBreak > 0) {
+                addTextElement(element, pretext.substr(0, lineBreak), myfontstyle, addSpacer, label);
+            }
             Lb *lb = new Lb();
             element->AddChild(lb);
-            pretext = "";
-        }
-        else if (hre.search(pretext, "\\\\n(.*)")) {
-            Lb *lb = new Lb();
-            element->AddChild(lb);
-            pretext = hre.getMatch(1);
+            pretext.erase(0, lineBreak + 2);
         }
         if (musictext.empty()) {
             hum::HumRegex hre2;
