@@ -105,16 +105,6 @@
 
 namespace vrv {
 
-// The whole number [text] begins with, if it begins with one that an int holds. (std::stoi throws for a text of
-// the file that is no number, or one too large: out of the library, and the process ended)
-static std::optional<int> ToInt(const std::string &text)
-{
-    char *end = NULL;
-    const long long number = std::strtoll(text.c_str(), &end, 10);
-    if ((end == text.c_str()) || (number < INT_MIN) || (number > INT_MAX)) return std::nullopt;
-    return static_cast<int>(number);
-}
-
 // The node the path [query] selects from [context], [value] given to the path as its variable $value (a part's id, a
 // volta's number). The file's text was pasted between the path's quotes: one that held an apostrophe, or was cut at
 // 2047 bytes (RC355), made a path that does not parse, and pugixml's exception ended the process. MuseNote patch 249,
@@ -5047,7 +5037,7 @@ void MusicXmlInput::ReadMusicXmlNote(
             short int extNumber = xmlGlissando.attribute("number").as_int();
             std::vector<Gliss *>::iterator iter = m_glissStack.begin();
             while (iter != m_glissStack.end()) {
-                if ((atoi(((*iter)->GetN()).c_str()) == extNumber) && ((*iter)->GetType() == xmlGlissando.name())) {
+                if ((ToInt((*iter)->GetN()).value_or(0) == extNumber) && ((*iter)->GetType() == xmlGlissando.name())) {
                     (*iter)->SetEndid(noteID);
                     iter = m_glissStack.erase(iter);
                 }
@@ -5168,7 +5158,7 @@ void MusicXmlInput::ReadMusicXmlNote(
         std::vector<std::pair<Trill *, musicxml::OpenSpanner>>::iterator iter = m_trillStack.begin();
         while (iter != m_trillStack.end()) {
             const int measureDifference = m_measureCounts.at(measure) - iter->second.m_lastMeasureCount;
-            if (atoi(((iter->first)->GetN()).c_str()) == extNumber) {
+            if (ToInt(iter->first->GetN()).value_or(0) == extNumber) {
                 (iter->first)
                     ->SetTstamp2(std::pair<int, double>(
                         measureDifference, (double)(m_durTotal) * (double)m_meterUnit / (double)(4 * m_ppq) + 1));
@@ -5607,7 +5597,8 @@ std::optional<MusicXmlInput::WordsJump> MusicXmlInput::JumpOfWords(const std::st
     // A To Coda for the pass its words name: "2nd Time to Coda", "at 5th verse go to Coda" (MuseNote RC75)
     static const std::regex passToCoda("^(at)?(\\d+)(st|nd|rd|th)(time|verse)(go)?(to)?coda$");
     if (std::regex_match(plain, m, passToCoda)) {
-        return WordsJump{ "tocoda", "coda", { std::stoi(m[2].str()) }, false };
+        const std::optional<int> time = ToInt(m[2].str());
+        if (time) return WordsJump{ "tocoda", "coda", { *time }, false };
     }
     // "al" also written "a" or with a dot after it ("D.S. a Coda", "D.C.al.Coda")
     static const std::regex daCapo("^(d\\.?|da)(c\\.?|capo)(al?\\.?(fine|coda(i{0,3})))?$");
@@ -6204,13 +6195,14 @@ KeySig *MusicXmlInput::ConvertKey(const pugi::xml_node &key)
         keySig->SetID(key.attribute("id").as_string());
     }
     if (key.child("fifths")) {
-        short int fifths = key.child("fifths").text().as_int();
+        // (a short int, it took a number past one for another: 99999999999 sharps were one flat. MuseNote RC360)
+        const long long fifths = ToInt(key.child("fifths").text().as_string()).value_or(0);
         std::string keySigStr;
         if (fifths < 0) {
-            keySigStr = StringFormat("%df", abs(fifths));
+            keySigStr = std::to_string(-fifths) + "f";
         }
         else if (fifths > 0) {
-            keySigStr = StringFormat("%ds", fifths);
+            keySigStr = std::to_string(fifths) + "s";
         }
         else {
             keySigStr = "0";

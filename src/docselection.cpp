@@ -74,19 +74,19 @@ bool DocSelection::Parse(const std::string &selection)
                 }
                 else {
                     startRange = std::regex_replace(startRange, std::regex(R"([^0-9])"), "");
-                    if (!startRange.empty()) m_selectionRangeStart = std::stoi(startRange);
+                    m_selectionRangeStart = ToInt(startRange).value_or(VRV_UNSET);
                 }
                 if (endRange == "end") {
                     m_selectionRangeEnd = -1;
                 }
                 else {
                     endRange = std::regex_replace(endRange, std::regex(R"([^0-9])"), "");
-                    if (!endRange.empty()) m_selectionRangeEnd = std::stoi(endRange);
+                    m_selectionRangeEnd = ToInt(endRange).value_or(VRV_UNSET);
                 }
             }
             else {
                 std::string measureRangeInt = std::regex_replace(m_measureRange, std::regex(R"([^0-9])"), "");
-                if (!measureRangeInt.empty()) m_selectionRangeStart = std::stoi(measureRangeInt);
+                m_selectionRangeStart = ToInt(measureRangeInt).value_or(VRV_UNSET);
                 m_selectionRangeEnd = m_selectionRangeStart;
             }
             // Check values

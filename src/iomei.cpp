@@ -1600,7 +1600,7 @@ void MEIOutput::WriteRevisionDesc(pugi::xml_node meiHead)
         value = chromatic;
     }
     else if (transposer.IsValidSemitones(transposition)) {
-        value = stoi(transposition);
+        value = ToInt(transposition).value_or(0);
     }
     else if (transposer.IsValidKeyTonic(transposition)) {
         // Prepare message for the KeyTonic transposition
@@ -8954,20 +8954,22 @@ void MEIInput::UpgradeDurGesTo_4_0_0(pugi::xml_node element, DurationInterface *
 {
     if (element.attribute("dur.ges")) {
         std::string durGes = element.attribute("dur.ges").as_string();
-        if (durGes.back() == 'p') {
-            interface->SetDurPpq(std::stoi(durGes));
+        if (durGes.ends_with('p')) {
+            const std::optional<int> ppq = ToInt(durGes);
+            if (ppq) interface->SetDurPpq(*ppq);
         }
-        else if (durGes.back() == 'r') {
+        else if (durGes.ends_with('r')) {
             durGes.pop_back();
             interface->SetDurRecip(durGes);
         }
-        else if (durGes.back() == 's') {
+        else if (durGes.ends_with('s')) {
             durGes.pop_back();
             try {
                 interface->SetDurReal(std::stof(durGes));
             }
-            catch (const std::invalid_argument &ia) {
-                LogError("Upgrading to 4.0.0: %s", ia.what());
+            // (no number, std::invalid_argument, or one a float cannot hold, std::out_of_range)
+            catch (const std::logic_error &error) {
+                LogError("Upgrading to 4.0.0: %s", error.what());
             }
         }
         element.remove_attribute("dur.ges");

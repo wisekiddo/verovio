@@ -3622,12 +3622,17 @@ bool PAEInput::ConvertMRestOrMultiRest()
                     if (m_pedanticMode) return false;
                     paeStr.erase(0, paeStr.find_first_not_of('0'));
                 }
-                if (paeStr.empty() || paeStr == "1") {
+                const std::optional<int> measures = ToInt(paeStr);
+                if (!measures && !paeStr.empty()) {
+                    this->LogPAE(ERR_016_MREST_NUMBER, token);
+                    if (m_pedanticMode) return false;
+                }
+                if (measures.value_or(1) == 1) {
                     mRestOrMultiRestToken->m_object = new MRest();
                 }
                 else {
                     MultiRest *multiRest = new MultiRest();
-                    multiRest->SetNum(atoi(paeStr.c_str()));
+                    multiRest->SetNum(*measures);
                     mRestOrMultiRestToken->m_object = multiRest;
                 }
                 mRestOrMultiRestToken = NULL;
@@ -4189,10 +4194,7 @@ bool PAEInput::ConvertTuplet()
     std::string tupletNumStr;
     bool isNumPart = false;
 
-    auto GetNum = [](std::string numStr) {
-        if (numStr.empty()) return 3;
-        return atoi(numStr.c_str());
-    };
+    auto GetNum = [](const std::string &numStr) { return ToInt(numStr).value_or(3); };
 
     // Here we need an iterator because we might have to add a missing closing tag
     std::list<pae::Token>::iterator token = m_pae.begin();
@@ -4986,12 +4988,15 @@ bool PAEInput::ParseMeterSig(MeterSig *meterSig, const std::string &paeStr, pae:
     }
 
     std::cmatch matches;
-    if (regex_match(paeStr.c_str(), matches, std::regex("(\\d+)/(\\d+)"))) {
-        meterSig->SetCount({ { std::stoi(matches[1]) }, MeterCountSign::None });
-        meterSig->SetUnit(std::stoi(matches[2]));
+    std::optional<int> count;
+    std::optional<int> unit;
+    if (regex_match(paeStr.c_str(), matches, std::regex("(\\d+)/(\\d+)")) && (count = ToInt(matches[1]))
+        && (unit = ToInt(matches[2]))) {
+        meterSig->SetCount({ { *count }, MeterCountSign::None });
+        meterSig->SetUnit(*unit);
     }
-    else if (regex_match(paeStr.c_str(), matches, std::regex("\\d+"))) {
-        meterSig->SetCount({ { std::stoi(paeStr) }, MeterCountSign::None });
+    else if (regex_match(paeStr.c_str(), matches, std::regex("\\d+")) && (count = ToInt(paeStr))) {
+        meterSig->SetCount({ { *count }, MeterCountSign::None });
         meterSig->SetUnit(1);
         meterSig->SetForm(METERFORM_num);
     }
@@ -5041,12 +5046,15 @@ bool PAEInput::ParseMensur(Mensur *mensur, const std::string &paeStr, pae::Token
     }
 
     std::cmatch matches;
-    if (regex_match(paeStr.c_str(), matches, std::regex("(\\d+)/(\\d+)"))) {
-        mensur->SetNum(std::stoi(matches[1]));
-        mensur->SetNumbase(std::stoi(matches[2]));
+    std::optional<int> num;
+    std::optional<int> numbase;
+    if (regex_match(paeStr.c_str(), matches, std::regex("(\\d+)/(\\d+)")) && (num = ToInt(matches[1]))
+        && (numbase = ToInt(matches[2]))) {
+        mensur->SetNum(*num);
+        mensur->SetNumbase(*numbase);
     }
-    else if (regex_match(paeStr.c_str(), matches, std::regex("\\d+"))) {
-        mensur->SetNum(std::stoi(paeStr.c_str()));
+    else if (regex_match(paeStr.c_str(), matches, std::regex("\\d+")) && (num = ToInt(paeStr))) {
+        mensur->SetNum(*num);
     }
     else if (regex_match(paeStr.c_str(), matches, std::regex("([co])([\\./]?)([\\./]?)(\\d*)/?(\\d*)"))) {
         // C
@@ -5066,12 +5074,12 @@ bool PAEInput::ParseMensur(Mensur *mensur, const std::string &paeStr, pae::Token
             mensur->SetSlash(1);
         }
         // Num
-        if (matches[4] != "") {
-            mensur->SetNum(std::stoi(matches[4]));
+        if ((num = ToInt(matches[4]))) {
+            mensur->SetNum(*num);
         }
         // Numbase (but only if Num is given)
-        if ((matches[4] != "") && (matches[5] != "")) {
-            mensur->SetNumbase(std::stoi(matches[5]));
+        if (num && (numbase = ToInt(matches[5]))) {
+            mensur->SetNumbase(*numbase);
         }
     }
     else {

@@ -10,6 +10,7 @@
 //----------------------------------------------------------------------------
 
 #include <cassert>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <cwctype>
@@ -246,6 +247,18 @@ bool IsValidDouble(const std::string &value)
     // Accept "1.0" " 1.0 " ".0"  "1." "+1.0" "-1.0"
     static const std::regex re(R"(^\s*[+-]?(?:\d+\.?\d*|\.\d+)\s*$)");
     return std::regex_match(value, re);
+}
+
+std::optional<int> ToInt(const std::string &text)
+{
+    char *end = NULL;
+    const long long number = std::strtoll(text.c_str(), &end, 10);
+    if (end == text.c_str()) return std::nullopt;
+    if ((number < INT_MIN) || (number > INT_MAX)) {
+        LogWarning("Not read: the number '%s' is past what a whole number can be", text.substr(0, 40).c_str());
+        return std::nullopt;
+    }
+    return static_cast<int>(number);
 }
 
 bool IsDigits(const std::string &value)

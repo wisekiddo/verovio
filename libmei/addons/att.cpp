@@ -93,7 +93,7 @@ double Att::StrToDbl(const std::string &value) const
 
 int Att::StrToInt(const std::string &value) const
 {
-    return atoi(value.c_str());
+    return vrv::ToInt(value).value_or(0);
 }
 
 data_VU Att::StrToVU(const std::string &value, bool logWarning) const
@@ -449,7 +449,7 @@ data_KEYSIGNATURE Att::StrToKeysignature(const std::string &value, bool logWarni
         return { MEI_UNSET, ACCIDENTAL_WRITTEN_NONE };
     }
     else if (value != "0") {
-        alterationNumber = std::stoi(value);
+        alterationNumber = vrv::ToInt(value).value_or(0);
         alterationType = (value.at(1) == 's') ? ACCIDENTAL_WRITTEN_s : ACCIDENTAL_WRITTEN_f;
     }
     else {
@@ -478,7 +478,7 @@ data_MEASUREBEAT Att::StrToMeasurebeat(std::string value, bool) const
     double timePoint = 0.0;
     int m = (int)value.find_first_of('m');
     int plus = (int)value.find_last_of('+');
-    if (m != -1) measure = atoi(value.substr(0, m).c_str());
+    if (m != -1) measure = vrv::ToInt(value.substr(0, m)).value_or(0);
     if (plus != -1) {
         timePoint = atof(value.substr(plus).c_str());
     }
@@ -507,7 +507,7 @@ data_MEASUREMENTSIGNED Att::StrToMeasurementsigned(const std::string &value, boo
 
     static const std::regex px(".*px$");
     if (std::regex_match(value, px)) {
-        data.SetPx(atoi(value.substr(0, value.find("px")).c_str()) * DEFINITION_FACTOR);
+        data.SetPx(vrv::ToInt(value.substr(0, value.find("px"))).value_or(0) * DEFINITION_FACTOR);
     }
     else {
         data.SetVu(atof(value.c_str()));
@@ -565,7 +565,7 @@ data_METERCOUNT_pair Att::StrToMetercountPair(const std::string &value) const
     }
     std::vector<int> result;
     std::for_each(tokens.begin(), tokens.end(),
-        [&result](const std::string &elem) { result.emplace_back(std::atoi(elem.c_str())); });
+        [&result](const std::string &elem) { result.emplace_back(vrv::ToInt(elem).value_or(0)); });
     return { result, sign };
 }
 
@@ -941,7 +941,7 @@ xsdPositiveInteger_List Att::StrToXsdPositiveIntegerList(const std::string &valu
     std::istringstream iss(value);
     std::string token;
     while (std::getline(iss, token, ' ')) {
-        list.push_back(atoi(token.c_str()));
+        list.push_back(vrv::ToInt(token).value_or(0));
     }
     return list;
 }

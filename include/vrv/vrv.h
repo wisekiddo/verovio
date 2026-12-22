@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -82,6 +83,13 @@ bool IsValidDouble(const std::string &value);
  * Utility to check if the string contains only digits (positive integer without sign)
  */
 bool IsDigits(const std::string &value);
+
+/**
+ * The whole number [text] begins with, if it begins with one that an int holds; a larger one is logged by its text.
+ * Every reader reads what a file writes as a whole number with this: std::atoi is undefined for a number an int cannot
+ * hold, and std::stoi throws, out of the library, where the process ends (CERT C ERR34-C; MuseNote RC360)
+ */
+std::optional<int> ToInt(const std::string &text);
 
 /**
  * Extract the ID from any URI

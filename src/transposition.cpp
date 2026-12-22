@@ -494,7 +494,7 @@ bool Transposer::SetTransposition(int keyFifths, const std::string &semitones)
     if (!this->IsValidSemitones(semitones)) {
         return false;
     }
-    const int semis = stoi(semitones);
+    const int semis = ToInt(semitones).value_or(0);
     return this->SetTransposition(keyFifths, semis);
 }
 
@@ -898,7 +898,7 @@ int Transposer::GetInterval(const std::string &intervalName)
         return INVALID_INTERVAL_CLASS;
     }
 
-    int dnum = stoi(number);
+    int dnum = ToInt(number).value_or(0);
     if (dnum == 0) {
         LogError("Integer interval number cannot be zero: %s", intervalName.c_str());
         return INVALID_INTERVAL_CLASS;
@@ -1861,7 +1861,7 @@ void Transposer::IntervalToDiatonicChromatic(int &diatonic, int &chromatic, cons
         return;
     }
 
-    int dnum = stoi(number);
+    int dnum = ToInt(number).value_or(0);
     if (dnum == 0) {
         LogError("Integer interval number cannot be zero: %s", intervalName.c_str());
         chromatic = INVALID_INTERVAL_CLASS;
@@ -2080,12 +2080,7 @@ bool Transposer::IsValidIntervalName(const std::string &name)
 bool Transposer::IsValidSemitones(const std::string &name)
 {
     const std::string pattern = "^(-|\\+?)(\\d+)$";
-    if (std::regex_search(name, std::regex(pattern))) {
-        return true;
-    }
-    else {
-        return false;
-    }
+    return std::regex_search(name, std::regex(pattern)) && ToInt(name);
 }
 
 //////////////////////////////

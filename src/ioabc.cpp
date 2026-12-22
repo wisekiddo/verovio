@@ -139,7 +139,7 @@ namespace abc {
                 m_at = before;
                 return false;
             }
-            number = atoi(word.c_str());
+            number = ToInt(word).value_or(0);
             return true;
         }
         std::string Rest()
@@ -542,6 +542,7 @@ namespace abc {
     int ReadNumber(const std::string &text, size_t &i)
     {
         if ((i >= text.size()) || !IsDigit(text[i])) return -1;
+        const size_t start = i;
         long long number = 0;
         bool tooLong = false;
         while ((i < text.size()) && IsDigit(text[i])) {
@@ -550,7 +551,12 @@ namespace abc {
             if (tooLong) number = 0;
             ++i;
         }
-        return tooLong ? -1 : static_cast<int>(number);
+        if (tooLong) {
+            LogWarning("ABC import: not read: the number '%s' is past what one can be",
+                text.substr(start, std::min<size_t>(i - start, 40)).c_str());
+            return -1;
+        }
+        return static_cast<int>(number);
     }
 
     /** The value of [name]= in [text] ("" where it is not said); a value in quotes is all of what they hold */
@@ -578,7 +584,7 @@ namespace abc {
         Clef read;
         const size_t octave = name.find_first_of("+-");
         if (octave != std::string::npos) {
-            const int dis = atoi(name.c_str() + octave + 1);
+            const int dis = ToInt(name.substr(octave + 1)).value_or(0);
             if ((dis == 8) || (dis == 15)) {
                 read.m_dis = dis;
                 read.m_disBelow = (name[octave] == '-');
@@ -638,9 +644,9 @@ namespace abc {
             hasClef = ReadClef(word, clef);
         }
         const std::string oct = Property(text, "octave");
-        if (!oct.empty()) octave = std::clamp(atoi(oct.c_str()), -4, 4);
+        if (!oct.empty()) octave = std::clamp(ToInt(oct).value_or(0), -4, 4);
         const std::string trans = Property(text, "transpose");
-        if (!trans.empty()) transpose = std::clamp(atoi(trans.c_str()), -60, 60);
+        if (!trans.empty()) transpose = std::clamp(ToInt(trans).value_or(0), -60, 60);
         const std::string lines = Property(text, "stafflines");
         if (!lines.empty()) {
             // (a count past what any staff has is none: five lines, as where nothing is said)
@@ -3685,7 +3691,7 @@ namespace {
         Mdiv *mdiv = new Mdiv();
         mdiv->SetVisibility(Visible);
         if (!tune.m_number.empty()) {
-            const int number = atoi(tune.m_number.c_str());
+            const int number = ToInt(tune.m_number).value_or(0);
             if (number < 1) LogError("ABC import: reference number should be a positive integer");
             mdiv->SetN(std::to_string(number));
         }
