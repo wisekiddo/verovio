@@ -448,6 +448,12 @@ void ExpansionMap::Copier::Play(Object *currSect, Object *parent)
 {
     const std::string id = currSect->GetID();
     Object *insertHere = m_insertHere.back();
+    // What was played last; or, where that stands inside an ending this part is not of, the ending (a part of an
+    // ending is a section inside it: MuseNote RC62)
+    Object *after = m_prevSect;
+    while (after->GetParent() && after->GetParent()->Is(ENDING) && (after->GetParent() != currSect->GetParent())) {
+        after = after->GetParent();
+    }
     // id already in existingList or currSect is not in expansion parent, clone object, update ids, insert it
     if (m_existingList.contains(id) || (insertHere != NULL && currSect->GetParent() != insertHere)) {
 
@@ -477,13 +483,6 @@ void ExpansionMap::Copier::Play(Object *currSect, Object *parent)
             insertHere->AddChild(clonedObject); // add to new container, if it exists
         }
         else {
-            // after the previous part; where that stands inside an ending this copy is not of, after the
-            // ending (a part of an ending is a section inside it: MuseNote RC62)
-            Object *after = m_prevSect;
-            while (after->GetParent() && after->GetParent()->Is(ENDING)
-                && (after->GetParent() != currSect->GetParent())) {
-                after = after->GetParent();
-            }
             after->GetParent()->InsertAfter(after, clonedObject); // or add after previous section
         }
         // played under its own score definitions (MuseNote RC58)
@@ -495,24 +494,39 @@ void ExpansionMap::Copier::Play(Object *currSect, Object *parent)
     }
     else { // add to existingList, remember previous element, re-order if necessary
 
+        // A part of an ending is put in its place with its ending, the first time any of its parts is played; where
+        // another of them was played before, by itself, taken out of it. (It stayed where it is written, also where the
+        // order plays it after something written further on: MuseNote RC393)
+        Object *moved = currSect;
+        Object *ending = currSect->GetParent();
+        if (ending->Is(ENDING) && (ending != parent) && (after->GetParent() != ending)) {
+            if (m_existingList.contains(ending->GetID())) {
+                ending->DetachChild(currSect->GetIdx());
+                after->GetParent()->InsertAfter(after, currSect);
+            }
+            else {
+                moved = ending;
+            }
+        }
+
         bool moveCurrentElement = false;
-        int prevIdx = m_prevSect->GetIdx();
-        int childCount = m_prevSect->GetParent()->GetChildCount();
-        int currIdx = currSect->GetIdx();
+        int prevIdx = after->GetIdx();
+        int childCount = after->GetParent()->GetChildCount();
+        int currIdx = moved->GetIdx();
 
         // check re-order when within same parent
-        if (currSect->GetParent()->GetID() == m_prevSect->GetParent()->GetID()) {
+        if (moved->GetParent()->GetID() == after->GetParent()->GetID()) {
             // If prevSect has a next element and if it is different than the currSect or has no next element,
             // move it to after the currSect. What plays nothing (a system or page break, a score definition)
             // is looked past: the very next element was taken, and a break after prevSect left a
             // part written ahead of its turn where it stands, played out of the order (MuseNote RC139)
             Object *nextElement = NULL;
             for (int i = prevIdx + 1; (i < childCount) && !nextElement; ++i) {
-                Object *child = m_prevSect->GetParent()->GetChild(i);
+                Object *child = after->GetParent()->GetChild(i);
                 if (!child->Is({ SB, PB, SCOREDEF })) nextElement = child;
             }
             if (nextElement) {
-                if (nextElement->Is({ SECTION, ENDING, LEM, RDG }) && nextElement != currSect) {
+                if (nextElement->Is({ SECTION, ENDING, LEM, RDG }) && nextElement != moved) {
                     moveCurrentElement = true;
                 }
             }
@@ -523,8 +537,8 @@ void ExpansionMap::Copier::Play(Object *currSect, Object *parent)
 
         // move prevSect to after currSect
         if (moveCurrentElement && currIdx < prevIdx && prevIdx < childCount) {
-            LogDebug("Re-ordering element %s to after %s", currSect->GetID().c_str(), m_prevSect->GetID().c_str());
-            currSect->GetParent()->RotateChildren(currIdx, currIdx + 1, prevIdx + 1);
+            LogDebug("Re-ordering element %s to after %s", moved->GetID().c_str(), after->GetID().c_str());
+            moved->GetParent()->RotateChildren(currIdx, currIdx + 1, prevIdx + 1);
         }
         else {
             LogDebug("Leaving existing element %s", currSect->GetID().c_str());
@@ -534,9 +548,17 @@ void ExpansionMap::Copier::Play(Object *currSect, Object *parent)
 
         m_prevSect = currSect;
         m_existingList.insert(id);
-        // An ending a part stands inside is played with it, not removed as unplayed (MuseNote RC62)
+        // An ending a part stands inside is played with it, not removed as unplayed (MuseNote RC62). Of its other parts,
+        // one the order never plays is (RC393)
         for (Object *up = currSect->GetParent(); up && (up != parent); up = up->GetParent()) {
             m_existingList.insert(up->GetID());
+            if (!up->Is(ENDING)) continue;
+            for (const Object *part : up->GetChildren()) {
+                if (part->Is(SECTION)
+                    && (std::count(m_deletionList.begin(), m_deletionList.end(), part->GetID()) == 0)) {
+                    m_deletionList.push_back(part->GetID());
+                }
+            }
         }
     }
 }
