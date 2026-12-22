@@ -26840,6 +26840,35 @@ bool HumdrumFileContent::analyzeKernBeams(void) {
 }
 
 
+//////////////////////////////
+//
+// beamReaches -- Whether one beam goes from the note it opens on to the one
+//    that would close it. Over a barline it does only where every note of its
+//    layer between them can stand under a beam: one drawn shorter than a
+//    quarter note. (An "L" with no "J" stayed open to the next "J" with no
+//    "L", bars after it and over any notes: MuseNote RC321)
+//
+
+static bool beamReaches(HTp beamstart, HTp beamend) {
+	HumNum duration = beamend->getDurationFromStart() - beamstart->getDurationFromStart();
+	if (!beamstart->isKern() || (duration < beamstart->getDurationToBarline())) {
+		return true;
+	}
+	HTp current = beamstart->getNextToken();
+	while (current && (current != beamend) && (current->getLineIndex() < beamend->getLineIndex())) {
+		if (current->isData() && !current->isNull() && !current->isRest() && !current->isGrace()) {
+			string vis = current->getVisualDuration();
+			HumNum length = vis.empty() ? current->getDurationNoDots() : Convert::recipToDurationNoDots(vis);
+			if (length >= 1) {
+				return false;
+			}
+		}
+		current = current->getNextToken();
+	}
+	return true;
+}
+
+
 bool HumdrumFileContent::analyzeKernBeams(HTp spinestart,
 		vector<HTp>& linkstarts, vector<HTp>& linkends, vector<pair<HTp, HTp>>& labels,
 		vector<int>& endings, const string& linksig) {
@@ -26863,6 +26892,9 @@ bool HumdrumFileContent::analyzeKernBeams(HTp spinestart,
 	for (int i=0; i<(int)beamopens.size(); i++) {
 		beamopens[i].resize(8);  // maximum of 8 layers
 	}
+
+	// Openings that no beam goes on from to the next closing:
+	vector<HTp> unclosed;
 
 	int opencount = 0;
 	int closecount = 0;
@@ -26890,6 +26922,11 @@ bool HumdrumFileContent::analyzeKernBeams(HTp spinestart,
 				if (elision < 0) {
 					continue;
 				}
+				while ((beamopens[elision][track].size() > 0)
+						&& !beamReaches(beamopens[elision][track].back(), token)) {
+					unclosed.push_back(beamopens[elision][track].back());
+					beamopens[elision][track].pop_back();
+				}
 				if (beamopens[elision][track].size() > 0) {
 					linkBeamEndpoints(beamopens[elision][track].back(), token);
 					// remove beam opening from buffer
@@ -26900,7 +26937,8 @@ bool HumdrumFileContent::analyzeKernBeams(HTp spinestart,
 					// search for an open beam in another track:
 					bool found = false;
 					for (int itrack=0; itrack<(int)beamopens[elision].size(); itrack++) {
-						if (beamopens[elision][itrack].size() > 0) {
+						if ((beamopens[elision][itrack].size() > 0)
+								&& beamReaches(beamopens[elision][itrack].back(), token)) {
 							linkBeamEndpoints(beamopens[elision][itrack].back(), token);
 							// remove beam opening from buffer
 							beamopens[elision][itrack].pop_back();
@@ -26961,13 +26999,13 @@ bool HumdrumFileContent::analyzeKernBeams(HTp spinestart,
 	// Mark un-closed beam starts:
 	for (int i=0; i<(int)beamopens.size(); i++) {
 		for (int j=0; j<(int)beamopens[i].size(); j++) {
-			for (int k=0; k<(int)beamopens[i][j].size(); k++) {
-				beamopens[i][j][k]->setValue("", "auto", "hangingBeam", "true");
-				beamopens[i][j][k]->setValue("", "auto", "beamSide", "start");
-				beamopens[i][j][k]->setValue("", "auto", "beamDuration",
-						beamopens[i][j][k]->getDurationFromStart());
-			}
+			unclosed.insert(unclosed.end(), beamopens[i][j].begin(), beamopens[i][j].end());
 		}
+	}
+	for (HTp start : unclosed) {
+		start->setValue("", "auto", "hangingBeam", "true");
+		start->setValue("", "auto", "beamSide", "start");
+		start->setValue("", "auto", "beamDuration", start->getDurationFromStart());
 	}
 
 	return true;

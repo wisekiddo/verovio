@@ -464,13 +464,12 @@ private:
     /** The product of the ratios (num / numbase) of the tuplets open in [layer] */
     Fraction OpenTupletRatio(Layer *layer) const;
     /**
-     * A beam and a tuplet that start on one note nest by where each really ends in the note's voice: the beam on the
-     * note the import closes it on (an "end" with no "continue"), the tuplet on its stop. The two have just been
-     * built, empty, in the order the import has always built them (their ids); they swap when the other nesting is
-     * the right one.
+     * A beam and a tuplet that start on one note nest by where each really ends in the note's voice: the beam on its
+     * last note [beamEnd], the tuplet on its stop. The two have just been built, empty, in the order the import has
+     * always built them (their ids); they swap when the other nesting is the right one.
      */
-    void NestBeamAndTupletByTheirEnds(const pugi::xml_node &node, const pugi::xml_node &tupletStart, Layer *layer,
-        const std::vector<pugi::xml_node> &measureNodes);
+    void NestBeamAndTupletByTheirEnds(const pugi::xml_node &node, const pugi::xml_node &beamEnd,
+        const pugi::xml_node &tupletStart, Layer *layer, const std::vector<pugi::xml_node> &measureNodes);
     /**
      * Closes the open tuplet of [number] (the innermost one when none has it), with what was opened inside it: a
      * tuplet ends on its stop and must not take in the notes after it.
@@ -629,7 +628,18 @@ private:
     void EndOpenTie(std::vector<musicxml::OpenTie>::iterator tie, const std::string &measureNum);
     void OpenSlur(Measure *measure, short int number, Slur *slur, curvature_CURVEDIR dir);
     void CloseSlur(Measure *measure, short int number, LayerElement *element, curvature_CURVEDIR dir);
-    void CloseBeamSpan(Staff *staff, Layer *layer, LayerElement *element);
+    /** Closes the beams and the beam spans that [node], read as [element] into [layer], is the last note of */
+    void CloseBeams(const pugi::xml_node &node, Layer *layer, LayerElement *element);
+    /**
+     * Where the beam mark "begin" of [node] took an id before MuseNote RC321: ahead of its note, for the <beam> it made,
+     * or after it, for a <beamSpan>; or none. An id is the seed's next for each object made, and users' saved marks and
+     * takes name notes by them: what a begin makes now takes the id it took then, where it took it, one that makes
+     * nothing now still takes its id, and a beam made where none was is named after its note
+     */
+    enum class BeamId { None, AheadOfNote, AfterNote };
+    BeamId BeamIdTaken(const pugi::xml_node &node, bool hasTupletStart, Layer *layer);
+    /** How many containers other than beams are open in [layer] */
+    int ContainersAroundBeams(Layer *layer) const;
     void MatchTies(const Measure *measure);
     ///@}
 
@@ -892,7 +902,16 @@ private:
     // (a wedge stop read before its start: its time, and the shift its end is drawn by, @endto: MuseNote RC385)
     std::vector<std::tuple<int, double, musicxml::OpenSpanner, double>> m_hairpinStopStack;
     /* The stack for the beamspans with numbers of staff/layer where starting element is located*/
-    std::vector<std::pair<BeamSpan *, std::pair<int, int>>> m_beamspanStack;
+    std::vector<std::pair<BeamSpan *, pugi::xml_node>> m_beamspanStack;
+    /* The open beams of the measure, each with its last note in the file */
+    std::vector<std::pair<Beam *, pugi::xml_node>> m_openBeams;
+    /* For the ids alone (BeamIdTaken): the beams each layer had open before RC321, each by the containers around it; where
+     * the note being read took its beam's id; the beam it begins, until that has its id; and the spaces of a gap filled
+     * before that beam, which take theirs as the note is added */
+    std::map<Layer *, std::vector<int>> m_beamsOpenBefore;
+    BeamId m_beamId = BeamId::None;
+    Beam *m_beamWithNoId = NULL;
+    std::vector<Object *> m_gapBeforeBeam;
     std::vector<std::pair<BracketSpan *, musicxml::OpenSpanner>> m_bracketStack;
     std::vector<std::pair<Trill *, musicxml::OpenSpanner>> m_trillStack;
     /* Current section/ending info for start/stop */

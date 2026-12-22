@@ -717,6 +717,10 @@ void MusicXmlInput::AddLayerElement(Layer *layer, LayerElement *element, int dur
         this->FillSpace(layer, m_durTotal - currTime, true);
     }
 
+    // (those of a gap before the beam this note begins: BeamIdTaken)
+    for (Object *space : m_gapBeforeBeam) space->ResetID();
+    m_gapBeforeBeam.clear();
+
     if (m_elementStackMap.at(layer).empty()) {
         layer->AddChild(element);
     }
@@ -956,6 +960,58 @@ namespace {
         return note;
     }
 
+    // The first beam's mark on [note] (a chord's, at its first note): "begin", "continue", "end", or "" for none
+    std::string BeamMarkOf(const pugi::xml_node &note)
+    {
+        for (const pugi::xml_node beam : BeamMarksOf(note).children("beam")) {
+            // (MusicXML: "The default value is 1")
+            if (beam.attribute("number").as_int(1) == 1) return beam.text().as_string();
+        }
+        return "";
+    }
+
+    // The last note of the beam that begins on [note]: none where none begins there, or where it holds no other note.
+    // MusicXML 4.0: "Beaming groups are distinguished by being in different voices, and/or the presence or absence of
+    // <grace> and <cue> elements". A beam is its begin and its group's marks after it, over rests and over the barline,
+    // to its end. Where the marks go on straight after that end, or never give one, it goes to the last marked note
+    // before the group's next begin or a note with no mark: Dolet 3 for Sibelius and Notation Composer write "continue" on
+    // a beam's last note (13,688 beams of MuseNote's songs), and OpenSheetMusicDisplay closes such a beam so. (An end was
+    // looked for in five places, each in its own way and none by the group: a beam never ended ran on to another's end,
+    // in any voice and over any number of bars. MuseNote RC321)
+    pugi::xml_node LastNoteOfBeam(const pugi::xml_node &note)
+    {
+        pugi::xml_node last;
+        if (BeamMarkOf(note) != "begin") return last;
+        const auto kindOf = [](const pugi::xml_node &it) { return it.child("grace") ? 1 : (it.child("cue") ? 2 : 0); };
+        const std::string voice = VoiceOfNote(note);
+        bool isEnded = false;
+        bool isHeard = true; // whether the measure holds anything of the group: a beam goes over no measure without it
+        pugi::xml_node measure = note.parent();
+        pugi::xml_node it = note.next_sibling();
+        while (measure) {
+            for (; it; it = it.next_sibling()) {
+                if ((std::string(it.name()) != "note") || it.child("chord") || (kindOf(it) != kindOf(note))
+                    || (VoiceOfNote(it) != voice)) {
+                    continue;
+                }
+                isHeard = true;
+                const std::string mark = BeamMarkOf(it);
+                if ((mark == "continue") || (mark == "end")) {
+                    last = it;
+                    isEnded = (mark == "end");
+                }
+                else if ((mark == "begin") || isEnded || !it.child("rest")) {
+                    return last;
+                }
+            }
+            if (isEnded || !isHeard) break;
+            isHeard = false;
+            measure = measure.next_sibling("measure");
+            it = measure.first_child();
+        }
+        return last;
+    }
+
 } // namespace
 
 pugi::xml_node MusicXmlInput::OpenOuterTupletLevels(
@@ -978,8 +1034,8 @@ pugi::xml_node MusicXmlInput::OpenOuterTupletLevels(
     return levels.back().second;
 }
 
-void MusicXmlInput::NestBeamAndTupletByTheirEnds(const pugi::xml_node &node, const pugi::xml_node &tupletStart,
-    Layer *layer, const std::vector<pugi::xml_node> &measureNodes)
+void MusicXmlInput::NestBeamAndTupletByTheirEnds(const pugi::xml_node &node, const pugi::xml_node &beamEnd,
+    const pugi::xml_node &tupletStart, Layer *layer, const std::vector<pugi::xml_node> &measureNodes)
 {
     std::vector<LayerElement *> &stack = m_elementStackMap.at(layer);
     if (stack.size() < 2) return;
@@ -990,22 +1046,15 @@ void MusicXmlInput::NestBeamAndTupletByTheirEnds(const pugi::xml_node &node, con
     // Only the two just built: the inner one the outer one's only child, both empty
     if ((inner->GetParent() != outer) || (outer->GetChildCount() != 1) || (inner->GetChildCount() != 0)) return;
 
-    const auto start = std::find(measureNodes.begin(), measureNodes.end(), node);
-    if (start == measureNodes.end()) return;
-    const std::string voice = VoiceOfNote(node);
-    int beamEnd = stopsPastTheMeasure;
-    for (auto it = start; it != measureNodes.end(); ++it) {
-        if ((std::string(it->name()) != "note") || (VoiceOfNote(*it) != voice)) continue;
-        if ((it != start) && it->select_node("beam[text()='end']") && !it->select_node("beam[text()='continue']")) {
-            beamEnd = static_cast<int>(std::distance(measureNodes.begin(), it));
-            break;
-        }
-    }
+    const auto last = std::find(measureNodes.begin(), measureNodes.end(), beamEnd);
+    const int beamEndIndex = (last != measureNodes.end())
+        ? static_cast<int>(std::distance(measureNodes.begin(), last))
+        : stopsPastTheMeasure;
     // The tuplet's own stop: its number's, the innermost level that starts on the note being the one built here
     const int tupletEnd = StopIndexOf(node, tupletStart, measureNodes);
     // The longer one goes outside; on a tie (both end on one note, or neither in the measure) the beam does, as
     // the import has always nested them then
-    const bool beamOutside = (beamEnd >= tupletEnd);
+    const bool beamOutside = (beamEndIndex >= tupletEnd);
     if (beamOutside == beamOverTuplet) return;
 
     Object *parent = outer->GetParent();
@@ -1203,15 +1252,60 @@ void MusicXmlInput::CloseSlur(Measure *measure, short int number, LayerElement *
     m_slurStopStack.push_back({ element, closeSlur });
 }
 
-void MusicXmlInput::CloseBeamSpan(Staff *staff, Layer *layer, LayerElement *element)
+int MusicXmlInput::ContainersAroundBeams(Layer *layer) const
 {
-    for (auto riter = m_beamspanStack.rbegin(); riter != m_beamspanStack.rend(); ++riter) {
-        if ((riter->second.first == staff->GetN()) || (riter->second.second == layer->GetN())) {
-            riter->first->SetEndid("#" + element->GetID());
-            m_beamspanStack.erase(std::next(riter).base());
-            return;
-        }
+    const std::vector<LayerElement *> &stack = m_elementStackMap.at(layer);
+    return static_cast<int>(
+        std::count_if(stack.begin(), stack.end(), [](const LayerElement *element) { return !element->Is(BEAM); }));
+}
+
+MusicXmlInput::BeamId MusicXmlInput::BeamIdTaken(const pugi::xml_node &node, bool hasTupletStart, Layer *layer)
+{
+    // (as the reader judged it: the first "end" of any voice further on in the measure, and a beam left open takes the
+    // next begin of its layer into it)
+    if (!BeamMarksOf(node).select_node("beam[@number='1' and text()='begin']")) return BeamId::None;
+    const pugi::xml_node end = node.select_node("./following-sibling::note[beam[@number='1' and text()='end']]").node();
+    bool isInTuplet = false;
+    if (hasTupletStart) {
+        // the tuplet was opened first where its stop comes after the beam's end, or never
+        const pugi::xml_node stop = node.select_node("./following-sibling::note[notations/tuplet[@type='stop']]").node();
+        isInTuplet = end && (end != stop);
+        for (pugi::xml_node it = stop; isInTuplet && it; it = it.next_sibling()) isInTuplet = (it != end);
     }
+    else {
+        const pugi::xml_node staff = node.child("staff");
+        const pugi::xml_node endStaff = end.child("staff");
+        if (!end || (staff && endStaff && (staff.text().as_int() != endStaff.text().as_int()))) return BeamId::AfterNote;
+    }
+    if (node.select_node("notations/ornaments/tremolo[@type='start']")) return BeamId::None;
+    std::vector<int> &open = m_beamsOpenBefore[layer];
+    const int around = this->ContainersAroundBeams(layer);
+    if (!isInTuplet && !open.empty() && (open.back() >= around) && !node.child("grace")) return BeamId::None;
+    open.push_back(around + (isInTuplet ? 1 : 0));
+    return BeamId::AheadOfNote;
+}
+
+void MusicXmlInput::CloseBeams(const pugi::xml_node &node, Layer *layer, LayerElement *element)
+{
+    // a beam that takes no id of the sequence (BeamIdTaken)
+    if (m_beamWithNoId) m_beamWithNoId->SetID(element->GetID() + "-beam");
+    m_beamWithNoId = NULL;
+    const pugi::xml_node marks = BeamMarksOf(node);
+    std::vector<int> &open = m_beamsOpenBefore[layer];
+    if (!open.empty() && marks.select_node("beam[text()='end']") && !marks.select_node("beam[text()='continue']")) {
+        open.pop_back();
+    }
+
+    std::erase_if(m_openBeams, [&](const auto &open) {
+        if (open.second != node) return false;
+        std::erase(m_elementStackMap.at(layer), open.first);
+        return true;
+    });
+    std::erase_if(m_beamspanStack, [&](const auto &open) {
+        if (open.second != node) return false;
+        open.first->SetEndid("#" + element->GetID());
+        return true;
+    });
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -2614,6 +2708,8 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
     // LogDebug("Measure %s", node.attribute("number").as_string());
     // assert(m_elementStack.empty());
     m_elementStackMap.erase(m_elementStackMap.begin(), m_elementStackMap.end());
+    m_openBeams.clear();
+    m_beamsOpenBefore.clear();
 
     // reset measure time
     m_durTotal = 0;
@@ -4032,6 +4128,8 @@ void MusicXmlInput::ReadMusicXmlNote(
 
     short int tremSlashNum = -1;
 
+    m_beamId = BeamId::None;
+    m_beamWithNoId = NULL;
     const bool readBeamsAndTuplets = ReadMusicXmlBeamsAndTuplets(node, layer, isChord);
 
     // beam start (a chord's marks, once: BeamMarksOf)
@@ -4510,11 +4608,22 @@ void MusicXmlInput::ReadMusicXmlNote(
         }
 
         // beamspan
+        if ((m_beamId == BeamId::AfterNote) && readBeamsAndTuplets) {
+            // the id its <beamSpan> took (BeamIdTaken)
+            if (m_beamWithNoId) {
+                m_beamWithNoId->ResetID();
+            }
+            else {
+                Object::GenerateHashID();
+            }
+            m_beamWithNoId = NULL;
+        }
         if (!readBeamsAndTuplets) {
-            BeamSpan *meiBeamSpan = new BeamSpan();
+            BeamSpan *meiBeamSpan
+                = (m_beamId == BeamId::AfterNote) ? new BeamSpan() : NewBesideSequence<BeamSpan>(element, "beam");
             meiBeamSpan->SetStartid("#" + element->GetID());
             m_controlElements.push_back({ measure, meiBeamSpan });
-            m_beamspanStack.push_back({ meiBeamSpan, { staff->GetN(), layer->GetN() } });
+            m_beamspanStack.push_back({ meiBeamSpan, LastNoteOfBeam(node) });
         }
 
         // verse / syl
@@ -5169,37 +5278,28 @@ void MusicXmlInput::ReadMusicXmlNote(
         }
     }
 
-    // beam end
-    bool beamEnd = beamMarks.select_node("beam[text()='end']");
-    if (beamEnd) {
+    // a secondary beam ends and the first goes on
+    if ((BeamMarkOf(node) == "continue") && beamMarks.select_node("beam[text()='end']")) {
         int breakSec = (int)beamMarks.select_nodes("beam[text()='continue']").size();
-        if (breakSec) {
-            if (element->Is(NOTE)) {
-                Note *note = vrv_cast<Note *>(element);
-                note->SetBreaksec(breakSec);
-            }
-            else if (element->Is(CHORD)) {
-                Chord *chord = vrv_cast<Chord *>(element);
-                chord->SetBreaksec(breakSec);
-            }
-            else if (element->Is(TABGRP)) {
-                TabGrp *tabGrp = vrv_cast<TabGrp *>(element);
-                tabGrp->SetBreaksec(breakSec);
-            }
-            if (element->Is(REST)) {
-                Rest *rest = vrv_cast<Rest *>(element);
-                rest->SetBreaksec(breakSec);
-            }
+        if (element->Is(NOTE)) {
+            Note *note = vrv_cast<Note *>(element);
+            note->SetBreaksec(breakSec);
         }
-        else {
-            if (IsInStack(BEAM, layer)) {
-                this->RemoveLastFromStack(BEAM, layer);
-            }
-            else {
-                this->CloseBeamSpan(staff, layer, element);
-            }
+        else if (element->Is(CHORD)) {
+            Chord *chord = vrv_cast<Chord *>(element);
+            chord->SetBreaksec(breakSec);
+        }
+        else if (element->Is(TABGRP)) {
+            TabGrp *tabGrp = vrv_cast<TabGrp *>(element);
+            tabGrp->SetBreaksec(breakSec);
+        }
+        if (element->Is(REST)) {
+            Rest *rest = vrv_cast<Rest *>(element);
+            rest->SetBreaksec(breakSec);
         }
     }
+    // beam end
+    this->CloseBeams(node, layer, element);
 
     // tuplet ends, after the note's own beam end: what a tuplet closes is only what goes on past it. Each stop closes
     // its level, the inner ones first; one a chord's earlier note gave is not given again
@@ -5786,17 +5886,35 @@ void MusicXmlInput::ReadMultiRestMarks(pugi::xml_node from, pugi::xml_node bar, 
 
 bool MusicXmlInput::ReadMusicXmlBeamsAndTuplets(const pugi::xml_node &node, Layer *layer, bool isChord)
 {
-    pugi::xpath_node beamStart = BeamMarksOf(node).select_node("beam[@number='1' and text()='begin']");
+    // (a begin with no other note after it is no beam)
+    const pugi::xml_node beamEnd = LastNoteOfBeam(node);
+    pugi::xpath_node beamStart;
+    if (beamEnd) beamStart = BeamMarksOf(node).select_node("beam[(not(@number) or @number='1') and text()='begin']");
     pugi::xpath_node currentMeasure = node.select_node("ancestor::measure");
 
-    pugi::xml_node beamEnd = node.select_node("./following-sibling::note[beam[@number='1' and text()='end']]").node();
     pugi::xml_node tupletEnd = node.select_node("./following-sibling::note[notations/tuplet[@type='stop']]").node();
 
     const auto measureNodeChildren = currentMeasure.node().children();
     std::vector<pugi::xml_node> currentMeasureNodes(measureNodeChildren.begin(), measureNodeChildren.end());
+    for (int &around : m_beamsOpenBefore[layer]) around = std::min(around, this->ContainersAroundBeams(layer));
     // Every tuplet that starts on the note: the levels around the innermost open here, outer first; the innermost
     // goes through what follows, as one tuplet always has
     const pugi::xml_node tupletStart = this->OpenOuterTupletLevels(node, layer, isChord, currentMeasureNodes);
+    m_beamId = this->BeamIdTaken(node, tupletStart, layer);
+    // (a begin that makes no <beam> here any more)
+    const auto isSpan = [&node, &beamEnd]() {
+        const pugi::xml_node staff = node.child("staff");
+        const pugi::xml_node endStaff = beamEnd.child("staff");
+        return (beamEnd.parent() != node.parent())
+            || (staff && endStaff && (staff.text().as_int() != endStaff.text().as_int()));
+    };
+    if ((m_beamId == BeamId::AheadOfNote) && (!beamStart || isSpan())) Object::GenerateHashID();
+    // A beam that ends past the measure, or on another staff, is a <beamSpan>, which the caller makes; a tuplet that
+    // starts with it is read alone. (With one, the beam was read as the measure's own and stopped at its barline)
+    if (beamStart && isSpan()) {
+        if (tupletStart && !isChord) this->ReadMusicXmlTupletStart(tupletStart, layer, node);
+        return false;
+    }
     // in case note is a start of both beam and tuplet - need to figure which one is longer
     if (beamStart && tupletStart) {
         const auto beamEndIterator = std::find(currentMeasureNodes.begin(), currentMeasureNodes.end(), beamEnd);
@@ -5813,9 +5931,8 @@ bool MusicXmlInput::ReadMusicXmlBeamsAndTuplets(const pugi::xml_node &node, Laye
             this->ReadMusicXmlBeamStart(node, beamStart.node(), layer);
             if (!isChord) this->ReadMusicXmlTupletStart(tupletStart, layer, node);
         }
-        // The order above reads the first beam-1 "end" of any voice, which a file whose beam 1 ends while beam 2 goes
-        // on puts before the tuplet's stop: the beam went inside the tuplet and kept it open over the notes after it.
-        this->NestBeamAndTupletByTheirEnds(node, tupletStart, layer, currentMeasureNodes);
+        // The order above reads the first tuplet stop of any voice and any number
+        this->NestBeamAndTupletByTheirEnds(node, beamEnd, tupletStart, layer, currentMeasureNodes);
     }
     // If note is a start of the beam only - check if there is a tuplet starting/ending in the span of
     // the whole duration of this beam
@@ -5828,20 +5945,6 @@ bool MusicXmlInput::ReadMusicXmlBeamsAndTuplets(const pugi::xml_node &node, Laye
         const auto beamStartIterator = std::find(currentMeasureNodes.begin(), currentMeasureNodes.end(), node);
         const auto beamEndIterator = std::find(beamStartIterator, currentMeasureNodes.end(), beamEnd);
 
-        // find staff number for the corresponding elements - we do not want to match beam start on one staff with beam
-        // end on another
-        pugi::xpath_node nodeStaff = node.select_node("staff");
-        pugi::xpath_node endBeamStaff = beamEnd.select_node("staff");
-
-        if (beamEndIterator == currentMeasureNodes.end()
-            || (nodeStaff && endBeamStaff
-                && (nodeStaff.node().text().as_int() != endBeamStaff.node().text().as_int()))) {
-            std::string measureName = (currentMeasure.node().attribute("id"))
-                ? currentMeasure.node().attribute("id").as_string()
-                : currentMeasure.node().attribute("number").as_string();
-            LogDebug("MusicXML import: Beam without end in measure %s treated as <beamSpan>", measureName.c_str());
-            return false;
-        }
         // form vector of the beam nodes and find whether there are tuplets that start or end within the beam
         std::vector<pugi::xml_node> beamNodes(beamStartIterator, beamEndIterator + 1);
         bool isTupletStartInBeam
@@ -5915,14 +6018,33 @@ void MusicXmlInput::ReadMusicXmlBeamStart(const pugi::xml_node &node, const pugi
     if (!beamStart || (node.select_node("notations/ornaments/tremolo[@type='start']"))) return;
     if (m_elementStackMap.at(layer).size() > 0 && m_elementStackMap.at(layer).back()->Is(BEAM)) {
         LogDebug("MusicXML import: Adding a beam to a beam");
-        if (!node.child("grace")) return;
+        if (!node.child("grace")) {
+            if (m_beamId == BeamId::AheadOfNote) Object::GenerateHashID();
+            return;
+        }
     }
 
+    const uint32_t idCounter = Object::GetIDCounter();
     Beam *beam = new Beam();
+    if (m_beamId != BeamId::AheadOfNote) {
+        // its id comes after the note's, or from it (BeamIdTaken)
+        Object::SetIDCounter(idCounter);
+        if (!beamStart.attribute("id")) m_beamWithNoId = beam;
+    }
     if (beamStart.attribute("id")) beam->SetID(beamStart.attribute("id").as_string());
     if (beamStart.attribute("fan")) beam->SetForm(ConvertBeamFanToForm(beamStart.attribute("fan").as_string()));
+    const std::vector<LayerElement *> &stack = m_elementStackMap.at(layer);
+    Object *holder = stack.empty() ? static_cast<Object *>(layer) : stack.back();
+    const int before = holder->GetChildCount();
     this->AddLayerElement(layer, beam);
+    if (m_beamId != BeamId::AheadOfNote) {
+        for (int i = before; i < holder->GetChildCount(); ++i) {
+            if (holder->GetChild(i)->Is(SPACE)) m_gapBeforeBeam.push_back(holder->GetChild(i));
+        }
+        Object::SetIDCounter(idCounter);
+    }
     m_elementStackMap.at(layer).push_back(beam);
+    m_openBeams.push_back({ beam, LastNoteOfBeam(node) });
 }
 
 void MusicXmlInput::ReadMusicXmlTies(const pugi::xml_node &node, Layer *layer, Note *note, const Measure *measure,

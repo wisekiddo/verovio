@@ -783,6 +783,7 @@ bool HumdrumInput::convertHumdrum()
     analyzeDefaultLayoutStyles(infile);
 
     infile.analyzeSlurs();
+    infile.analyzeRScale(); // (the beams ask for the notes' drawn lengths)
     infile.analyzeBeams();
     infile.analyzePhrasings();
     infile.analyzeKernTies();
@@ -804,7 +805,6 @@ bool HumdrumInput::convertHumdrum()
         hideTerminalBarlines(infile);
     }
     checkForColorSpine(infile);
-    infile.analyzeRScale();
     infile.analyzeCrossStaffStemDirections();
     infile.analyzeBarlines();
     analyzeClefNulls(infile);
@@ -23353,6 +23353,16 @@ void HumdrumInput::analyzeLayerBeams(
     int lastbeamstate = 0;
     int lastgbeamstate = 0;
 
+    // The beams a token begins less those it ends. Humdrum signifies "the beginning and ends of beams" by L and J: one
+    // with no other is no beam, and a token that holds such a one (humlib's hangingBeam) is counted by its pairs. (Every
+    // letter was counted: a beam its file never closes took the bar's other beams with it. MuseNote RC321)
+    const auto beamsBegun = [this](hum::HTp token) {
+        if (token->getValueBool("auto", "hangingBeam")) {
+            return token->getValueInt("auto", "beamStartCount") - token->getValueInt("auto", "beamEndCount");
+        }
+        return characterCount(*token, 'L') - characterCount(*token, 'J');
+    };
+
     int i;
     for (i = 0; i < (int)beamstate.size(); ++i) {
         if (!layerdata[i]->isData()) {
@@ -23367,19 +23377,15 @@ void HumdrumInput::analyzeLayerBeams(
             continue;
         }
         if (layerdata[i]->isGrace()) {
-            gbeamstate[i] = characterCount(*layerdata[i], 'L');
-            gbeamstate[i] -= characterCount(*layerdata[i], 'J');
+            gbeamstate[i] = beamsBegun(layerdata[i]);
             lastgbeamstate = gbeamstate[i];
         }
         else {
-            int Lcount = characterCount(*layerdata[i], 'L');
-            int Jcount = characterCount(*layerdata[i], 'J');
             bool beamSpanStart = layerdata[i]->getValueBool("auto", "beamSpanStart");
             // bool beamSpanEnd = layerdata[i]->getValueBool("auto", "beamSpanEnd");
             bool inBeamSpan = layerdata[i]->getValueBool("auto", "inBeamSpan");
             if (!inBeamSpan) {
-                beamstate[i] = Lcount;
-                beamstate[i] -= Jcount;
+                beamstate[i] = beamsBegun(layerdata[i]);
                 lastbeamstate = beamstate[i];
             }
             else if (beamSpanStart) {
