@@ -242,6 +242,11 @@ FunctorCode AdjustBeamsFunctor::VisitLayerElement(LayerElement *layerElement)
     if (m_isOtherLayer && layerElement->m_crossStaff) return FUNCTOR_CONTINUE;
     // ignore specific elements, since they should not be influencing beam positioning
     if (layerElement->Is({ BTREM, GRACEGRP, SPACE, TUPLET, TUPLET_BRACKET, TUPLET_NUM })) return FUNCTOR_CONTINUE;
+    // the words under a note stand on their verse's line below the staff, which is set once the beams are; and what has no
+    // box is in no beam's way. (A verse has none: the top of one under a grace note in the beam, the lowest int, took
+    // the beam there, and the staff with it. MuseNote RC395)
+    if (layerElement->Is({ SYL, VERSE })) return FUNCTOR_SIBLINGS;
+    if (!layerElement->HasContentBB()) return FUNCTOR_CONTINUE;
     // ignore elements that start before the beam
     if (layerElement->GetDrawingX() < m_x1) return FUNCTOR_CONTINUE;
     // ignore elements that have @visible attribute set to false
