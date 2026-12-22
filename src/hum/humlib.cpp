@@ -120938,7 +120938,11 @@ void Tool_musicxml2hum::addStriaLine(GridMeasure* outdata,
 			if (stafflines[i][j]) {
 				string lines = stafflines[i][j].child_value();
 				int linecount = stoi(lines);
-				insertPartStria(linecount, *slice->at(i));
+				// MusicXML 4.0, <staff-details> number: "the staff number from
+				// top to bottom within the part. The value is 1 if not present."
+				// (Each count went to the part's first staff: MuseNote RC366)
+				int staffnum = stafflines[i][j].parent().attribute("number").as_int(1);
+				insertPartStria(linecount, *slice->at(i), staffnum - 1);
 			}
 		}
 	}
@@ -121154,11 +121158,11 @@ void Tool_musicxml2hum::insertPartClefs(xml_node clef, GridPart& part) {
 // Tool_musicxml2hum::insertPartStria --
 //
 
-void Tool_musicxml2hum::insertPartStria(int lines, GridPart& part) {
+void Tool_musicxml2hum::insertPartStria(int lines, GridPart& part, int staffindex) {
 	HTp token = new HumdrumToken;
 	string value = "*stria" + to_string(lines);
 	token->setText(value);
-	part[0]->setTokenLayer(0, token, 0);
+	setStaffToken(part, staffindex, token);
 
 	// go back and fill in all NULL pointers with null interpretations
 	fillEmpties(&part, "*");
