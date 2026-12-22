@@ -1131,8 +1131,37 @@ bool MusicXmlInput::EndsAt(
     return tie.m_atBarLine && (onset == 0);
 }
 
-void MusicXmlInput::DropOpenTie(std::vector<musicxml::OpenTie>::iterator tie, const std::string &measureNum)
+void MusicXmlInput::OfferToTies(const Note *note, int layerNum, const Measure *measure, int onset)
 {
+    for (musicxml::OpenTie &tie : m_tieStack) {
+        // (a grace note takes no time: its tie ends where the note itself begins)
+        if (tie.m_next || (tie.m_note == note) || (tie.m_layerNum != layerNum)) continue;
+        // (its written pitch: unpitched notes all compare as one, but for their place on the staff)
+        if (!note->IsUnisonWith(tie.m_note) || (note->GetLoc() != tie.m_note->GetLoc())) continue;
+        const bool isAtItsEnd
+            = (measure == tie.m_measure) ? (tie.m_end == onset) : (tie.m_atBarLine && (onset == 0));
+        if (isAtItsEnd) tie.m_next = note;
+    }
+}
+
+void MusicXmlInput::EndTie(Tie *tie, const Note *note)
+{
+    tie->SetEndid("#" + note->GetID());
+    m_tieEnds.insert(note);
+}
+
+void MusicXmlInput::EndOpenTie(std::vector<musicxml::OpenTie>::iterator tie, const std::string &measureNum)
+{
+    // MusicXML 4.0 joins "two notes of the same pitch" by a start on the first and a stop on the second, and says
+    // nothing of a start whose file writes no stop (Dolet for Sibelius, Notation Composer, MuseScore 0.9: 3,071 ties of
+    // MuseNote's songs). MuseScore ends it on the note of its pitch and spelling that follows straight after it in its
+    // voice, and so does this. (It was left out, neither drawn nor heard: MuseNote RC299.) A note another tie ends on is
+    // that one's.
+    if (tie->m_next && !m_tieEnds.contains(tie->m_next)) {
+        this->EndTie(tie->m_tie, tie->m_next);
+        m_tieStack.erase(tie);
+        return;
+    }
     LogWarning("MusicXML import: a tie in measure %s that no note of its pitch continues is left out",
         measureNum.c_str());
     Tie *dropped = tie->m_tie;
@@ -2459,8 +2488,9 @@ bool MusicXmlInput::ReadMusicXmlPart(pugi::xml_node node, Section *section, shor
     m_heldPedalFuncs.clear();
     // A tie still open at the end of its part ties nothing (left on the stack, the next part's notes of its pitch
     // ended it)
-    while (!m_tieStack.empty()) this->DropOpenTie(m_tieStack.begin(), "the last");
+    while (!m_tieStack.empty()) this->EndOpenTie(m_tieStack.begin(), "the last");
     m_tieStopStack.clear();
+    m_tieEnds.clear();
     // An octave line still waiting for its first note has none in this part. Left on the stack, the first note of
     // the next part was taken for its start
     for (Octave *octave : m_octaveStack) {
@@ -2678,6 +2708,7 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
     if ((m_ppq > 0) && (m_meterUnit > 0)) {
         m_barEnds[measure] = { (double)barTime * (double)m_meterUnit / (double)(4 * m_ppq) + 1.0, m_meterUnit };
     }
+    // (Nor has it a stop: it ends on the note of its pitch that begins in its voice where it ends, EndOpenTie.)
     for (auto openTie = m_tieStack.begin(); openTie != m_tieStack.end();) {
         if (!openTie->m_carried && (openTie->m_nextPosition < 0)) {
             openTie->m_carried = true;
@@ -2686,7 +2717,7 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
             continue;
         }
         const size_t at = openTie - m_tieStack.begin();
-        this->DropOpenTie(openTie, measureNum);
+        this->EndOpenTie(openTie, measureNum);
         openTie = m_tieStack.begin() + at;
     }
 
@@ -2730,7 +2761,7 @@ void MusicXmlInput::MatchTies(const Measure *measure)
             // match tie stop with pitch/oct identity, ending its tie (EndsAt)
             if ((iter->m_note->IsEnharmonicWith(jter->m_note))
                 && EndsAt(*iter, jter->m_layerNum, jter->m_position, measure, jter->m_onset)) {
-                iter->m_tie->SetEndid("#" + jter->m_note->GetID());
+                this->EndTie(iter->m_tie, jter->m_note);
                 tieMatched = true;
                 break;
             }
@@ -4623,6 +4654,7 @@ void MusicXmlInput::ReadMusicXmlNote(
 
         // ties
         this->ReadMusicXmlTies(node, layer, note, measure, measureNum, voicePosition, onsetTicks, duration);
+        this->OfferToTies(note, layer->GetN(), measure, onsetTicks);
 
         // articulation
         std::list<Artic *> artics;
@@ -5855,6 +5887,15 @@ void MusicXmlInput::ReadMusicXmlTies(const pugi::xml_node &node, Layer *layer, N
     const std::string &measureNum, int position, int onset, int duration)
 {
     pugi::xpath_node_set xmlTies = node.select_nodes("notations/tied");
+    // Where an arc attached to this note alone ends: a short way on, before its layer's next note
+    const auto shortArcEnd = [&]() -> data_MEASUREBEAT {
+        double tstamp = std::min(static_cast<double>(m_layerEndTimes[layer]), m_durTotal + 2.0);
+        tstamp = std::max(tstamp, m_durTotal + 1.25);
+        return { 0, tstamp * (double)m_meterUnit / (4.0 * m_ppq) + 1 };
+    };
+    // The tie this note starts, of its <tied> elements read so far, and its number
+    Tie *startedOnIt = NULL;
+    std::string startedNumber;
     for (pugi::xpath_node_set::const_iterator it = xmlTies.begin(); it != xmlTies.end(); ++it) {
         pugi::xml_node xmlTie = (*it).node();
         std::string tieType = xmlTie.attribute("type").as_string();
@@ -5863,6 +5904,23 @@ void MusicXmlInput::ReadMusicXmlTies(const pugi::xml_node &node, Layer *layer, N
             continue;
         }
         else if (tieType == "stop") {
+            // A stop after this note's own start, of the same tie (the same number, or neither has one): MusicXML 4.0's
+            // tie "visually attached to only one note", "first type="start" then type="stop"" ("ties into or out of
+            // repeated sections or codas"; a let-ring is the undamped one). It joins no note: an arc to no note, as the
+            // Humdrum reader makes one. It was taken for a start no stop ends: left out, and since this patch joined to
+            // the next note of its pitch, as MuseScore 4.6.5 plays it (MuseNote W439, root cause RC485). A stop before
+            // the start ends the tie into the note, and the start ties it on: a chain's middle note; and so does a stop
+            // of another tie after it, by its number ("available for use in more complex tied notation situations":
+            // Chaka Khan's middle notes write their start, number 2, before the stop of the tie into them, number 1)
+            if (startedOnIt && (startedNumber == xmlTie.attribute("number").as_string())) {
+                const auto own = std::find_if(m_tieStack.begin(), m_tieStack.end(),
+                    [startedOnIt](const musicxml::OpenTie &open) { return open.m_tie == startedOnIt; });
+                assert(own != m_tieStack.end());
+                startedOnIt->SetTstamp2(shortArcEnd());
+                m_tieStack.erase(own);
+                startedOnIt = NULL;
+                continue;
+            }
             // the open tie of this pitch this note ends (EndsAt), one of this note's own voice first
             auto open = m_tieStack.end();
             for (auto it = m_tieStack.begin(); it != m_tieStack.end(); ++it) {
@@ -5870,7 +5928,7 @@ void MusicXmlInput::ReadMusicXmlTies(const pugi::xml_node &node, Layer *layer, N
                 if ((open == m_tieStack.end()) || (it->m_layerNum == layer->GetN())) open = it;
             }
             if (open != m_tieStack.end()) {
-                open->m_tie->SetEndid("#" + note->GetID());
+                this->EndTie(open->m_tie, note);
                 m_tieStack.erase(open);
             }
             else {
@@ -5889,6 +5947,8 @@ void MusicXmlInput::ReadMusicXmlTies(const pugi::xml_node &node, Layer *layer, N
             // add it to the stack
             m_controlElements.push_back({ measure, tie });
             this->OpenTie(note, tie, layer->GetN(), position, measure, onset + duration);
+            startedOnIt = tie;
+            startedNumber = xmlTie.attribute("number").as_string();
         }
         // or add lv element if let-ring attribute present
         else if (tieType == "let-ring") {
@@ -5904,9 +5964,7 @@ void MusicXmlInput::ReadMusicXmlTies(const pugi::xml_node &node, Layer *layer, N
             // set startid to the current note and set second timestamp (endpoint) right away, since we're going to link
             // <lv> not to another element, but to timestamp
             lv->SetStartid("#" + note->GetID());
-            double tstamp = std::min(static_cast<double>(m_layerEndTimes[layer]), m_durTotal + 2.0);
-            tstamp = std::max(tstamp, m_durTotal + 1.25);
-            lv->SetTstamp2({ 0, tstamp * (double)m_meterUnit / (4.0 * m_ppq) + 1 });
+            lv->SetTstamp2(shortArcEnd());
         }
     }
 }

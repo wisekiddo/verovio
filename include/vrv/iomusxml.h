@@ -203,6 +203,9 @@ namespace musicxml {
         // the bar line (another voice may then end it at the next measure's start)
         bool m_carried = false;
         bool m_atBarLine = false;
+        // the note of its pitch that begins in its voice where it ends: what the tie ends on when its file writes no stop
+        // (MuseNote RC299)
+        const Note *m_next = NULL;
     };
 
     struct CloseTie {
@@ -612,8 +615,14 @@ private:
      * [measure] */
     static bool EndsAt(
         const musicxml::OpenTie &tie, int layerNum, int position, const Measure *measure, int onset);
-    /** Leaves out the open tie at [tie], which no note continues */
-    void DropOpenTie(std::vector<musicxml::OpenTie>::iterator tie, const std::string &measureNum);
+    /** [note], of the layer [layerNum], beginning at [onset] in [measure]: what a tie of that layer that ends there may
+     * end on (musicxml::OpenTie::m_next) */
+    void OfferToTies(const Note *note, int layerNum, const Measure *measure, int onset);
+    /** Ends [tie] on [note] */
+    void EndTie(Tie *tie, const Note *note);
+    /** Ends the open tie at [tie], for which the file writes no stop, on the note of its pitch that begins in its voice
+     * where it ends; leaves it out where no note continues it */
+    void EndOpenTie(std::vector<musicxml::OpenTie>::iterator tie, const std::string &measureNum);
     void OpenSlur(Measure *measure, short int number, Slur *slur, curvature_CURVEDIR dir);
     void CloseSlur(Measure *measure, short int number, LayerElement *element, curvature_CURVEDIR dir);
     void CloseBeamSpan(Staff *staff, Layer *layer, LayerElement *element);
@@ -865,6 +874,8 @@ private:
     std::vector<std::pair<LayerElement *, musicxml::CloseSlur>> m_slurStopStack;
     /* The stack for open ties */
     std::vector<musicxml::OpenTie> m_tieStack;
+    /* The notes of the part that a tie ends on */
+    std::set<const Note *> m_tieEnds;
     // the notes and drawn rests of each layer of the part so far (a chord counts once, a grace note not): the place
     // of a note in its voice, by which a tie finds the next note of its voice
     std::map<int, int> m_voicePositions;
