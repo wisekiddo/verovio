@@ -559,7 +559,8 @@ private:
      * @name Methods for converting the content of MusicXML attributes.
      */
     ///@{
-    Clef *ConvertClef(const pugi::xml_node &clef);
+    /** [owner] and [name] name a clef made where 6.2.0 made none, the sign "none" (MuseNote RC473's rule) */
+    Clef *ConvertClef(const pugi::xml_node &clef, const Object *owner, const std::string &name);
     KeySig *ConvertKey(const pugi::xml_node &key);
     ///@}
 
@@ -590,6 +591,9 @@ private:
     ///@{
     bool MeasureInExistingSection(const Measure *measure) const;
     void CreateExpansion(Section *section);
+    /** Gives each staff its file leaves without a clef one, named after the staff's definition: it takes no id of the
+     * sequence (MuseNote RC473's rule) */
+    void GiveStavesTheirClefs();
     ///@}
 
     /*

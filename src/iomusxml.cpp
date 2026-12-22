@@ -2011,7 +2011,49 @@ bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
         m_trillStack.clear();
     }
 
+    this->GiveStavesTheirClefs();
+
     return true;
+}
+
+void MusicXmlInput::GiveStavesTheirClefs()
+{
+    // MusicXML 4.0 makes <clef> optional and names no default. The one thing it says of notes without one is that they
+    // "should be displayed as if in treble clef" (clef-sign, "none"), which is where the engine places them. MuseScore
+    // (4.6) gives such a staff a treble clef whatever its instrument, and a drum part's a percussion clef. (It had an
+    // empty one: no clef was drawn, and the key signature stood an octave lower than the notes. MuseNote RC392)
+    Object *measure = m_doc->FindDescendantByType(MEASURE);
+    for (Object *object : m_doc->GetFirstScoreDef()->FindAllDescendantsByType(STAFFDEF)) {
+        StaffDef *staffDef = vrv_cast<StaffDef *>(object);
+        assert(staffDef);
+        if (staffDef->GetFirst(CLEF)) continue;
+        Object *clef = NULL;
+        // One at the start of the staff's first measure is the staff's own: its file writes it after another staff's
+        // notes, and it was read as a change of clef
+        AttNIntegerComparison isStaff(STAFF, staffDef->GetN());
+        Object *staff = measure ? measure->FindDescendantByComparison(&isStaff, 1) : NULL;
+        for (int i = 0; staff && !clef && (i < staff->GetChildCount()); ++i) {
+            Object *layer = staff->GetChild(i);
+            if (layer->Is(LAYER) && (layer->GetChildCount() > 0) && layer->GetChild(0)->Is(CLEF)) {
+                clef = layer->DetachChild(0);
+            }
+        }
+        if (!clef) {
+            Clef *own = NewBesideSequence<Clef>(staffDef, "clef");
+            const bool isDrums = m_unpitchedKeys.contains(staffDef->GetID())
+                || m_unpitchedKeys.contains(staffDef->GetParent()->GetID());
+            own->SetShape(isDrums ? CLEFSHAPE_perc : CLEFSHAPE_G);
+            if (!isDrums) own->SetLine(2);
+            clef = own;
+        }
+        // before its key signature and its meter, as one in the part's first <attributes>
+        int index = 0;
+        for (const Object *child : staffDef->GetChildren()) {
+            if (child->Is({ KEYSIG, METERSIG, METERSIGGRP })) break;
+            ++index;
+        }
+        staffDef->InsertChild(clef, index);
+    }
 }
 
 void MusicXmlInput::CreateExpansion(Section *section)
@@ -2218,7 +2260,7 @@ short int MusicXmlInput::ReadMusicXmlPartAttributesAsStaffDef(
                 clef = child.select_node("clef[not(@number)]");
                 if (nbStaves > 1) clef.node().remove_attribute("id");
             }
-            Clef *meiClef = ConvertClef(clef.node());
+            Clef *meiClef = ConvertClef(clef.node(), staffDef, "clef");
             if (meiClef) {
                 staffDef->AddChild(meiClef);
                 // if TAB assume guitar tablature until we examine <staff-details>, if any
@@ -2804,7 +2846,7 @@ void MusicXmlInput::ReadMusicXmlAttributes(
             LogWarning("MusicXML import: clef for staff %d, which the part does not have", staffNum);
             continue;
         }
-        Clef *meiClef = ConvertClef(clef);
+        Clef *meiClef = ConvertClef(clef, staff, "clef" + std::to_string(m_clefChangeQueue.size() + 1));
         if (meiClef) {
             const bool afterBarline = clef.attribute("after-barline").as_bool();
             m_clefChangeQueue.push_back(
@@ -5969,10 +6011,21 @@ void MusicXmlInput::ReadMusicXmlTies(const pugi::xml_node &node, Layer *layer, N
     }
 }
 
-Clef *MusicXmlInput::ConvertClef(const pugi::xml_node &clef)
+Clef *MusicXmlInput::ConvertClef(const pugi::xml_node &clef, const Object *owner, const std::string &name)
 {
     pugi::xml_node clefSign = clef.child("sign");
-    if (clefSign && (std::string(clefSign.text().as_string()) != "none")) {
+    // (MusicXML 4.0: "When the none sign is used, notes should be displayed as if in treble clef": that clef, not shown.
+    // It was no clef: the notes after it stood by the clef before it. Made where 6.2.0 made none, it takes no id of the
+    // sequence: MuseNote RC473's rule)
+    if (std::string(clefSign.text().as_string()) == "none") {
+        Clef *unshown = NewBesideSequence<Clef>(owner, name);
+        unshown->SetShape(CLEFSHAPE_G);
+        unshown->SetLine(2);
+        unshown->SetVisible(BOOLEAN_false);
+        if (clef.attribute("id")) unshown->SetID(clef.attribute("id").as_string());
+        return unshown;
+    }
+    if (clefSign) {
         Clef *meiClef = new Clef();
         meiClef->SetColor(clef.attribute("color").as_string());
         meiClef->SetVisible(ConvertWordToBool(clef.attribute("print-object").as_string()));

@@ -338,8 +338,10 @@ int KeySig::GetOctave(data_ACCIDENTAL_WRITTEN accidType, data_PITCHNAME pitch, c
 
     if (accidType == ACCIDENTAL_WRITTEN_s) accidSet = 1;
 
-    int shapeLine = 0;
-    shapeLine = clef->GetShape() << 8 | clef->GetLine();
+    // A clef with no shape is a staff's with none (an MEI may name none): its notes stand where a treble clef puts them
+    // (Clef::GetClefLocOffset), and so does its key signature. (It took the alto clef's, an octave lower: MuseNote RC392)
+    const int shapeLine
+        = clef->HasShape() ? (clef->GetShape() << 8 | clef->GetLine()) : (CLEFSHAPE_G << 8 | 2);
 
     switch (shapeLine) {
         case (CLEFSHAPE_G << 8 | 1): keySet = 0; break;
