@@ -1768,7 +1768,63 @@ xsdAnyURI_List WriteOrderOfPlay(play::Sections &sections)
     return order;
 }
 
+namespace {
+
+    // The order of play of [sections] by their signs (OrderOfPlayOf). [unplayed] is the parts of endings that order never
+    // plays, once it is known: to an ending that begins with one, and to no other, the play goes back from the ending
+    // before it with no repeat sign there.
+    std::vector<size_t> FollowSigns(play::Sections &sections, const std::set<size_t> &unplayed, bool says);
+
+} // namespace
+
 std::vector<size_t> OrderOfPlayOf(play::Sections &sections, bool says)
+{
+    // MusicXML 4.0 goes back where a <repeat direction="backward"> or a jump says so, and an ending's number may name a
+    // time that "a larger dal segno or da capo repeat" brings. (The play went back for any later ending, sign or not: a
+    // second ending that is the D.S. al Fine's was played in the middle of the song, and the first one's bars twice.
+    // MuseNote RC384, from RC27's leave for files with the sign left out)
+    play::Sections bySigns = sections;
+    std::vector<size_t> order = FollowSigns(bySigns, {}, says);
+    if (order.size() > OrderOfPlay::s_maxCost) return order;
+    // What that order never plays of the endings: one it never comes to, nothing in the score brings the play to, and the
+    // sign before it is left out
+    std::set<size_t> unplayed;
+    for (size_t i = 0; i < sections.size(); ++i) {
+        if (sections[i].first.m_classId == ENDING) unplayed.insert(i);
+    }
+    for (const size_t part : order) unplayed.erase(part);
+    if (unplayed.empty()) {
+        sections = bySigns;
+        return order;
+    }
+    const std::vector<size_t> withThem = FollowSigns(sections, unplayed, false);
+    if (says) {
+        for (const size_t part : unplayed) {
+            if (std::find(withThem.begin(), withThem.end(), part) == withThem.end()) continue;
+            // (a part after the ending's first says nothing of its own)
+            if ((part > 0) && (sections[part - 1].first.m_classId == ENDING)
+                && (parseInts(sections[part - 1].first.m_endingInfo.m_number)
+                    == parseInts(sections[part].first.m_endingInfo.m_number))) {
+                continue;
+            }
+            // (a measure with no number, which MEI allows and the ABC reader writes, by its place in the score)
+            std::string where = sections[part].second.front()->GetN();
+            if (where.empty()) {
+                size_t place = 1;
+                for (size_t i = 0; i < part; ++i) place += sections[i].second.size();
+                where = StringFormat("%zu (counted: it has no number)", place);
+            }
+            LogWarning("Order of play: no repeat sign and no jump brings the play to the ending in measure %s; it is "
+                       "played after the one before it, from the start of their repeat",
+                where.c_str());
+        }
+    }
+    return withThem;
+}
+
+namespace {
+
+std::vector<size_t> FollowSigns(play::Sections &sections, const std::set<size_t> &unplayed, bool says)
 {
     // The order is gathered here and given to the expansion once, and no more of it is written than can be
     // followed. (Each reference was added to the expansion's own list, which is copied whole for every one, and
@@ -2049,17 +2105,21 @@ std::vector<size_t> OrderOfPlayOf(play::Sections &sections, bool says)
                     // ending's second time over, and the next ending was played in its place. MuseNote RC29)
                     if ((ending->second == std::prev(ending)->second) && signFollows && !hasOwnSign) continue;
                     // The play goes back for this pass only where something sends it: a repeat sign at the end of
-                    // the ending just played, or an ending further on still to be played (a file that leaves out
-                    // the sign before its next ending). Otherwise the repeat is left there, and what the endings
-                    // name after it is played after a jump back, as their last ending. (Every pass they named was
-                    // played, as if a sign sent the play back for each: a last ending "2.3." with no sign after it,
+                    // the ending just played, or an ending further on that nothing else brings it to ([unplayed]: a file
+                    // that leaves out the sign before its next ending). Otherwise the repeat is left there, and what the
+                    // endings name after it is played after a jump back, as their last ending. (Every pass they named
+                    // was played, as if a sign sent the play back for each: a last ending "2.3." with no sign after it,
                     // its third time after the D.C., was played a third time through. MuseNote RC27)
                     bool isSentBack = hasOwnSign;
                     for (auto later = ending; !isSentBack && (later != endings.end()); ++later) {
-                        for (auto part : later->second) isSentBack = isSentBack || (placeOf(part) > placeOf(played));
+                        const auto first = later->second.front();
+                        isSentBack = (placeOf(first) > placeOf(played))
+                            && unplayed.contains(std::distance(sections.begin(), first));
                     }
                     if (!isSentBack) {
                         isLeft = true;
+                        // (the play goes on from the ending just played: a Fine or a jump in one after it is not met)
+                        endIter = played;
                         break;
                     }
                     ++pass;
@@ -2195,6 +2255,8 @@ std::vector<size_t> OrderOfPlayOf(play::Sections &sections, bool says)
     }
     return order;
 }
+
+} // namespace
 
 //----------------------------------------------------------------------------
 // Static methods

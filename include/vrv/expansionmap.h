@@ -231,8 +231,9 @@ typedef std::vector<std::pair<SectionInfo, std::vector<Measure *>>> Sections;
 /**
  * The order of play of [sections]: repeats, endings in the passes their numbers name, jumps (da capo, dal segno, to
  * coda) and fine. The one rule of the engine, for every format: each part by its place in [sections], as often as it
- * is played, and no more of it than OrderOfPlay follows. Counts its visits in the parts. [says] logs a jump whose
- * target is not found.
+ * is played, and no more of it than OrderOfPlay follows. Counts its visits in the parts. The play goes back at a repeat
+ * sign or a jump alone, but for an ending that neither ever brings it to: its file leaves the sign out. [says] logs such
+ * an ending, and a jump whose target is not found.
  */
 std::vector<size_t> OrderOfPlayOf(play::Sections &sections, bool says);
 
