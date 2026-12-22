@@ -1776,10 +1776,9 @@ void BeamSpanSegment::AppendSpanningCoordinates(const Measure *measure)
     const int rightSide = bar->GetDrawingX();
     BeamElementCoord *front = m_beamElementCoordRefs.front();
     BeamElementCoord *back = m_beamElementCoordRefs.back();
-    double slope = 0.0;
-    if (m_beamElementCoordRefs.size() > 1) {
-        slope = (double)(back->m_yBeam - front->m_yBeam) / (double)(back->m_x - front->m_x);
-    }
+    // (none for one note, nor while its notes stand at one x, before the page gives them their places: there it was
+    // divided by 0, and the beam's ends cast from no number. C++ [expr.mul], [conv.fpint]. MuseNote RC304)
+    const double slope = BoundingBox::CalcSlope(Point(front->m_x, front->m_yBeam), Point(back->m_x, back->m_yBeam));
 
     // in case if beamSpan starts in current system - stretch beam to the right barline
     if ((SPANNING_START == spanningType) || (SPANNING_MIDDLE == spanningType)) {
