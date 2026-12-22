@@ -1310,8 +1310,7 @@ namespace {
             const auto end = m_ends.find(measure);
             if (end == m_ends.end()) return false;
             const auto unit = end->second.m_staffUnits.find(PrepareTimestampsFunctor::TimestampStaffN(mark, measure));
-            const data_DURATION meterUnit
-                = (unit != end->second.m_staffUnits.end()) ? unit->second : end->second.m_lastUnit;
+            const Fraction meterUnit = (unit != end->second.m_staffUnits.end()) ? unit->second : end->second.m_lastUnit;
             return (TimestampAttr::GetAlignmentDurationAt(point->GetTstamp() - 1.0, meterUnit) >= end->second.m_music);
         }
 
@@ -1370,7 +1369,7 @@ namespace {
             if (!m_end) return FUNCTOR_CONTINUE;
             const Staff *staff = vrv_cast<const Staff *>(layer->GetFirstAncestor(STAFF));
             assert(staff);
-            const data_DURATION unit = MeterSig::GetAlignmentUnit(m_params.meterSig);
+            const Fraction unit = MeterSig::GetAlignmentUnit(m_params.meterSig);
             m_end->m_staffUnits[staff->GetN()] = unit;
             m_end->m_lastUnit = unit;
             return FUNCTOR_CONTINUE;
@@ -1405,8 +1404,8 @@ namespace {
         /** A measure's: the time its music ends at, each of its staves' units at their layers' end, its last layer's */
         struct End {
             Fraction m_music;
-            std::map<int, data_DURATION> m_staffUnits;
-            data_DURATION m_lastUnit = DURATION_4;
+            std::map<int, Fraction> m_staffUnits;
+            Fraction m_lastUnit = Fraction(1, 4);
         };
 
         /**

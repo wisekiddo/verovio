@@ -742,27 +742,21 @@ Fraction LayerElement::GetAlignmentDuration(
     else if (this->Is(BEATRPT)) {
         const BeatRpt *beatRpt = vrv_cast<const BeatRpt *>(this);
         assert(beatRpt);
-        data_DURATION meterUnit = DURATION_4;
-        if (params.meterSig && params.meterSig->HasUnit()) meterUnit = params.meterSig->GetUnitAsDur();
-        return beatRpt->GetBeatRptAlignmentDuration(meterUnit);
+        return beatRpt->GetBeatRptAlignmentDuration(MeterSig::GetAlignmentUnit(params.meterSig));
     }
     else if (this->Is(TIMESTAMP_ATTR)) {
         const TimestampAttr *timestampAttr = vrv_cast<const TimestampAttr *>(this);
         assert(timestampAttr);
-        data_DURATION meterUnit = DURATION_4;
-        if (params.meterSig && params.meterSig->HasUnit()) meterUnit = params.meterSig->GetUnitAsDur();
-        return timestampAttr->GetTimestampAttrAlignmentDuration(meterUnit);
+        return timestampAttr->GetTimestampAttrAlignmentDuration(MeterSig::GetAlignmentUnit(params.meterSig));
     }
     // We align all full measure element to the current time signature, even the ones that last longer than one measure
     // If metcon is false, then the duration will remain 0 because it cannot be determined
     // (An mSpace is one of them: MEI's events that completely fill a measure are mRest, mSpace and their kin. Left
     // out, a bar of empty space was played for no time: MuseNote RC57)
     else if (params.metcon && this->Is({ HALFMRPT, MREST, MSPACE, MULTIREST, MRPT, MRPT2, MULTIRPT })) {
-        data_DURATION meterUnit = DURATION_4;
         int meterCount = 4;
-        if (params.meterSig && params.meterSig->HasUnit()) meterUnit = params.meterSig->GetUnitAsDur();
         if (params.meterSig && params.meterSig->HasCount()) meterCount = params.meterSig->GetTotalCount();
-        Fraction duration = Fraction(meterUnit) * meterCount;
+        Fraction duration = MeterSig::GetAlignmentUnit(params.meterSig) * meterCount;
         return (this->Is(HALFMRPT)) ? (duration / 2) : duration;
     }
     // This is not called with --neume-as-note since otherwise each nc has an aligner

@@ -472,7 +472,7 @@ public:
      * Setter takes a meter unit parameter.
      */
     ///@{
-    void SetInitialTstamp(data_DURATION meterUnit);
+    void SetInitialTstamp(Fraction meterUnit);
     Fraction GetInitialTstampDur() const { return m_initialTstampDur; }
     ///@}
 
@@ -684,7 +684,7 @@ public:
      * meter of its mark's staff, so one beat of staves of different units is two timestamps).
      * Creates it if not found, timed with the staff given
      */
-    TimestampAttr *GetTimestampAtTime(double time, data_DURATION filingUnit, int timingStaffN);
+    TimestampAttr *GetTimestampAtTime(double time, Fraction filingUnit, int timingStaffN);
 
     //----------//
     // Functors //

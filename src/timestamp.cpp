@@ -33,19 +33,18 @@ void TimestampAttr::Reset()
     LayerElement::Reset();
 
     m_actualDurPos = 0.0;
-    m_filingUnit = DURATION_NONE;
+    m_filingUnit = Fraction(0);
     m_timingStaffN = VRV_UNSET;
 }
 
-Fraction TimestampAttr::GetTimestampAttrAlignmentDuration(data_DURATION meterUnit) const
+Fraction TimestampAttr::GetTimestampAttrAlignmentDuration(Fraction meterUnit) const
 {
     return GetAlignmentDurationAt(m_actualDurPos, meterUnit);
 }
 
-Fraction TimestampAttr::GetAlignmentDurationAt(double pos, data_DURATION meterUnit)
+Fraction TimestampAttr::GetAlignmentDurationAt(double pos, Fraction meterUnit)
 {
-    Fraction duration(meterUnit);
-    return (duration * Fraction(pos * DUR_MAX, DUR_MAX));
+    return (meterUnit * Fraction(pos * DUR_MAX, DUR_MAX));
 }
 
 FunctorCode TimestampAttr::Accept(Functor &functor)

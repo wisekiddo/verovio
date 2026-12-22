@@ -435,7 +435,7 @@ FunctorCode AlignHorizontallyFunctor::VisitMeasure(Measure *measure)
 
 FunctorCode AlignHorizontallyFunctor::VisitMeasureEnd(Measure *measure)
 {
-    data_DURATION meterUnit = MeterSig::GetAlignmentUnit(m_currentParams.meterSig);
+    const Fraction meterUnit = MeterSig::GetAlignmentUnit(m_currentParams.meterSig);
     measure->m_measureAligner.SetInitialTstamp(meterUnit);
 
     // We also need to align the timestamps - we do it at the end since we need the *meterSig to be initialized by a

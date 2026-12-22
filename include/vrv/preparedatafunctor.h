@@ -578,7 +578,7 @@ private:
      * MuseNote RC277): after the first beat, those of its mark's staff; for a staff with no layer in the measure, the
      * measure's unit, which times its mark (AlignHorizontallyFunctor)
      */
-    std::pair<data_DURATION, int> GetFiling(const Object *object, double beat, const Measure *measure) const;
+    std::pair<Fraction, int> GetFiling(const Object *object, double beat, const Measure *measure) const;
 
 public:
     //
@@ -593,10 +593,10 @@ private:
     // unit its last layer ended with. A meterSigGrp is in its simplified meterSig's unit (an alternating one's first:
     // the alignment alternates them, and staves that share the group share each unit). An editor's focus range
     // (Doc::SetFocus) that starts after its score's scoreDef starts in a quarter: its marks are filed by beat alone.
-    std::map<int, data_DURATION> m_staffDefUnits;
-    data_DURATION m_scoreDefUnit;
-    data_DURATION m_layerUnit;
-    std::map<int, data_DURATION> m_measureUnits;
+    std::map<int, Fraction> m_staffDefUnits;
+    Fraction m_scoreDefUnit;
+    Fraction m_layerUnit;
+    std::map<int, Fraction> m_measureUnits;
 };
 
 //----------------------------------------------------------------------------

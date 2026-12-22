@@ -795,16 +795,16 @@ FunctorCode PrepareTimeSpanningFunctor::CallPseudoFunctor(Object *timeSpanningOb
 
 // MuseNote RC277: the unit of a scoreDef's or a staffDef's own meter, as ScoreDef::ReplaceDrawingValues takes it; none
 // when it has no meter
-static data_DURATION OwnMeterUnit(const ScoreDefElement *element)
+static std::optional<Fraction> OwnMeterUnit(const ScoreDefElement *element)
 {
     if (element->HasMeterSigGrpInfo()) {
         MeterSig *meterSig = element->GetMeterSigGrp()->GetSimplifiedMeterSig();
-        const data_DURATION unit = MeterSig::GetAlignmentUnit(meterSig);
+        const Fraction unit = MeterSig::GetAlignmentUnit(meterSig);
         delete meterSig;
         return unit;
     }
     if (element->HasMeterSigInfo()) return MeterSig::GetAlignmentUnit(element->GetMeterSig());
-    return DURATION_NONE;
+    return std::nullopt;
 }
 
 int PrepareTimestampsFunctor::TimestampStaffN(const Object *object, const Measure *measure)
@@ -826,8 +826,8 @@ int PrepareTimestampsFunctor::TimestampStaffN(const Object *object, const Measur
 
 PrepareTimestampsFunctor::PrepareTimestampsFunctor() : Functor()
 {
-    m_scoreDefUnit = DURATION_4;
-    m_layerUnit = DURATION_4;
+    m_scoreDefUnit = Fraction(1, 4);
+    m_layerUnit = Fraction(1, 4);
 }
 
 void PrepareTimestampsFunctor::InsertInterfaceIDPair(ClassId classID, TimeSpanningInterface *interface)
@@ -840,11 +840,11 @@ void PrepareTimestampsFunctor::InsertObjectBeatPair(Object *object, const data_M
     m_tstamps.push_back({ object, beat });
 }
 
-std::pair<data_DURATION, int> PrepareTimestampsFunctor::GetFiling(
+std::pair<Fraction, int> PrepareTimestampsFunctor::GetFiling(
     const Object *object, double beat, const Measure *measure) const
 {
     // Up to the first beat a place is the same on every staff
-    if (beat <= 1.0) return { DURATION_NONE, VRV_UNSET };
+    if (beat <= 1.0) return { Fraction(0), VRV_UNSET };
     const int staffN = TimestampStaffN(object, measure);
     const auto measureUnit = m_measureUnits.find(staffN);
     // A staff with no layer in the measure: the measure's unit, the one its last layer ended with
@@ -1031,7 +1031,7 @@ FunctorCode PrepareTimestampsFunctor::VisitScore(Score *score)
 {
     // Each score starts in its own scoreDef, which is not one of its children: the walk does not reach it
     // (ScoreDefSetCurrentFunctor::VisitScore)
-    m_scoreDefUnit = DURATION_4;
+    m_scoreDefUnit = Fraction(1, 4);
     m_staffDefUnits.clear();
     if (ScoreDef *scoreDef = score->GetScoreDef()) {
         scoreDef->Process(*this);
@@ -1042,8 +1042,8 @@ FunctorCode PrepareTimestampsFunctor::VisitScore(Score *score)
 FunctorCode PrepareTimestampsFunctor::VisitScoreDef(ScoreDef *scoreDef)
 {
     // A scoreDef's own meter is every staff's; its staffDefs come next (ScoreDef::ReplaceDrawingValues)
-    if (const data_DURATION unit = OwnMeterUnit(scoreDef); unit != DURATION_NONE) {
-        m_scoreDefUnit = unit;
+    if (const std::optional<Fraction> unit = OwnMeterUnit(scoreDef)) {
+        m_scoreDefUnit = *unit;
         m_staffDefUnits.clear();
     }
     return FUNCTOR_CONTINUE;
@@ -1051,8 +1051,8 @@ FunctorCode PrepareTimestampsFunctor::VisitScoreDef(ScoreDef *scoreDef)
 
 FunctorCode PrepareTimestampsFunctor::VisitStaffDef(StaffDef *staffDef)
 {
-    if (const data_DURATION unit = OwnMeterUnit(staffDef); unit != DURATION_NONE) {
-        m_staffDefUnits[staffDef->GetN()] = unit;
+    if (const std::optional<Fraction> unit = OwnMeterUnit(staffDef)) {
+        m_staffDefUnits[staffDef->GetN()] = *unit;
     }
     return FUNCTOR_CONTINUE;
 }

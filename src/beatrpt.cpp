@@ -54,9 +54,9 @@ void BeatRpt::Reset()
     m_scoreTimeOnset = 0;
 }
 
-Fraction BeatRpt::GetBeatRptAlignmentDuration(data_DURATION meterUnit) const
+Fraction BeatRpt::GetBeatRptAlignmentDuration(Fraction meterUnit) const
 {
-    Fraction duration(meterUnit);
+    Fraction duration = meterUnit;
     if (this->HasBeatdef()) duration = duration * Fraction(this->GetBeatdef() * DUR_MAX, DUR_MAX);
     return duration;
 }

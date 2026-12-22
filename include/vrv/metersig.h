@@ -58,18 +58,15 @@ public:
     int GetSymImplicitUnit() const;
 
     /**
-     * Return the unit (int) as data_DURATION (up to 32).
-     * Return DURATION_4 if no match.
+     * The length of a meter's beat, which the engine aligns it in, as a part of a whole note: 1 / @unit, "the beat unit,
+     * that is, the bottom number of the meter signature" (MEI 5); a quarter for a meter without a unit or for none
+     * (AlignHorizontallyFunctor). Each staff's timestamps are filed and timed in it (MuseNote RC277). (A unit was a note
+     * value, up to a thirty-second: one that is none, the 3 of 6/3, or a 64, was counted in quarters. MuseNote RC292)
      */
-    data_DURATION GetUnitAsDur() const;
-
-    /**
-     * The unit the engine aligns a meter's beats in: GetUnitAsDur()'s, a quarter for a meter without a unit or for
-     * none (AlignHorizontallyFunctor). Each staff's timestamps are filed and timed in it (MuseNote RC277).
-     */
-    static data_DURATION GetAlignmentUnit(const MeterSig *meterSig)
+    static Fraction GetAlignmentUnit(const MeterSig *meterSig)
     {
-        return (meterSig && meterSig->HasUnit()) ? meterSig->GetUnitAsDur() : DURATION_4;
+        return (meterSig && meterSig->HasUnit() && (meterSig->GetUnit() > 0)) ? Fraction(1, meterSig->GetUnit())
+                                                                              : Fraction(1, 4);
     }
 
     /** Retrieves the symbol glyph */

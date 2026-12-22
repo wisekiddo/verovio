@@ -92,7 +92,7 @@ private:
     // Indicates if we are starting a new section with restart
     bool m_sectionRestart;
     // MuseNote RC277: the meter unit each staff's layers ended with in the measure, which times its timestamps
-    std::map<int, data_DURATION> m_staffMeterUnits;
+    std::map<int, Fraction> m_staffMeterUnits;
 };
 
 //----------------------------------------------------------------------------

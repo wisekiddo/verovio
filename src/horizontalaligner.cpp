@@ -202,9 +202,9 @@ Fraction MeasureAligner::GetMaxTime() const
     return m_rightAlignment->GetTime();
 }
 
-void MeasureAligner::SetInitialTstamp(data_DURATION meterUnit)
+void MeasureAligner::SetInitialTstamp(Fraction meterUnit)
 {
-    m_initialTstampDur = Fraction(meterUnit) * -1;
+    m_initialTstampDur = meterUnit * -1;
 }
 
 void MeasureAligner::AdjustProportionally(const ArrayOfAdjustmentTuples &adjustments)
@@ -924,7 +924,7 @@ bool TimestampAligner::IsSupportedChild(ClassId classId)
     return true;
 }
 
-TimestampAttr *TimestampAligner::GetTimestampAtTime(double time, data_DURATION filingUnit, int timingStaffN)
+TimestampAttr *TimestampAligner::GetTimestampAtTime(double time, Fraction filingUnit, int timingStaffN)
 {
     int idx = -1; // the index if we reach the end.
     // We need to adjust the position since timestamp 0 to 1.0 are before 0 musical time

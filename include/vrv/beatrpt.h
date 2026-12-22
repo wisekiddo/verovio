@@ -43,7 +43,7 @@ public:
      * Returns the duration (in Fraction) for the BeatRpt.
      */
 
-    Fraction GetBeatRptAlignmentDuration(data_DURATION meterUnit) const;
+    Fraction GetBeatRptAlignmentDuration(Fraction meterUnit) const;
 
     /**
      * MIDI timing information
