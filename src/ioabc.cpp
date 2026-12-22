@@ -252,6 +252,7 @@ namespace abc {
     struct Syllable {
         std::string m_text;
         bool m_dash = false; // the word goes on
+        bool m_inWord = false; // the word began before it
         bool m_held = false; // held for the next note
         bool m_end = false; // the empty syllable that ends a hold: built after the file's tunes (MuseNote RC295)
     };
@@ -354,6 +355,7 @@ namespace abc {
         // a "_" holds, and the note after a held syllable's last "_", where its hold ends. Places in m_lineEvents, -1
         // for none (MuseNote RC295)
         int m_lyricLast = -1;
+        std::set<int> m_openWords; // the verses whose last syllable ended in a hyphen: their word goes on
         int m_holdEnd = -1;
         bool m_lastWasLyrics = false;
 
@@ -2230,6 +2232,14 @@ namespace abc {
         if (comment != std::string::npos) text.resize(comment);
         std::string syllable;
         const auto place = [&](bool hasDash) {
+            // Whether the word began with a syllable before this one, on this line or on the line of words before
+            const bool isInWord = voice.m_openWords.contains(voice.m_verse);
+            if (hasDash) {
+                voice.m_openWords.insert(voice.m_verse);
+            }
+            else {
+                voice.m_openWords.erase(voice.m_verse);
+            }
             if (voice.m_lyricAt >= voice.m_lineEvents.size()) {
                 syllable.clear();
                 return;
@@ -2241,6 +2251,7 @@ namespace abc {
                 Syllable said;
                 said.m_text = Decoded(syllable);
                 said.m_dash = hasDash;
+                said.m_inWord = isInWord;
                 event->m_syllables[voice.m_verse] = said;
                 voice.m_lyricLast = static_cast<int>(voice.m_lyricAt) - 1;
             }
@@ -3153,12 +3164,16 @@ namespace {
                 Text *text = new Text();
                 text->SetText(UTF8to32(syllable.m_text));
                 syl->AddChild(text);
+                // Its place in its word (MEI 5: the first syllable "i", the last "t", one between them "m", a word of
+                // one syllable "s"; ABC 2.1, 5.1: "-" is the "break between syllables within a word"). ("m" was written
+                // for every syllable a hyphen follows, and none for the others: MuseNote RC390)
                 if (syllable.m_dash) {
                     syl->SetCon(sylLog_CON_d);
-                    syl->SetWordpos(sylLog_WORDPOS_m);
+                    syl->SetWordpos(syllable.m_inWord ? sylLog_WORDPOS_m : sylLog_WORDPOS_i);
                 }
-                else if (syllable.m_held) {
-                    syl->SetCon(sylLog_CON_u);
+                else {
+                    if (syllable.m_held) syl->SetCon(sylLog_CON_u);
+                    syl->SetWordpos(syllable.m_inWord ? sylLog_WORDPOS_t : sylLog_WORDPOS_s);
                 }
                 verse->AddChild(syl);
                 at.m_first->AddChild(verse);
