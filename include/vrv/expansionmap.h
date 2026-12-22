@@ -368,7 +368,8 @@ public:
      * note, or a note already played. [writtenBars] is each measure's place in the score as written, taken before
      * Expand moved anything.
      * What joins notes (a tie, a glissando, a beam across bars) holds in a pass only where the play goes from its
-     * start to its end within the bars it joins: its end is that copy, else it is taken out of that pass. What spans
+     * start to its end within the bars it joins: its end is that copy, else it is taken out of that pass. (But a tie
+     * is held over a jump into a note of its pitch that the score writes an arc into: a later ending, a coda.) What spans
      * music covers the bars played from its start while the play stays within the bars it spans on the page: its end
      * is the copy the play reaches there, else the last note, chord or rest it covers before the play leaves them.
      */

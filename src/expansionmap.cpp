@@ -918,6 +918,52 @@ void ExpansionMap::FollowSpansInOrder(Object *root, const std::map<std::string, 
         }
     }
 
+    // Where the play goes from each bar as written; and the notes of each measure played that the score writes an arc
+    // into from another bar
+    std::set<std::pair<int, int>> goesOn;
+    for (int k = 1; k < count; ++k) goesOn.insert({ written[k - 1], written[k] });
+    std::map<int, std::vector<const Note *>> arcsInto;
+    std::set<std::string> seen;
+    for (const auto &[element, k] : spans) {
+        if (!element->Is(TIE)) continue;
+        const TimeSpanningInterface *tie = element->GetTimeSpanningInterface();
+        assert(tie);
+        const auto to = byId.find(WithoutHash(tie->GetEndid()));
+        if ((to == byId.end()) || !to->second.first->Is(NOTE)) continue;
+        // From another bar: its start note's; or, for a tie placed by its time (MEI 5: a tie "must have one of the
+        // attributes: startid, tstamp, tstamp.ges or tstamp.real"), its own bar, or the bar before it where it starts at
+        // the barline, before the first beat. The Humdrum reader writes the arc into a second ending so, from that
+        // ending's barline ("hanging-initial-ending"): it was held only where a note started it, and the Humdrum copy of
+        // a song struck that ending's first note again
+        bool isFromAnother = false;
+        if (tie->HasStartid()) {
+            const auto from = byId.find(WithoutHash(tie->GetStartid()));
+            if (from == byId.end()) continue;
+            isFromAnother = (written[from->second.second] != written[to->second.second]);
+        }
+        else if (tie->HasTstamp()) {
+            isFromAnother = (written[k] != written[to->second.second]) || (tie->GetTstamp() < 1.0);
+        }
+        if (!isFromAnother) continue;
+        const std::string arc = this->FirstOf(to->first);
+        if (!seen.insert(arc).second) continue;
+        for (const auto &[place, copy] : copiesOf[arc]) arcsInto[place].push_back(vrv_cast<const Note *>(copy));
+    }
+    // The one of them in the measure played at [place] that has the staff and the pitch of [note], in its layer first
+    const auto arcInto = [&arcsInto](int place, const Note *note) {
+        const Note *found = NULL;
+        for (const Note *other : arcsInto[place]) {
+            if (!other->IsUnisonWith(note) || (other->GetAncestorStaff()->GetN() != note->GetAncestorStaff()->GetN())) {
+                continue;
+            }
+            const bool isInLayer = (vrv_cast<const Layer *>(other->GetFirstAncestor(LAYER))->GetN()
+                == vrv_cast<const Layer *>(note->GetFirstAncestor(LAYER))->GetN());
+            if (isInLayer) return other;
+            if (!found) found = other;
+        }
+        return found;
+    };
+
     std::vector<Object *> outOfPass;
     for (const auto &[element, k] : spans) {
         TimeSpanningInterface *span = element->GetTimeSpanningInterface();
@@ -1002,7 +1048,21 @@ void ExpansionMap::FollowSpansInOrder(Object *root, const std::map<std::string, 
 
         // Its end is not played in this pass
         if (JoinsNotes(element)) {
-            outOfPass.push_back(element);
+            // A tie is held over the jump where the play goes on with a note of its pitch that the score writes an arc
+            // into, from the bar written before it: a later ending's first note, a coda's. So MuseScore 4.6 plays it
+            // (TieJumpPoint: the note jumped to has an incoming tie). Such an arc itself, never played from its start
+            // to its end in any pass, is no tie of the note it is written from. (The note was struck again, which the
+            // score holds: MuseNote RC387)
+            const Note *note = NULL;
+            if (element->Is(TIE) && start && start->Is(NOTE) && (last == from) && goesOn.contains({ startBar, endBar })) {
+                note = arcInto(from + 1, vrv_cast<const Note *>(start));
+            }
+            if (note) {
+                span->SetEndid("#" + note->GetID());
+            }
+            else {
+                outOfPass.push_back(element);
+            }
             continue;
         }
         // It ends on the last note, chord or rest it covers before the play leaves its bars: on its start's staff and
