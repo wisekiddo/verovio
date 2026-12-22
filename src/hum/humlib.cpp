@@ -102065,6 +102065,7 @@ bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
 
 	bool status = true; // for keeping track of problems in conversion process.
 
+	linkMarksByBeat(doc);
 	buildIdLinkMap(doc);
 	prepareBeamSpans(doc);
 	prepareGlissandos(doc);
@@ -108454,6 +108455,188 @@ void Tool_mei2hum::initialize(void) {
 	m_xmlidQ   =  getBoolean("xmlids");
 	m_appLabel =  getString("app-label");
 	m_placeQ   = !getBoolean("no-place");
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::startsInLayer -- What starts in a layer, or in a beam, a
+//    tuplet or a tremolo of one, and when: its notes, chords and rests, in
+//    quarter notes from [now], which goes on to its end.  (A grace note
+//    takes no time, and starts at none of its own.)
+//
+
+void Tool_mei2hum::startsInLayer(xml_node parent, HumNum& now, vector<pair<HumNum, xml_node>>& starts) {
+	for (xml_node node : parent.children()) {
+		string name = node.name();
+		if ((name == "beam") || (name == "bTrem")) {
+			startsInLayer(node, now, starts);
+		} else if ((name == "tuplet") || (name == "fTrem")) {
+			// (a fingered tremolo's two notes each last half of their value: parseTremolo())
+			int num = (name == "fTrem") ? 2 : node.attribute("num").as_int(1);
+			int numbase = (name == "fTrem") ? 1 : node.attribute("numbase").as_int(1);
+			HumNum factor((numbase > 0) ? numbase : 1, (num > 0) ? num : 1);
+			m_tupletfactor *= factor;
+			startsInLayer(node, now, starts);
+			m_tupletfactor /= factor;
+		} else if ((name == "note") || (name == "chord") || (name == "rest") || (name == "space") || (name == "mRest")
+				|| (name == "multiRest")) {
+			if (((name == "note") && node.attribute("grace")) || ((name == "chord") && !chordGrace(node).empty())) {
+				continue;
+			}
+			if (name != "space") {
+				starts.push_back({ now, node });
+			}
+			now += getDuration(node) QUARTER_CONVERT;
+		}
+	}
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::linkMarksByBeat -- A mark that stands on a note in Humdrum
+//    and that the score places by its beat alone, given that note: its
+//    @startid from its @tstamp, and a slur's, a glissando's or an octave
+//    line's @endid from its @tstamp2.  MEI 5 places a control event by
+//    either: @startid is "a reference to the first element in a sequence of
+//    events to which the feature applies", @tstamp "the onset time in terms
+//    of musical time, i.e., beats[.fractional beat part], as expressed in
+//    the written time signature".  A slur or an octave line that ends at no
+//    note's start ends on the last one before it.  A mark at a beat none
+//    starts at is said.  (Such a mark was looked for by its @startid, and
+//    dropped, some without a word.  MuseNote RC359.)
+//
+
+void Tool_mei2hum::linkMarksByBeat(xml_document& doc) {
+	static const set<string> lines = { "slur", "gliss", "octave" };
+	static const set<string> marks = { "fermata", "trill", "mordent", "turn", "arpeg", "fing", "slur", "gliss", "octave" };
+	auto isPlaced = [](xml_node mark) { return mark.attribute("startid") || mark.attribute("plist"); };
+	bool found = false;
+	for (pugi::xpath_node mark : doc.select_nodes("//measure/*[@tstamp]")) {
+		found = found || (marks.count(mark.node().name()) && !isPlaced(mark.node()));
+	}
+	if (!found) {
+		return;
+	}
+
+	// Each measure, with the beat of every staff's meter there (0: all of the staves with none of their own)
+	struct Bar {
+		xml_node measure;
+		map<int, int> unit;
+	};
+	vector<Bar> bars;
+	map<int, int> units;
+	pugi::xpath_node_set nodes = doc.select_nodes("//score//scoreDef | //score//staffDef | //score//measure");
+	nodes.sort();
+	for (pugi::xpath_node at : nodes) {
+		xml_node node = at.node();
+		if (strcmp(node.name(), "measure") == 0) {
+			bars.push_back({ node, units });
+			continue;
+		}
+		int unit = node.attribute("meter.unit") ? node.attribute("meter.unit").as_int()
+				: node.child("meterSig").attribute("unit").as_int();
+		if (unit < 1) {
+			continue;
+		}
+		if (strcmp(node.name(), "scoreDef") == 0) {
+			units.clear();
+			units[0] = unit;
+		} else {
+			units[node.attribute("n").as_int()] = unit;
+		}
+	}
+
+	// What starts on the staff [staff] of the bar [bar] at its beat [beat]: a note or a chord, or with [rests] a rest; or
+	// with [before], where none does, the last one before it.  In its layer [layer], or, with 0, in the first that has one
+	auto startsAt = [this, &bars](int bar, int staff, int layer, double beat, bool rests, bool before) -> xml_node {
+		xml_node measure = bars[bar].measure;
+		auto unit = bars[bar].unit.find(staff);
+		if (unit == bars[bar].unit.end()) {
+			unit = bars[bar].unit.find(0);
+		}
+		double when = (beat - 1.0) * 4.0 / ((unit != bars[bar].unit.end()) ? unit->second : 4);
+		xml_node last;
+		double lastTime = -1.0;
+		for (xml_node staffNode : measure.children("staff")) {
+			if (staffNode.attribute("n").as_int(1) != staff) {
+				continue;
+			}
+			for (xml_node layerNode : staffNode.children("layer")) {
+				if ((layer > 0) && (layerNode.attribute("n").as_int(1) != layer)) {
+					continue;
+				}
+				HumNum now = 0;
+				vector<pair<HumNum, xml_node>> starts;
+				startsInLayer(layerNode, now, starts);
+				for (auto& [time, node] : starts) {
+					bool isNote = (strcmp(node.name(), "note") == 0) || (strcmp(node.name(), "chord") == 0);
+					if (!isNote && !rests) {
+						continue;
+					}
+					if (fabs(time.getFloat() - when) < 0.001) {
+						return node;
+					}
+					if (before && (time.getFloat() < when) && (time.getFloat() > lastTime)) {
+						last = node;
+						lastTime = time.getFloat();
+					}
+				}
+			}
+		}
+		return last;
+	};
+	int made = 0;
+	auto idOf = [&made](xml_node node) {
+		string id = node.attribute("xml:id").value();
+		if (id.empty()) {
+			id = "by-beat-" + to_string(++made);
+			node.append_attribute("xml:id") = id.c_str();
+		}
+		return "#" + id;
+	};
+
+	for (int bar=0; bar<(int)bars.size(); bar++) {
+		for (xml_node mark : bars[bar].measure.children()) {
+			string name = mark.name();
+			if (!marks.count(name) || isPlaced(mark)) {
+				continue;
+			}
+			double beat = 0.0;
+			int staff = mark.attribute("staff").as_int(1);
+			int layer = mark.attribute("layer").as_int(0);
+			xml_node start;
+			if (readNumber(mark.attribute("tstamp").value(), beat)) {
+				start = startsAt(bar, staff, layer, beat, name == "fermata", false);
+			}
+			xml_node end;
+			if (lines.count(name) && !mark.attribute("endid")) {
+				// "1m+2.5": on the beat 2.5 of the next measure
+				string later = mark.attribute("tstamp2").value();
+				size_t plus = later.find("m+");
+				double count = 0.0;
+				double endBeat = 0.0;
+				if ((plus != string::npos) && readNumber(later.substr(0, plus), count)
+						&& readNumber(later.substr(plus + 2), endBeat) && (count >= 0) && (bar + count < bars.size())) {
+					end = startsAt(bar + (int)count, staff, layer, endBeat, false, name != "gliss");
+				}
+			}
+			bool whole = start && (!lines.count(name) || end || mark.attribute("endid"));
+			if (!whole) {
+				cerr << "Warning: a <" << name << "> at the beat " << mark.attribute("tstamp").value() << " of measure "
+				     << bars[bar].measure.attribute("n").value()
+				     << ", where no note of its staff starts or it ends on none, is not converted" << endl;
+				continue;
+			}
+			mark.append_attribute("startid") = idOf(start).c_str();
+			if (end) {
+				mark.append_attribute("endid") = idOf(end).c_str();
+			}
+		}
+	}
 }
 
 

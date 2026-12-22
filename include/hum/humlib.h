@@ -9384,6 +9384,8 @@ class Tool_mei2hum : public HumTool {
 		string getHumdrumPitch      (xml_node note, vector<xml_node>& children);
 		string getHumdrumRecip      (HumNum duration, int dotcount);
 		void   buildIdLinkMap       (xml_document& doc);
+		void   linkMarksByBeat      (xml_document& doc);
+		void   startsInLayer        (xml_node parent, HumNum& now, vector<pair<HumNum, xml_node>>& starts);
 		void   prepareBeamSpans     (xml_document& doc);
 		void   prepareGlissandos    (xml_document& doc);
 		void   processNodeStartLinks(string& output, xml_node node,
