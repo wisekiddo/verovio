@@ -4761,11 +4761,12 @@ class GridSide {
 		void  detachHarmony     (void);
 		HTp   getHarmony        (void);
 
+		// (one token for each **dynam column of the part: MuseNote RC428)
 		int   getDynamicsCount  (void);
-		void  setDynamics       (HTp token);
-		void  setDynamics       (const std::string& token);
-		void  detachDynamics    (void);
-		HTp   getDynamics       (void);
+		void  setDynamics       (HTp token, int column = 0);
+		void  setDynamics       (const std::string& token, int column = 0);
+		void  detachDynamics    (int column = 0);
+		HTp   getDynamics       (int column = 0);
 
 		int   getFiguredBassCount (void);
 		void  setFiguredBass      (HTp token);
@@ -4781,7 +4782,7 @@ class GridSide {
 	private:
 		HumdrumToken* m_xmlid        = NULL;
 		std::vector<HumdrumToken*> m_verses;
-		HumdrumToken* m_dynamics     = NULL;
+		std::vector<HumdrumToken*> m_dynamics;
 		HumdrumToken* m_figured_bass = NULL;
 		HumdrumToken* m_harmony      = NULL;
 		HumdrumToken* m_fingering    = NULL;
@@ -5081,7 +5082,7 @@ class HumGrid : public std::vector<GridMeasure*> {
 		bool hasXmlids                  (int partindex);
 		bool hasFiguredBass             (int partindex);
 		bool hasFingering               (int partindex, int staffindex);
-		void setDynamicsPresent         (int partindex);
+		void setDynamicsPresent         (int partindex, int columns = 1);
 		void setXmlidsPresent           (int partindex);
 		void setFiguredBassPresent      (int partindex);
 		void setFingeringPresent        (int partindex, int staffindex);
@@ -5176,7 +5177,7 @@ class HumGrid : public std::vector<GridMeasure*> {
 		std::vector<std::vector<int>> m_verseCount;
 		std::vector<int>              m_harmonyCount;
 		bool                          m_pickup;
-		std::vector<bool>             m_dynamics;
+		std::vector<int>              m_dynamics;
 		std::vector<bool>             m_xmlids;
 		std::vector<bool>             m_figured_bass;
 		std::vector<bool>             m_harmony;
@@ -9294,6 +9295,7 @@ class hairpin_info {
 		bool closedAtEnd = false;
 		string open;
 		string close;
+		int column = 0; // its staff's **dynam column (placeHairpins())
 };
 
 
@@ -9439,6 +9441,7 @@ class Tool_mei2hum : public HumTool {
 		void   parseHairpin          (xml_node hairpin, HumNum starttime);
 		void   processHairpins       (void);
 		void   processHairpin        (hairpin_info& info);
+		void   placeHairpins         (void);
 		void   writeHairpins         (void);
 		void   writeHarmsAtEnds      (void);
 		void   writeOctaves          (xml_node score);
@@ -9459,7 +9462,7 @@ class Tool_mei2hum : public HumTool {
 		vector<pair<HumNum, HumNum>> hiddenRests(const vector<HumNum>& times);
 		void       insertTempoLine   (GridMeasure* gm, HumNum timestamp, const string& token, bool atLine);
 		bool       insertLayoutBefore(GridMeasure* gm, GridSlice* anchor, int staffnum, const string& message,
-		                              bool dynamics = false);
+		                              bool dynamics = false, int column = 0);
 		string     shiftKeys         (xml_node element, bool end);
 
 		// static functions

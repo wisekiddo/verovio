@@ -10323,10 +10323,10 @@ GridSide::~GridSide(void) {
 	}
 	m_verses.resize(0);
 
-	if (m_dynamics) {
-		delete m_dynamics;
-		m_dynamics = NULL;
+	for (HumdrumToken* dynamics : m_dynamics) {
+		delete dynamics;
 	}
+	m_dynamics.clear();
 
 	if (m_harmony) {
 		delete m_harmony;
@@ -10484,18 +10484,18 @@ void GridSide::setXmlid(const string& token) {
 // GridSide::setDynamics --
 //
 
-void GridSide::setDynamics(HTp token) {
-	if (m_dynamics) {
-		delete m_dynamics;
-		m_dynamics = NULL;
+void GridSide::setDynamics(HTp token, int column) {
+	if (column >= (int)m_dynamics.size()) {
+		m_dynamics.resize(column + 1, NULL);
 	}
-	m_dynamics = token;
+	delete m_dynamics[column];
+	m_dynamics[column] = token;
 }
 
 
-void GridSide::setDynamics(const string& token) {
+void GridSide::setDynamics(const string& token, int column) {
 	HTp newtoken = new HumdrumToken(token);
-	setDynamics(newtoken);
+	setDynamics(newtoken, column);
 }
 
 
@@ -10548,8 +10548,10 @@ void GridSide::detachXmlid(void) {
 // GridSide::detachDynamics --
 //
 
-void GridSide::detachDynamics(void) {
-	m_dynamics = NULL;
+void GridSide::detachDynamics(int column) {
+	if (column < (int)m_dynamics.size()) {
+		m_dynamics[column] = NULL;
+	}
 }
 
 
@@ -10592,8 +10594,8 @@ HTp GridSide::getXmlid(void) {
 // GridSide::getDynamics --
 //
 
-HTp GridSide::getDynamics(void) {
-	return m_dynamics;
+HTp GridSide::getDynamics(int column) {
+	return (column < (int)m_dynamics.size()) ? m_dynamics[column] : NULL;
 }
 
 
@@ -10604,11 +10606,7 @@ HTp GridSide::getDynamics(void) {
 //
 
 int GridSide::getDynamicsCount(void) {
-	if (m_dynamics == NULL) {
-		return 0;
-	} else {
-		return 1;
-	}
+	return (int)m_dynamics.size();
 }
 
 
@@ -10706,8 +10704,8 @@ ostream& operator<<(ostream& output, GridSide* side) {
 
 	}
 
-	if (side->getDynamicsCount() > 0) {
-		output << "dyn:" << side->getDynamics();
+	for (int i=0; i<side->getDynamicsCount(); i++) {
+		output << "dyn:" << side->getDynamics(i);
 	}
 
 	if (side->getHarmonyCount() > 0) {
@@ -11269,11 +11267,11 @@ void GridSlice::transferSides(HumdrumLine& line, GridPart& sides,
 		line.appendToken(newtoken);
 	}
 
-	if (maxdcount > 0) {
-		HTp dynamics = sides.getDynamics();
+	for (int i=0; i<maxdcount; i++) {
+		HTp dynamics = sides.getDynamics(i);
 		if (dynamics) {
 			line.appendToken(dynamics);
-			sides.detachDynamics();
+			sides.detachDynamics(i);
 		} else {
 			newtoken = new HumdrumToken(empty);
 			line.appendToken(newtoken);
@@ -12743,10 +12741,7 @@ bool HumGrid::hasXmlids(int partindex) {
 //
 
 bool HumGrid::hasDynamics(int partindex) {
-	if ((partindex < 0) || (partindex >= (int)m_dynamics.size())) {
-		return false;
-	}
-	return m_dynamics[partindex];
+	return getDynamicsCount(partindex) > 0;
 }
 
 
@@ -12767,14 +12762,15 @@ bool HumGrid::hasFiguredBass(int partindex) {
 
 //////////////////////////////
 //
-// HumGrid::setDynamicsPresent -- Indicate that part needs a **dynam spine.
+// HumGrid::setDynamicsPresent -- Indicate that part needs a **dynam spine, or
+//    as many as [columns].
 //
 
-void HumGrid::setDynamicsPresent(int partindex) {
+void HumGrid::setDynamicsPresent(int partindex, int columns) {
 	if ((partindex < 0) || (partindex >= (int)m_dynamics.size())) {
 		return;
 	}
-	m_dynamics[partindex] = true;
+	m_dynamics[partindex] = std::max(m_dynamics[partindex], columns);
 }
 
 
@@ -15157,7 +15153,7 @@ void HumGrid::insertExInterpSides(HLp line, int part, int staff) {
 		line->appendToken(token);
 	}
 
-	if ((staff < 0) && hasDynamics(part)) {
+	for (int i=0; (staff < 0) && (i < getDynamicsCount(part)); i++) {
 		HTp token = new HumdrumToken("**dynam");
 		line->appendToken(token);
 	}
@@ -15277,7 +15273,7 @@ void HumGrid::insertSideNullInterpretations(HLp line,
 
 	if (staff < 0) {
 
-		if (hasDynamics(part)) {
+		for (int i=0; i<getDynamicsCount(part); i++) {
 			token = new HumdrumToken("*");
 			line->appendToken(token);
 		}
@@ -15328,7 +15324,7 @@ void HumGrid::insertSidePartInfo(HLp line, int part, int staff) {
 
 	if (staff < 0) {
 
-		if (hasDynamics(part)) {
+		for (int i=0; i<getDynamicsCount(part); i++) {
 			text = "*part" + to_string(part+1);
 			token = new HumdrumToken(text);
 			line->appendToken(token);
@@ -15438,7 +15434,7 @@ void HumGrid::insertSideStaffInfo(HLp line, int part, int staff,
 	// part-specific sides (no staff markers)
 	if (staffnum < 0) {
 
-		if (hasDynamics(part)) {
+		for (int i=0; i<getDynamicsCount(part); i++) {
 			token = new HumdrumToken("*");
 			line->appendToken(token);
 		}
@@ -15551,7 +15547,7 @@ void HumGrid::insertSideTerminals(HLp line, int part, int staff) {
 
 	if (staff < 0) {
 
-		if (hasDynamics(part)) {
+		for (int i=0; i<getDynamicsCount(part); i++) {
 			token = new HumdrumToken("*-");
 			line->appendToken(token);
 		}
@@ -102735,6 +102731,104 @@ void Tool_mei2hum::processHairpin(hairpin_info& info) {
 
 //////////////////////////////
 //
+// Tool_mei2hum::placeHairpins -- The line each sign at its measure's end goes
+//    on, and each hairpin's **dynam column: between its signs that column is
+//    its own.  Humdrum's **dynam: "Between the beginning and end points,
+//    continuation signifiers are encoded" (User's Guide, ch. 28).  So a
+//    hairpin over another's sign goes in the first column free for it, and a
+//    dynamic under one, with its layout, in the first where it is under none.
+//    (All went in one column, where a reader finds no end to a hairpin past a
+//    dynamic or another's sign: it was read back as "cresc.". MuseNote RC428)
+//
+
+void Tool_mei2hum::placeHairpins(void) {
+	if (m_hairpins.empty()) {
+		return;
+	}
+	// Every line's place in the score, and every measure's last
+	vector<pair<GridMeasure*, GridSlice*>> lines;
+	map<GridSlice*, int> place;
+	map<GridMeasure*, GridSlice*> last;
+	for (GridMeasure* measure : m_outdata) {
+		for (GridSlice* slice : *measure) {
+			if (slice->isDataSlice()) {
+				place[slice] = (int)lines.size();
+				lines.push_back({ measure, slice });
+				last[measure] = slice;
+			}
+		}
+	}
+	// The hairpins of each staff's columns, each as its first line and its last
+	typedef vector<pair<int, int>> Column;
+	vector<vector<Column>> staves(m_staffcount);
+	for (hairpin_info& info : m_hairpins) {
+		if (info.openedAtEnd) {
+			info.opened = last[info.gm];
+		}
+		if (info.closedIn && info.closedAtEnd) {
+			info.closed = last[info.closedIn];
+		}
+		if (info.opened == NULL) {
+			continue;
+		}
+		int from = place.at(info.opened);
+		int to = (info.closedIn && info.closed) ? std::max(from, place.at(info.closed)) : from;
+		vector<Column>& columns = staves.at(info.staffnum - 1);
+		auto isFree = [from, to](const Column& column) {
+			return none_of(column.begin(), column.end(), [from, to](const pair<int, int>& other) {
+				return (from < other.second) && (other.first < to);
+			});
+		};
+		auto found = find_if(columns.begin(), columns.end(), isFree);
+		info.column = (int)(found - columns.begin());
+		if (found == columns.end()) {
+			columns.push_back({});
+		}
+		columns[info.column].push_back({ from, to });
+	}
+	// The dynamics under the hairpins of the first column, where each was put
+	auto move = [](GridPart* part, int column) {
+		HTp token = part->getDynamics();
+		part->detachDynamics();
+		part->setDynamics(token, column);
+	};
+	for (int staff=0; staff<m_staffcount; staff++) {
+		vector<Column>& columns = staves[staff];
+		const Column first = columns.empty() ? Column() : columns[0];
+		for (const pair<int, int>& hairpin : first) {
+			for (int i=hairpin.first+1; i<hairpin.second; i++) {
+				auto [measure, slice] = lines[i];
+				HTp dynamic = slice->at(staff)->getDynamics();
+				if (!dynamic || dynamic->isNull()) {
+					continue;
+				}
+				int column = 1;
+				auto isOver = [i](const pair<int, int>& other) { return (other.first < i) && (i < other.second); };
+				while ((column < (int)columns.size()) && any_of(columns[column].begin(), columns[column].end(), isOver)) {
+					column++;
+				}
+				if (column == (int)columns.size()) {
+					columns.push_back({});
+				}
+				move(slice->at(staff), column);
+				m_outdata.setDynamicsPresent(staff, column + 1);
+				// and the layout lines before it that say where it is drawn
+				auto it = find(measure->begin(), measure->end(), slice);
+				while ((it != measure->begin()) && (*--it)->isLayoutSlice()) {
+					HTp layout = (*it)->at(staff)->getDynamics();
+					if (layout && (layout->compare(0, 7, "!LO:DY:") == 0)) {
+						move((*it)->at(staff), column);
+					}
+				}
+			}
+		}
+	}
+}
+
+
+
+//////////////////////////////
+//
 // Tool_mei2hum::writeHairpins -- Each hairpin's signs, on the lines
 //    processHairpin() found for them, once every line is made: a sign at
 //    its measure's end on that measure's last line, which the voices that
@@ -102754,15 +102848,7 @@ void Tool_mei2hum::processHairpin(hairpin_info& info) {
 //
 
 void Tool_mei2hum::writeHairpins(void) {
-	auto lastLine = [](GridMeasure* measure) -> GridSlice* {
-		GridSlice* line = NULL;
-		for (GridSlice* slice : *measure) {
-			if (slice->isDataSlice()) {
-				line = slice;
-			}
-		}
-		return line;
-	};
+	placeHairpins();
 	for (hairpin_info& info : m_hairpins) {
 		// Where its start and its end are drawn away from their times, on
 		// layout lines of its staff's dynamics, which a reader gives to its
@@ -102773,32 +102859,33 @@ void Tool_mei2hum::writeHairpins(void) {
 		string startShift = shiftKeys(info.hairpin, false);
 		string endShift = shiftKeys(info.hairpin, true);
 		auto drawnAway = [&](GridMeasure* measure, GridSlice* line, const string& shift) {
-			if (!shift.empty() && !insertLayoutBefore(measure, line, info.staffnum, "!LO:HP:" + shift, true)) {
+			if (!shift.empty()
+					&& !insertLayoutBefore(measure, line, info.staffnum, "!LO:HP:" + shift, true, info.column)) {
 				cerr << "Warning: where a hairpin is drawn is not converted" << CURRLOC << endl;
 			}
 		};
-		GridSlice* opened = info.openedAtEnd ? lastLine(info.gm) : info.opened;
+		GridSlice* opened = info.opened;
 		if (opened) {
 			GridPart* part = opened->at(info.staffnum-1);
-			HTp there = part->getDynamics();
-			part->setDynamics(there ? (string)*there + " " + info.open : info.open);
-			m_outdata.setDynamicsPresent(info.staffnum-1);
+			HTp there = part->getDynamics(info.column);
+			part->setDynamics(there ? (string)*there + " " + info.open : info.open, info.column);
+			m_outdata.setDynamicsPresent(info.staffnum-1, info.column + 1);
 		}
 		if (info.closedIn == NULL) {
 			continue;
 		}
-		GridSlice* closed = info.closedAtEnd ? lastLine(info.closedIn) : info.closed;
+		GridSlice* closed = info.closed;
 		if (closed) {
 			GridPart* part = closed->at(info.staffnum-1);
-			HTp there = part->getDynamics();
+			HTp there = part->getDynamics(info.column);
 			if (there == NULL) {
-				part->setDynamics(info.close);
+				part->setDynamics(info.close, info.column);
 			} else if (closed == opened) {
-				part->setDynamics((string)*there + " " + info.close);
+				part->setDynamics((string)*there + " " + info.close, info.column);
 			} else {
-				part->setDynamics(info.close + " " + (string)*there);
+				part->setDynamics(info.close + " " + (string)*there, info.column);
 			}
-			m_outdata.setDynamicsPresent(info.staffnum-1);
+			m_outdata.setDynamicsPresent(info.staffnum-1, info.column + 1);
 		}
 		if (opened && (closed == opened)) {
 			drawnAway(info.gm, opened, startShift + ((startShift.empty() || endShift.empty()) ? "" : ":") + endShift);
@@ -108813,12 +108900,12 @@ void Tool_mei2hum::parseDir(xml_node dir, HumNum starttime) {
 //    in it is free, or a line of its own.  False when [anchor] is not one of
 //    the measure's lines.  (It was parseDir()'s own: a tempo's text needs it
 //    too, MuseNote RC308.)  With [dynamics], in the staff's dynamics, where a
-//    reader gives it to the dynamic or the hairpin sign of [anchor]
-//    (shiftKeys(), MuseNote RC425).
+//    reader gives it to the dynamic or the hairpin sign of [anchor] in that
+//    [column] (shiftKeys(), MuseNote RC425).
 //
 
 bool Tool_mei2hum::insertLayoutBefore(GridMeasure* gm, GridSlice* anchor, int staffnum, const string& message,
-		bool dynamics) {
+		bool dynamics, int column) {
 	for (auto gsit = gm->begin(); gsit != gm->end(); gsit++) {
 		if (*gsit != anchor) {
 			continue;
@@ -108835,9 +108922,9 @@ bool Tool_mei2hum::insertLayoutBefore(GridMeasure* gm, GridSlice* anchor, int st
 		auto previous = *previousit;
 		if (previous->isLayoutSlice() && dynamics) {
 			GridPart* part = previous->at(staffnum-1);
-			HTp tok = part->getDynamics();
+			HTp tok = part->getDynamics(column);
 			if (tok == NULL) {
-				part->setDynamics(message);
+				part->setDynamics(message, column);
 				return true;
 			} else if (tok->isNull()) {
 				tok->setText(message);
@@ -108862,7 +108949,7 @@ bool Tool_mei2hum::insertLayoutBefore(GridMeasure* gm, GridSlice* anchor, int st
 		// and that line had too few fields.)
 		GridSlice* ngs = new GridSlice(gm, anchor->getTimestamp(), SliceType::Layouts, m_staffcount);
 		if (dynamics) {
-			ngs->at(staffnum-1)->setDynamics(message);
+			ngs->at(staffnum-1)->setDynamics(message, column);
 		} else {
 			ngs->addToken(message, staffnum - 1, 0, 0);
 		}
