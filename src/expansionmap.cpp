@@ -1783,8 +1783,12 @@ std::vector<size_t> OrderOfPlayOf(play::Sections &sections, bool says)
     // whether the jump the play came back by plays the repeats again (MuseNote RC75), and the one [sent] says
     bool repeatsAfterJump = false;
     bool sentRepeats = false;
-    // the parts whose D.C. or D.S. the endings' loop has taken (each is taken once: MuseNote RC74)
+    // the parts whose D.C. or D.S. the endings' loop has taken (each is taken once: MuseNote RC74), but for one that is its
+    // ending's way back, taken once for each time the ending is played: the endings a jump sent the play back from before
+    // the last of them, by their first part, with the number of the one it left and the pass that was, until the play
+    // comes to them again (MuseNote RC396)
     std::set<const play::SectionInfo *> jumped;
+    std::map<const play::SectionInfo *, std::optional<std::pair<int, int>>> sentBackFrom;
     auto iter = sections.begin();
     auto rptIter = iter;
     auto secIter = iter;
@@ -1964,7 +1968,22 @@ std::vector<size_t> OrderOfPlayOf(play::Sections &sections, bool says)
             // was read on a plain repeat alone. MuseNote RC38)
             bool isTakenAfterJump = false;
             for (auto part : group) isTakenAfterJump = isTakenAfterJump || part->first.m_repeatInfo.m_afterJump;
-            const bool isAfterJump = jumpBack && !isTakenAfterJump && !repeatsAfterJump;
+            // Endings that a D.C. or D.S. in one of them sent the play back from go on with the next time they name: an
+            // ending's number "indicates which times the ending is played", and "can also indicate whether an ending is
+            // played during a larger dal segno or da capo repeat" (MusicXML 4.0). (The last of them was played, as after
+            // any jump: of "1. D.C.", "2. D.C." and "3." the second never was, and "1, 2. D.C." was played twice in a row
+            // before its D.C. was taken, not once after it. MuseNote RC396) Once they are over, a later jump leaves the
+            // last of them, whether or not it plays the repeats again: their ways back have been taken
+            const int lastNumber = endings.empty() ? 0 : endings.rbegin()->first;
+            const auto leftAt = sentBackFrom.find(&begIter->first);
+            const bool isNextTime = (leftAt != sentBackFrom.end()) && leftAt->second;
+            if (isNextTime) {
+                endings.erase(endings.begin(), endings.upper_bound(leftAt->second->first));
+                pass = leftAt->second->second + 1;
+                leftAt->second.reset();
+            }
+            const bool isOver = !isNextTime && (leftAt != sentBackFrom.end());
+            const bool isAfterJump = isOver || (!isNextTime && jumpBack && !isTakenAfterJump && !repeatsAfterJump);
 
             // when jumping back, keep only last ending: the last of its repeat. That one may stand further on, after
             // plain bars: an ending whose numbers go on from these (a "2" after this "1"). Then none of these is
@@ -2015,6 +2034,7 @@ std::vector<size_t> OrderOfPlayOf(play::Sections &sections, bool says)
                 return (right == BARRENDITION_rptend) || (right == BARRENDITION_rptboth);
             };
             bool isLeft = false; // the repeat left at an ending that nothing sends back from
+            std::pair<int, int> playing{ 0, 0 }; // the number of the ending being played, and its pass
             // the map is automatically sorted by key (ending number), so just add them to expansion in the same order
             // skip section first time because it was already added in the SECTION block
             for (auto ending = endings.begin(); goesOn() && (ending != endings.end()); ++ending) {
@@ -2049,6 +2069,7 @@ std::vector<size_t> OrderOfPlayOf(play::Sections &sections, bool says)
                     }
                 }
                 const auto &parts = ending->second;
+                if (goesOn()) playing = { ending->first, pass };
                 std::optional<size_t> innerStart;
                 for (size_t k = 0; goesOn() && (k < parts.size()); ++k) {
                     if ((parts[k] != begIter) && parts[k]->first.m_repeatStart) innerStart = k;
@@ -2069,12 +2090,15 @@ std::vector<size_t> OrderOfPlayOf(play::Sections &sections, bool says)
                 // was read, after all of them: a D.S. in a first ending was dropped, and the play went back to the
                 // repeat's start as if the endings were a repeat. Where the ending has a sign of its own, the repeat
                 // comes first, as at any bar that ends a repeat: owner's choice, MuseScore's practice. MuseNote RC74)
+                // It is that each time the ending is played, while these endings name a time after it (MuseNote RC396)
+                const bool isWayBack = (ending->first < lastNumber)
+                    && (!signAtEnd(parts.back()) || innerClosers.contains(&parts.back()->first));
                 for (auto part : parts) {
-                    if (!goesOn() || signAtEnd(part) || jumped.contains(&part->first)) continue;
+                    if (!goesOn() || signAtEnd(part) || (!isWayBack && jumped.contains(&part->first))) continue;
                     const std::list<int> numbers = parseInts(part->first.m_endingInfo.m_number);
                     const int lastPass
                         = numbers.empty() ? ending->first : *std::max_element(numbers.begin(), numbers.end());
-                    if (ending->first < lastPass) continue;
+                    if (!isWayBack && (ending->first < lastPass)) continue;
                     for (const play::JumpInfo &jump : part->first.m_jumps) {
                         if (jump.m_timesGiven || (jump.m_jump == play::JumpInfo::TOCODA)) continue;
                         if (const auto target = targetOf(jump)) {
@@ -2132,6 +2156,8 @@ std::vector<size_t> OrderOfPlayOf(play::Sections &sections, bool says)
                     }
                 }
             }
+
+            if (sent && sent->second && (playing.first < lastNumber)) sentBackFrom[&begIter->first] = playing;
 
             // set the repetition to the (latest) nested one (not one the ending closed itself)
             if (rptNestedIter && !nestedClosed) {
