@@ -662,7 +662,9 @@ protected:
     void embedTieInformation(Note *note, const std::string &token);
     void splitSyllableBySpaces(std::vector<std::string> &vtext, char spacer = ' ');
     void addDefaultTempo(ScoreDef *scoreDef);
-    int getChordNoteCount(hum::HTp token);
+    int getChordNoteCount(hum::HTp token, int staffindex);
+    bool isPitchBelowOctaves(const std::string &note, int staffindex) const;
+    void sayPitchBelowOctaves(const std::string &note, hum::HTp token) const;
     bool isLeftmostSystemArpeggio(hum::HTp token);
     bool isLeftmostStaffArpeggio(hum::HTp token);
     std::vector<hum::HTp> getSystemArpeggioTokens(hum::HTp token);

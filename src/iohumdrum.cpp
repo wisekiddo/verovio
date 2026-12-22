@@ -14558,9 +14558,21 @@ bool HumdrumInput::fillContentsOfLayer(int track, int startline, int endline, in
             continue;
         }
 
+        // A note below octave 0, which MEI cannot hold, is left out, with its time kept: a <space>, "a placeholder used to
+        // fill an incomplete measure" (MEI 5). A grace note has no time to keep (MuseNote RC340)
+        const bool isLeftOut = !token->isRest() && token->isNote()
+            && (token->isChord() ? (getChordNoteCount(token, staffindex) < 1) : isPitchBelowOctaves(*token, staffindex));
+        if (isLeftOut) {
+            sayPitchBelowOctaves(*token, token);
+        }
+        if (isLeftOut && token->isGrace()) {
+            handleGroupEnds(tgs.at(i), elements, pointers);
+            continue;
+        }
+
         // conversion of **kern data to MEI:
         if (token->isChord()) {
-            int chordnotecount = getChordNoteCount(token);
+            int chordnotecount = getChordNoteCount(token, staffindex);
             if (chordnotecount < 1) {
                 // invalid chord, so put a space in its place.
                 if (m_signifiers.irest_color.empty() && m_signifiers.space_color.empty()) {
@@ -14812,7 +14824,7 @@ bool HumdrumInput::fillContentsOfLayer(int track, int startline, int endline, in
                 }
             }
         }
-        else if (!token->isNote()) {
+        else if (!token->isNote() || isLeftOut) {
 
             // this is probably a **recip value without note or rest information
             // so print it as a space (invisible rest).
@@ -26005,7 +26017,7 @@ hum::HTp HumdrumInput::getPreviousDataToken(hum::HTp token)
 //    removing invalid null chord notes and rests.
 //
 
-int HumdrumInput::getChordNoteCount(hum::HTp token)
+int HumdrumInput::getChordNoteCount(hum::HTp token, int staffindex)
 {
     int scount = token->getSubtokenCount();
     bool isnote = false;
@@ -26027,11 +26039,35 @@ int HumdrumInput::getChordNoteCount(hum::HTp token)
                 break;
             }
         }
-        if (isnote) {
+        if (isnote && !isPitchBelowOctaves(tstring, staffindex)) {
             count++;
         }
     }
     return count;
+}
+
+//////////////////////////////
+//
+// HumdrumInput::isPitchBelowOctaves -- Whether [note]'s pitch, moved by its staff's transposition, is below octave 0,
+//    the lowest MEI can write (data.OCTAVE: 0 to 9). **kern spells any octave ("successive octaves are designated by
+//    letter repetition": CCCCC is the C below octave 0). Such a note was given no name, or another pitch's (MuseNote
+//    RC340). One above octave 9 keeps its pitch, which the engine reads back and draws.
+//
+
+bool HumdrumInput::isPitchBelowOctaves(const std::string &note, int staffindex) const
+{
+    const int octave = hum::Convert::kernToOctaveNumber(note);
+    const int pitchClass = hum::Convert::kernToBase40PC(note);
+    if ((octave < -100) || (pitchClass < 0)) {
+        return false; // no pitch
+    }
+    return (40 * octave + pitchClass + m_transpose[staffindex]) < 0;
+}
+
+void HumdrumInput::sayPitchBelowOctaves(const std::string &note, hum::HTp token) const
+{
+    LogWarning("Humdrum import: the pitch of %s, at line %d, is below octave 0, the lowest MEI can write: it is left out",
+        note.c_str(), token->getLineNumber());
 }
 
 //////////////////////////////
@@ -26100,6 +26136,12 @@ void HumdrumInput::convertChord(Chord *chord, hum::HTp token, int staffindex)
         if (isrecip && !isnote) {
             // <space> not allowed in <chord>
             // (but chords are allowed in <space>es somehow...)
+            continue;
+        }
+
+        // a tone below octave 0 is left out of its chord
+        if (isnote && isPitchBelowOctaves(tstring, staffindex)) {
+            sayPitchBelowOctaves(tstring, token);
             continue;
         }
 

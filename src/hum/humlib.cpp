@@ -2862,9 +2862,13 @@ int Convert::kernToBase12(const string& kerndata) {
 //
 
 string Convert::base40ToKern(int b40) {
-	int octave     = b40 / 40;
-	int accidental = Convert::base40ToAccidental(b40);
-	int diatonic   = Convert::base40ToDiatonic(b40) % 7;
+	// (The octave of a pitch below octave 0 too, -1 for the C below C0: it was
+	// taken toward 0, and the pitch spelled as an A of octave 0.  MuseNote
+	// RC340)
+	int octave     = (b40 >= 0) ? b40 / 40 : -((39 - b40) / 40);
+	int chroma     = b40 - 40 * octave;
+	int accidental = Convert::base40ToAccidental(chroma);
+	int diatonic   = Convert::base40ToDiatonic(chroma) % 7;
 	char base = 'a';
 	switch (diatonic) {
 		case 0: base = 'c'; break;
