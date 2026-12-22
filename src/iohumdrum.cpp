@@ -18045,6 +18045,27 @@ static void readHairpinShifts(Hairpin *hairpin, hum::HTp opener, hum::HTp closer
 
 //////////////////////////////
 //
+// findMmToken -- The *MM# token before or at the input token, but before any data (NULL if there is none).
+//
+
+static hum::HTp findMmToken(hum::HTp token)
+{
+    hum::HumRegex hre;
+    hum::HTp current = token;
+    if (current && current->isData()) {
+        current = current->getPreviousToken();
+    }
+    while (current && !current->isData()) {
+        if (current->isInterpretation() && hre.search(current, "^\\*MM(\\d+\\.?\\d*)")) {
+            return current;
+        }
+        current = current->getPreviousToken();
+    }
+    return NULL;
+}
+
+//////////////////////////////
+//
 // HumdrumInput::processLinkedDirection --
 //
 
@@ -18357,10 +18378,13 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
     double midibpm = 0.0;
     if (tempoQ) {
         midibpm = getMmTempo(token, true);
-        if (midibpm == 0) {
+        if ((midibpm == 0) && findMmToken(token)) {
             // this is a redundant tempo message, so ignore (event as text dir).
             return;
         }
+        // (One with no *MM before it is a tempo in words alone, as "Moderato": *MM is a speed, "always given in
+        // quarter-durations per minute" (Humdrum User's Guide, ch. 6), and MEI 5's <tempo> is "Text and symbols
+        // descriptive of tempo, mood, or style", its @mm optional. It was taken for a redundant one: MuseNote RC358)
     }
 
     if (tempoQ) {
@@ -18703,25 +18727,12 @@ void HumdrumInput::processLinkedDirection(int index, hum::HTp token, int staffin
 
 double HumdrumInput::getMmTempo(hum::HTp token, bool checklast)
 {
+    hum::HTp tempo = findMmToken(token);
+    if (!tempo || !isLastStaffTempo(tempo)) {
+        return 0.0;
+    }
     hum::HumRegex hre;
-    hum::HTp current = token;
-    if (current && current->isData()) {
-        current = current->getPreviousToken();
-    }
-    while (current && !current->isData()) {
-        if (current->isInterpretation()) {
-            if (hre.search(current, "^\\*MM(\\d+\\.?\\d*)")) {
-                bool islast = isLastStaffTempo(current);
-                if (!islast) {
-                    return 0.0;
-                }
-                double tempo = hre.getMatchDouble(1);
-                return tempo;
-            }
-        }
-        current = current->getPreviousToken();
-    }
-    return 0.0;
+    return hre.search(tempo, "^\\*MM(\\d+\\.?\\d*)") ? hre.getMatchDouble(1) : 0.0;
 }
 
 //////////////////////////////

@@ -104567,8 +104567,8 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 	if (!m_pendingTempo.empty()) {
 		insertTempoLine(gm, starttime QUARTER_CONVERT, m_pendingTempo, false);
 		m_pendingTempo.clear();
-		pendingTempoText.swap(m_pendingTempoText);
 	}
+	pendingTempoText.swap(m_pendingTempoText);
 
 	vector<HumNum> durations;
 
@@ -109358,17 +109358,19 @@ void Tool_mei2hum::parseTempo(xml_node tempo, HumNum starttime) {
 		message += "tempo:t=" + text;
 	}
 
-	if (!found) {
+	if (!found && message.empty()) {
 		// no tempo to set
-		if (!message.empty()) {
-			cerr << "Warning: the words of a tempo with no speed are not converted: " << text << CURRLOC << endl;
-		}
 		return;
 	}
 
-	stringstream stok;
-	stok << "*MM" << value;
-	string token = stok.str();
+	// (A tempo in words with no speed, as "Moderato", is its layout line
+	// alone: *MM is a speed.  It was left out.  MuseNote RC358.)
+	string token;
+	if (found) {
+		stringstream stok;
+		stok << "*MM" << value;
+		token = stok.str();
+	}
 
 	// At its time: before the line of the notes and rests that start
 	// there, or before a line of its own (sliceAtTime()).  With no time, or
@@ -109401,13 +109403,17 @@ void Tool_mei2hum::parseTempo(xml_node tempo, HumNum starttime) {
 			m_pendingTempoStaff = staffnum;
 			return;
 		}
-		insertTempoLine(gm, line->getTimestamp(), token, true);
+		if (found) {
+			insertTempoLine(gm, line->getTimestamp(), token, true);
+		}
 	} else {
 		// In the grid's time, as every other token is.  (The measure's own
 		// start was used unconverted: a tempo mark anywhere but at the very
 		// start of the score was filed a long way before its measure, and the
 		// notes around it were overwritten.)
-		insertTempoLine(gm, starttime QUARTER_CONVERT, token, false);
+		if (found) {
+			insertTempoLine(gm, starttime QUARTER_CONVERT, token, false);
+		}
 		line = sliceAtTime(gm, staffnum - 1, 0);
 	}
 	if (!message.empty() && ((line == NULL) || !insertLayoutBefore(gm, line, staffnum, message))) {
