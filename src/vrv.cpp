@@ -364,11 +364,19 @@ std::u32string UTF8to32(const std::string &in)
 // The white space at the start and at the end of an element's text is taken off when it is how the file is laid out: a
 // run with a line break in it. A run on one line is text, as the writer wrote it ("<rend> CODA</rend>" after another
 // run): it was taken off too, and a text that went out to MEI and came back ran into the one before it.
+// White space is XML's (1.0, 2.3: "S ::= (#x20 | #x9 | #xD | #xA)+"), which a file is laid out with. (It was the locale's:
+// where that counts a no-break space, U+00A0, one written as text was taken off with the layout, and where it was all of
+// the text, the element that would hold it was not made and every id after it moved. MuseNote RC365)
+static bool IsXmlSpace(char32_t c)
+{
+    return (c == U' ') || (c == U'\t') || (c == U'\r') || (c == U'\n');
+}
+
 std::u32string LeftTrimLaidOut(std::u32string str)
 {
     std::u32string::size_type pos = 0;
     bool lineBreak = false;
-    while (pos < str.size() && iswspace(str[pos])) {
+    while (pos < str.size() && IsXmlSpace(str[pos])) {
         lineBreak = lineBreak || (str[pos] == U'\n') || (str[pos] == U'\r');
         pos++;
     }
@@ -380,7 +388,7 @@ std::u32string RightTrimLaidOut(std::u32string str)
 {
     std::u32string::size_type pos = str.size();
     bool lineBreak = false;
-    while (pos > 0 && iswspace(str[pos - 1])) {
+    while (pos > 0 && IsXmlSpace(str[pos - 1])) {
         lineBreak = lineBreak || (str[pos - 1] == U'\n') || (str[pos - 1] == U'\r');
         pos--;
     }
