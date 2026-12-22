@@ -2130,66 +2130,80 @@ std::vector<size_t> FollowSigns(play::Sections &sections, const std::set<size_t>
                 }
                 const auto &parts = ending->second;
                 if (goesOn()) playing = { ending->first, pass };
-                std::optional<size_t> innerStart;
-                for (size_t k = 0; goesOn() && (k < parts.size()); ++k) {
-                    if ((parts[k] != begIter) && parts[k]->first.m_repeatStart) innerStart = k;
-                    add(parts[k]);
-                    if (!innerStart || !signAtEnd(parts[k])) continue;
-                    // the ending's own repeat: its bars again, up to its times
-                    const int times = std::max(2, parts[k]->first.m_repeatInfo.m_times);
-                    for (int time = 1; goesOn() && (time < times); ++time) {
-                        for (size_t j = *innerStart; goesOn() && (j <= k); ++j) add(parts[j]);
-                    }
-                    closedInside.insert(&parts[k]->first);
-                    if (rptNestedIter && (*rptNestedIter == parts[*innerStart])) nestedClosed = true;
-                    innerStart.reset();
-                }
-                // A D.C. or D.S. in an ending that names no times is taken the last time the ending is played, and
-                // where the ending has no repeat sign of its own the jump is the ending's way back: the play goes
-                // where the jump sends it, not round again by the endings. (Only the jump of the endings' last part
-                // was read, after all of them: a D.S. in a first ending was dropped, and the play went back to the
-                // repeat's start as if the endings were a repeat. Where the ending has a sign of its own, the repeat
-                // comes first, as at any bar that ends a repeat: owner's choice, MuseScore's practice. MuseNote RC74)
-                // It is that each time the ending is played, while these endings name a time after it (MuseNote RC396)
+                // A D.C. or D.S. in an ending that names no times is taken the last time the ending is played, and where
+                // the ending has no repeat sign of its own the jump is the ending's way back: the play goes where the jump
+                // sends it, not round again by the endings. (Only the jump of the endings' last part was read, after all of
+                // them: a D.S. in a first ending was dropped, and the play went back to the repeat's start as if the
+                // endings were a repeat. Where the ending has a sign of its own, the repeat comes first, as at any bar that
+                // ends a repeat: owner's choice, MuseScore's practice. MuseNote RC74) It is that each time the ending is
+                // played, while these endings name a time after it (MuseNote RC396)
                 const bool isWayBack = (ending->first < lastNumber)
                     && (!signAtEnd(parts.back()) || innerClosers.contains(&parts.back()->first));
-                for (auto part : parts) {
-                    if (!goesOn() || signAtEnd(part) || (!isWayBack && jumped.contains(&part->first))) continue;
-                    const std::list<int> numbers = parseInts(part->first.m_endingInfo.m_number);
-                    const int lastPass
-                        = numbers.empty() ? ending->first : *std::max_element(numbers.begin(), numbers.end());
-                    if (!isWayBack && (ending->first < lastPass)) continue;
-                    for (const play::JumpInfo &jump : part->first.m_jumps) {
-                        if (jump.m_timesGiven || (jump.m_jump == play::JumpInfo::TOCODA)) continue;
-                        if (const auto target = targetOf(jump)) {
-                            sent = { *target, true };
-                            sentRepeats = jump.m_playRepeats;
-                            jumped.insert(&part->first);
-                            break;
+                std::optional<size_t> innerStart;
+                std::vector<decltype(iter)> met; // the parts whose signs the play has come to
+                for (size_t k = 0; goesOn() && !isFinished && (k < parts.size()); ++k) {
+                    const auto part = parts[k];
+                    if ((part != begIter) && part->first.m_repeatStart) innerStart = k;
+                    add(part);
+                    if (innerStart && signAtEnd(part)) {
+                        // the ending's own repeat: its bars again, up to its times
+                        const int times = std::max(2, part->first.m_repeatInfo.m_times);
+                        for (int time = 1; goesOn() && (time < times); ++time) {
+                            for (size_t j = *innerStart; goesOn() && (j <= k); ++j) add(parts[j]);
                         }
+                        closedInside.insert(&part->first);
+                        if (rptNestedIter && (*rptNestedIter == parts[*innerStart])) nestedClosed = true;
+                        innerStart.reset();
                     }
-                }
-                if (jumpBack && goesOn()) {
-                    for (auto part : ending->second) {
+                    // What sends the play on or ends it at this part's end does so there, and the ending's parts after it
+                    // are not played then: MusicXML 4.0's <sound> dalsegno is "the starting point for a backward jump",
+                    // tocoda the one for a forward jump, and fine "follows the final note or rest". (Every part was
+                    // played before any of their signs was looked at: the bars after a Fine in an ending were played
+                    // again after the jump, and those after a D.S. there before it. MuseNote RC394.) But where nothing
+                    // else plays the ending's bars after it ([unplayed]), its file wrote the sign ahead of the ending's
+                    // end, where it is met: "Fine" over the first of two last bars, "D.C. al Coda" over the line
+                    met.push_back(part);
+                    if (std::any_of(parts.begin() + k + 1, parts.end(), [&](decltype(iter) later) {
+                            return unplayed.contains(std::distance(sections.begin(), later));
+                        })) {
+                        continue;
+                    }
+                    for (auto with : met) {
+                        if (!goesOn() || isFinished) break;
+                        const std::list<int> numbers = parseInts(with->first.m_endingInfo.m_number);
+                        const bool isLastPass = numbers.empty()
+                            || (ending->first >= *std::max_element(numbers.begin(), numbers.end()));
+                        if (!signAtEnd(with) && (isWayBack || (isLastPass && !jumped.contains(&with->first)))) {
+                            for (const play::JumpInfo &jump : with->first.m_jumps) {
+                                if (jump.m_timesGiven || (jump.m_jump == play::JumpInfo::TOCODA)) continue;
+                                if (const auto target = targetOf(jump)) {
+                                    sent = { *target, true };
+                                    sentRepeats = jump.m_playRepeats;
+                                    jumped.insert(&with->first);
+                                    break;
+                                }
+                            }
+                        }
+                        if (!jumpBack || !goesOn()) continue;
                         bool playedLater = false;
                         for (auto later = std::next(ending); later != endings.end(); ++later) {
                             playedLater = playedLater
-                                || (std::find(later->second.begin(), later->second.end(), part) != later->second.end());
+                                || (std::find(later->second.begin(), later->second.end(), with) != later->second.end());
                         }
                         if (playedLater) continue;
-                        isFinished = part->first.m_fineInfo.m_fine;
+                        isFinished = with->first.m_fineInfo.m_fine;
                         // (so a To Coda the jump goes on by: one that names its times is taken by them, in add)
-                        for (const play::JumpInfo &jump : part->first.m_jumps) {
+                        for (const play::JumpInfo &jump : with->first.m_jumps) {
                             if (isFinished || jump.m_timesGiven || (jump.m_jump != play::JumpInfo::TOCODA)) continue;
                             if (const auto target = targetOf(jump)) {
                                 sent = { *target, false };
                                 break;
                             }
                         }
-                        if (isFinished || sent) break;
                     }
-                    if (isFinished || sent) break;
+                    met.clear();
                 }
+                if (isFinished) break;
             }
 
             // A repeat sign at the end of the last of these endings brings the play round too: the passes after the
@@ -2197,7 +2211,7 @@ std::vector<size_t> FollowSigns(play::Sections &sections, const std::set<size_t>
             // and go on after the endings. A first ending closed by a repeat sign, with the second time through
             // unmarked, is played once and then left out. (Only the passes the endings name were played: such a
             // repeat was never taken. W54) Passes the endings leave out between their numbers are not made up.
-            if (!isAfterJump && !isLeft && !sent && !endings.empty()) {
+            if (!isAfterJump && !isLeft && !isFinished && !sent && !endings.empty()) {
                 const auto last = std::prev(endings.end());
                 const auto lastPart = last->second.back();
                 const data_BARRENDITION right = lastPart->second.back()->GetRight();
