@@ -826,6 +826,8 @@ private:
     bool m_mRpt = false;
     /* measure repeats */
     bool m_slash = false;
+    /* Whether a beam mark is its note's own Sibelius setting in this file (Dolet for Sibelius before 4) */
+    bool m_isBeamMarkSetting = false;
     /* Whether <cue/> is a small chord's in this file, one that plays too (MuseScore before 3.5) */
     bool m_isCueSmall = false;
     /* The chord being read: whether <cue/> is its first note's, all its notes are cue notes, all are drawn small */
@@ -911,6 +913,9 @@ private:
     std::vector<std::pair<BeamSpan *, pugi::xml_node>> m_beamspanStack;
     /* The open beams of the measure, each with its last note in the file */
     std::vector<std::pair<Beam *, pugi::xml_node>> m_openBeams;
+    /* The last note of the beam that begins on the note being read, and every note a beam begun so far goes on to */
+    pugi::xml_node m_beamEnd;
+    std::set<pugi::xml_node> m_beamed;
     /* For the ids alone (BeamIdTaken): the beams each layer had open before RC321, each by the containers around it; where
      * the note being read took its beam's id; the beam it begins, until that has its id; and the spaces of a gap filled
      * before that beam, which take theirs as the note is added */

@@ -960,46 +960,92 @@ namespace {
         return "";
     }
 
-    // The last note of the beam that begins on [note]: none where none begins there, or where it holds no other note.
-    // MusicXML 4.0: "Beaming groups are distinguished by being in different voices, and/or the presence or absence of
-    // <grace> and <cue> elements". A beam is its begin and its group's marks after it, over rests and over the barline,
-    // to its end. Where the marks go on straight after that end, or never give one, it goes to the last marked note
-    // before the group's next begin or a note with no mark: Dolet 3 for Sibelius and Notation Composer write "continue" on
-    // a beam's last note (13,688 beams of MuseNote's songs), and OpenSheetMusicDisplay closes such a beam so. (An end was
-    // looked for in five places, each in its own way and none by the group: a beam never ended ran on to another's end,
-    // in any voice and over any number of bars. MuseNote RC321)
-    pugi::xml_node LastNoteOfBeam(const pugi::xml_node &note)
+    // The next note or rest of [note]'s beaming group, a chord by its first note, in its measure or the one after: none
+    // where that holds nothing of the group. MusicXML 4.0: "Beaming groups are distinguished by being in different
+    // voices, and/or the presence or absence of <grace> and <cue> elements". A grace note's are those of its own main
+    // note
+    pugi::xml_node NextOfBeamingGroup(const pugi::xml_node &note)
     {
-        pugi::xml_node last;
-        if (BeamMarkOf(note) != "begin") return last;
         const auto kindOf = [](const pugi::xml_node &it) { return it.child("grace") ? 1 : (it.child("cue") ? 2 : 0); };
         const std::string voice = VoiceOfNote(note);
-        bool isEnded = false;
-        bool isHeard = true; // whether the measure holds anything of the group: a beam goes over no measure without it
         pugi::xml_node measure = note.parent();
         pugi::xml_node it = note.next_sibling();
-        while (measure) {
+        for (int i = 0; i < 2; ++i) {
             for (; it; it = it.next_sibling()) {
-                if ((std::string(it.name()) != "note") || it.child("chord") || (kindOf(it) != kindOf(note))
-                    || (VoiceOfNote(it) != voice)) {
-                    continue;
-                }
-                isHeard = true;
-                const std::string mark = BeamMarkOf(it);
-                if ((mark == "continue") || (mark == "end")) {
-                    last = it;
-                    isEnded = (mark == "end");
-                }
-                else if ((mark == "begin") || isEnded || !it.child("rest")) {
-                    return last;
-                }
+                if ((std::string(it.name()) != "note") || it.child("chord") || (VoiceOfNote(it) != voice)) continue;
+                if (kindOf(it) == kindOf(note)) return it;
+                if (note.child("grace")) return pugi::xml_node();
             }
-            if (isEnded || !isHeard) break;
-            isHeard = false;
             measure = measure.next_sibling("measure");
             it = measure.first_child();
         }
-        return last;
+        return pugi::xml_node();
+    }
+
+    // Whether a beat starts on [rest] or in it ([beat]: how long one is, in the file's divisions)
+    bool HoldsBeat(const pugi::xml_node &rest, int beat)
+    {
+        if (beat <= 0) return false;
+        int onset = 0;
+        for (pugi::xml_node it = rest.parent().first_child(); it != rest; it = it.next_sibling()) {
+            const std::string name = it.name();
+            const int duration = it.child("duration").text().as_int();
+            if (name == "backup") {
+                onset -= duration;
+            }
+            else if ((name == "forward") || ((name == "note") && !it.child("chord"))) {
+                onset += duration;
+            }
+        }
+        return (onset + beat - 1) / beat * beat < onset + rest.child("duration").text().as_int();
+    }
+
+    // The last note of the beam that begins on [note]: none where none begins there, or where it holds no other note.
+    // The one place that says where a beam begins and where it ends (an end was looked for in five places, each in its
+    // own way: MuseNote RC321). The reader comes to each note once, in order: [beamed] holds the notes that the beams
+    // begun before it go on to, and gets this one's
+    //
+    // MusicXML 4.0: a beam is its begin and its group's marks after it, over rests and over the barline, to its end. It
+    // does not say what a missing begin or end means. A beam marked on straight after its end, or never ended, goes to
+    // the last marked note before the group's next begin or a note with no mark (Notation Composer writes "continue" on
+    // a beam's last note; OpenSheetMusicDisplay closes such a beam so). With no end that says so, it goes over no rest
+    // that a beat ([beat] divisions) starts on or in, nor over a barline beside a rest. One never begun begins at its
+    // first marked note
+    //
+    // MuseNote patch 333 (RC502): where [isSetting], a mark is no beam's but its note's own setting in Sibelius, which
+    // Dolet copied before its version 4: "begin" parts the note from the one before it, "end" from the one after,
+    // "continue" joins it to both, over the barline too; and a rest parts a beam by itself, which no mark says
+    // (Sibelius Reference Guide, 4.15 and 4.17). Read as beams, they ran on over every rest, and none began after one
+    pugi::xml_node LastNoteOfBeam(
+        const pugi::xml_node &note, bool isSetting, int beat, std::set<pugi::xml_node> &beamed)
+    {
+        const auto isMarkedOn = [](const std::string &mark) { return (mark == "continue") || (mark == "end"); };
+        const std::string first = BeamMarkOf(note);
+        if (((first != "begin") && !isMarkedOn(first)) || beamed.contains(note)) return pugi::xml_node();
+        std::vector<pugi::xml_node> notes;
+        size_t notesUpToRest = 0;
+        bool isPastRest = false;
+        bool isEnded = isSetting && (first == "end");
+        for (pugi::xml_node it = note, next; (next = NextOfBeamingGroup(it)); it = next) {
+            const bool isRest = next.child("rest");
+            const bool isOverBarline = (next.parent() != it.parent());
+            if (isSetting ? (isEnded || isRest) : (isEnded && isOverBarline)) break;
+            const std::string mark = BeamMarkOf(next);
+            if (isMarkedOn(mark)) {
+                notes.push_back(next);
+                isEnded = (mark == "end");
+            }
+            else if ((mark == "begin") || isEnded || !isRest) {
+                break;
+            }
+            // (its end says that it goes over all before it; and a beat starts on a rest that a bar begins with)
+            isPastRest
+                = !isEnded && (isPastRest || (isRest && HoldsBeat(next, beat)) || (isOverBarline && it.child("rest")));
+            if (!isPastRest) notesUpToRest = notes.size();
+        }
+        notes.resize(notesUpToRest);
+        beamed.insert(notes.begin(), notes.end());
+        return notes.empty() ? pugi::xml_node() : notes.back();
     }
 
 } // namespace
@@ -1646,11 +1692,27 @@ namespace {
         element->SetFontsize(size);
     }
 
+    // MuseNote patch 333 (RC502): whether the file is of Dolet for Sibelius before its version 4: "Dolet 3.2 for
+    // Sibelius", "Dolet for Sibelius 1.3"
+    bool IsDoletForSibeliusBefore4(const pugi::xml_node &root)
+    {
+        const pugi::xpath_node software
+            = root.select_node("/score-partwise/identification/encoding/software[contains(., 'for Sibelius')]");
+        if (!software) return false;
+        static const std::regex version("Dolet (?:(\\d+)\\S* )?for Sibelius(?: (\\d+))?.*");
+        const std::string name = software.node().text().as_string();
+        std::smatch m;
+        if (!std::regex_match(name, m, version)) return false;
+        return ToInt(m[1].matched ? m[1].str() : m[2].str()).value_or(4) < 4;
+    }
+
 } // namespace
 
 bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
 {
     assert(root);
+
+    m_isBeamMarkSetting = IsDoletForSibeliusBefore4(root);
 
     m_isCueSmall = IsMuseScoreBefore3_5(root);
 
@@ -4650,7 +4712,7 @@ void MusicXmlInput::ReadMusicXmlNote(
                 = (m_beamId == BeamId::AfterNote) ? new BeamSpan() : NewBesideSequence<BeamSpan>(element, "beam");
             meiBeamSpan->SetStartid("#" + element->GetID());
             m_controlElements.push_back({ measure, meiBeamSpan });
-            m_beamspanStack.push_back({ meiBeamSpan, LastNoteOfBeam(node) });
+            m_beamspanStack.push_back({ meiBeamSpan, m_beamEnd });
         }
 
         // verse / syl
@@ -5914,10 +5976,14 @@ void MusicXmlInput::ReadMultiRestMarks(pugi::xml_node from, pugi::xml_node bar, 
 
 bool MusicXmlInput::ReadMusicXmlBeamsAndTuplets(const pugi::xml_node &node, Layer *layer, bool isChord)
 {
-    // (a begin with no other note after it is no beam)
-    const pugi::xml_node beamEnd = LastNoteOfBeam(node);
+    // (a beat is three of the meter's units in 3/8, 6/8, 9/8 and 12/8, and never longer than a quarter elsewhere)
+    const int steps = std::accumulate(m_meterCount.begin(), m_meterCount.end(), 0);
+    const int unitsOfBeat = ((m_meterUnit >= 8) && (steps % 3 == 0)) ? 3 : 1;
+    m_beamEnd = LastNoteOfBeam(node, m_isBeamMarkSetting, 4 * m_ppq * unitsOfBeat / std::max(4, m_meterUnit), m_beamed);
+    // (a mark with no other note after it is no beam)
+    const pugi::xml_node beamEnd = m_beamEnd;
     pugi::xpath_node beamStart;
-    if (beamEnd) beamStart = BeamMarksOf(node).select_node("beam[(not(@number) or @number='1') and text()='begin']");
+    if (beamEnd) beamStart = BeamMarksOf(node).select_node("beam[not(@number) or @number='1']");
     pugi::xpath_node currentMeasure = node.select_node("ancestor::measure");
 
     pugi::xml_node tupletEnd = node.select_node("./following-sibling::note[notations/tuplet[@type='stop']]").node();
@@ -6072,7 +6138,7 @@ void MusicXmlInput::ReadMusicXmlBeamStart(const pugi::xml_node &node, const pugi
         Object::SetIDCounter(idCounter);
     }
     m_elementStackMap.at(layer).push_back(beam);
-    m_openBeams.push_back({ beam, LastNoteOfBeam(node) });
+    m_openBeams.push_back({ beam, m_beamEnd });
 }
 
 void MusicXmlInput::ReadMusicXmlTies(const pugi::xml_node &node, Layer *layer, Note *note, const Measure *measure,
