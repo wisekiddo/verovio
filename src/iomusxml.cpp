@@ -3075,7 +3075,13 @@ void MusicXmlInput::ReadMusicXmlAttributes(
         if ((index > 0) && (scoreWide.m_keySig || scoreWide.m_meter)) m_scoreWideChanges[index] = scoreWide;
     }
     else if (time && node.select_node("ancestor::part[(preceding-sibling::part)]")) {
-        m_meterUnit = time.child("beat-type").text().as_int();
+        // MuseNote patch 334 (RC503): the meter its bars are measured by, read as the first part's is. Its unit alone
+        // was read, and the bars went on by the count of the meter the part begins in: from a change on, a rest of the
+        // whole bar was a dotted one, and a full bar one its notes do not fill. (ResolveStaffChanges makes its signs)
+        const uint32_t idCounter = Object::GetIDCounter();
+        ScoreDef unused;
+        this->ReadMusicXMLMeterSig(time, &unused);
+        Object::SetIDCounter(idCounter);
     }
     if (index > 0) this->RecordStaffChanges(node, measure, index, firstOfBar);
 
