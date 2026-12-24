@@ -172,6 +172,7 @@ private:
     ///@{
     void WriteDur(DurationInterface *interface);
     void WriteGrace(AttGraced *attGraced);
+    void WriteSilence(LayerElement *element);
     bool HasFermata(Object *object);
     ///@}
 

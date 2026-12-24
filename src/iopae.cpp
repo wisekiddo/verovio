@@ -53,6 +53,19 @@
 
 namespace vrv {
 
+namespace {
+
+    // MuseNote patch 332 (RC486): whether all the notes of a chord or a beam are cue notes, which are not played
+    bool HasOnlyCueNotes(const Object *object)
+    {
+        const ListOfConstObjects notes = object->FindAllDescendantsByType(NOTE);
+        return !notes.empty() && std::all_of(notes.cbegin(), notes.cend(), [](const Object *note) {
+            return vrv_cast<const Note *>(note)->IsCueNote();
+        });
+    }
+
+} // namespace
+
 //----------------------------------------------------------------------------
 // PAEOutput
 //----------------------------------------------------------------------------
@@ -272,7 +285,8 @@ void PAEOutput::WriteBeam(Beam *beam)
 {
     assert(beam);
 
-    if (m_skip) return;
+    // (one of cue notes is its rests alone)
+    if (m_skip || HasOnlyCueNotes(beam)) return;
 
     m_grace = false;
 
@@ -291,7 +305,7 @@ void PAEOutput::WriteBeamEnd(Beam *beam)
 {
     assert(beam);
 
-    if (m_skip) return;
+    if (m_skip || HasOnlyCueNotes(beam)) return;
 
     m_streamStringOutput << "}";
 
@@ -306,6 +320,11 @@ void PAEOutput::WriteChord(Chord *chord)
     assert(chord);
 
     if (m_skip) return;
+
+    if (HasOnlyCueNotes(chord)) {
+        this->WriteSilence(chord);
+        return;
+    }
 
     std::string oct;
 
@@ -432,6 +451,12 @@ void PAEOutput::WriteNote(Note *note)
 
     if (m_skip) return;
 
+    if (note->IsCueNote()) {
+        // (a chord's was written with the chord)
+        if (!note->IsChordTone()) this->WriteSilence(note);
+        return;
+    }
+
     std::string oct;
 
     if (note->GetOct() != m_currentOct) {
@@ -441,10 +466,13 @@ void PAEOutput::WriteNote(Note *note)
         m_streamStringOutput << std::string(signCount, octSign);
     }
 
-    // For chords, only output the top note
+    // For chords, only output the top note (that is played)
     Chord *chord = note->IsChordTone();
     if (chord) {
-        if (note != chord->GetTopNote()) return;
+        const ListOfObjects &notes = chord->GetList();
+        const auto top = std::find_if(notes.crbegin(), notes.crend(),
+            [](const Object *object) { return !vrv_cast<const Note *>(object)->IsCueNote(); });
+        if (note != *top) return;
     }
     else {
         this->WriteDur(note);
@@ -492,9 +520,20 @@ void PAEOutput::WriteRest(Rest *rest)
 
     if (m_skip) return;
 
-    this->WriteDur(rest);
+    this->WriteSilence(rest);
+}
 
-    bool fermata = this->HasFermata(rest);
+// MuseNote patch 332 (RC486): a rest, and what is not played, a rest being all PAE has for it (as for a space)
+void PAEOutput::WriteSilence(LayerElement *element)
+{
+    assert(element);
+
+    // (a silent grace note takes no time)
+    if (element->IsGraceNote()) return;
+
+    this->WriteDur(element->GetDurationInterface());
+
+    bool fermata = this->HasFermata(element);
     if (fermata) m_streamStringOutput << "(";
 
     m_streamStringOutput << "-";
