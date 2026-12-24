@@ -37,6 +37,7 @@ MRest::MRest()
     , AttCue()
     , AttCutout()
     , AttFermataPresent()
+    , AttTypography()
     , AttVisibility()
 {
     this->RegisterInterface(OffsetInterface::GetAttClasses(), OffsetInterface::IsInterface());
@@ -45,6 +46,7 @@ MRest::MRest()
     this->RegisterAttClass(ATT_CUE);
     this->RegisterAttClass(ATT_CUTOUT);
     this->RegisterAttClass(ATT_FERMATAPRESENT);
+    this->RegisterAttClass(ATT_TYPOGRAPHY);
     this->RegisterAttClass(ATT_VISIBILITY);
 
     this->Reset();
@@ -61,6 +63,7 @@ void MRest::Reset()
     this->ResetCue();
     this->ResetCutout();
     this->ResetFermataPresent();
+    this->ResetTypography();
     this->ResetVisibility();
 }
 

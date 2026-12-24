@@ -940,6 +940,7 @@ private:
      */
     ///@{
     // to MEI 5.0.0
+    void UpgradeSizeTo_4_0_0(pugi::xml_node element);
     void UpgradeKeySigTo_5_0(pugi::xml_node keySig);
     void UpgradePageTo_5_0(Page *page);
     void UpgradePgHeadFootTo_5_0(pugi::xml_node element);

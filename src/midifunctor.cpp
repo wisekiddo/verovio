@@ -439,8 +439,10 @@ FunctorCode InitTimemapAdjustNotesFunctor::VisitChord(Chord *chord)
         for (Object *obj : chordNotes) {
             Note *note = vrv_cast<Note *>(obj);
             assert(note);
+            if (m_noCue && note->IsCueNote()) continue;
             notes.push_back(note);
         }
+        if (notes.empty()) return FUNCTOR_SIBLINGS;
 
         m_accentedGraceNote = (chord->GetGrace() == GRACE_acc);
         double time = chord->HasGraceTime() ? chord->GetGraceTime() : 50.0;
@@ -539,11 +541,6 @@ FunctorCode InitTimemapAdjustNotesFunctor::VisitNote(Note *note)
         return FUNCTOR_SIBLINGS;
     }
 
-    // Skip cue notes when midiNoCue is activated
-    if ((note->GetCue() == BOOLEAN_true) && m_noCue) {
-        return FUNCTOR_SIBLINGS;
-    }
-
     // If the note is a secondary tied note, then ignore it
     if (note->GetScoreTimeTiedDuration() < 0) {
         return FUNCTOR_SIBLINGS;
@@ -551,6 +548,11 @@ FunctorCode InitTimemapAdjustNotesFunctor::VisitNote(Note *note)
 
     // Handle grace notes
     if (note->IsGraceNote()) {
+        // MuseNote patch 329 (RC486): with midiNoCue, a silent grace note takes no time from the note it stands before.
+        // Any other cue note is placed as before, so that a grace note before it that plays is too (it was put before
+        // the next note that plays)
+        if (m_noCue && note->IsCueNote()) return FUNCTOR_SIBLINGS;
+
         m_accentedGraceNote = (note->GetGrace() == GRACE_acc);
         double time = note->HasGraceTime() ? note->GetGraceTime() : 50.0;
         const GraceGrp *graceGrp = vrv_cast<const GraceGrp *>(note->GetFirstAncestor(GRACEGRP));
@@ -820,13 +822,6 @@ FunctorCode GenerateMIDIFunctor::VisitHalfmRpt(const HalfmRpt *halfmRpt)
     return FUNCTOR_CONTINUE;
 }
 
-FunctorCode GenerateMIDIFunctor::VisitLayer(const Layer *layer)
-{
-    if ((layer->GetCue() == BOOLEAN_true) && m_noCue) return FUNCTOR_SIBLINGS;
-
-    return FUNCTOR_CONTINUE;
-}
-
 FunctorCode GenerateMIDIFunctor::VisitLayerEnd(const Layer *layer)
 {
     // stop all previously held notes
@@ -905,7 +900,7 @@ FunctorCode GenerateMIDIFunctor::VisitNote(const Note *note)
     }
 
     // Skip cue notes when midiNoCue is activated
-    if ((note->GetCue() == BOOLEAN_true) && m_noCue) {
+    if (m_noCue && note->IsCueNote()) {
         return FUNCTOR_SIBLINGS;
     }
 
@@ -1321,7 +1316,7 @@ FunctorCode GenerateTimemapFunctor::VisitMultiRest(const MultiRest *multiRest)
 FunctorCode GenerateTimemapFunctor::VisitNote(const Note *note)
 {
     // Skip cue notes when midiNoCue is activated
-    if ((note->GetCue() == BOOLEAN_true) && m_noCue) {
+    if (m_noCue && note->IsCueNote()) {
         return FUNCTOR_SIBLINGS;
     }
 

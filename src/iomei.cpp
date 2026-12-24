@@ -2551,6 +2551,7 @@ void MEIOutput::WriteChord(pugi::xml_node currentNode, Chord *chord)
     chord->WriteStems(currentNode);
     chord->WriteStemsCmn(currentNode);
     chord->WriteTiePresent(currentNode);
+    chord->WriteTypography(currentNode);
     chord->WriteVisibility(currentNode);
 }
 
@@ -2809,6 +2810,7 @@ void MEIOutput::WriteMRest(pugi::xml_node currentNode, MRest *mRest)
     mRest->WriteCue(currentNode);
     mRest->WriteCutout(currentNode);
     mRest->WriteFermataPresent(currentNode);
+    mRest->WriteTypography(currentNode);
     mRest->WriteVisibility(currentNode);
 }
 
@@ -2918,6 +2920,7 @@ void MEIOutput::WriteNote(pugi::xml_node currentNode, Note *note)
     note->WriteStemsCmn(currentNode);
     note->WriteStringtab(currentNode);
     note->WriteTiePresent(currentNode);
+    note->WriteTypography(currentNode);
     note->WriteVisibility(currentNode);
 }
 
@@ -2983,6 +2986,7 @@ void MEIOutput::WriteRest(pugi::xml_node currentNode, Rest *rest)
     rest->WriteExtSymAuth(currentNode);
     rest->WriteExtSymNames(currentNode);
     rest->WriteRestVisMensural(currentNode);
+    rest->WriteTypography(currentNode);
 }
 
 void MEIOutput::WriteSpace(pugi::xml_node currentNode, Space *space)
@@ -6890,16 +6894,24 @@ bool MEIInput::ReadBTrem(Object *parent, pugi::xml_node bTrem)
     return this->ReadLayerChildren(vrvBTrem, bTrem, vrvBTrem);
 }
 
+// MuseNote patch 329 (RC486): what @size was before MEI 4 is @fontsize since, as MEI's own upgrade writes it ("Replace
+// 'cue' with 'small' in @fontsize; rename @size to @fontsize": music-encoding/encoding-tools, mei30To40.xsl). It was
+// made a cue note, whatever it said
+void MEIInput::UpgradeSizeTo_4_0_0(pugi::xml_node element)
+{
+    const std::string size = element.attribute("size").as_string();
+    element.remove_attribute("size");
+    if (size.empty() || element.attribute("fontsize")) return;
+    element.append_attribute("fontsize").set_value((size == "cue") ? "small" : size.c_str());
+}
+
 bool MEIInput::ReadChord(Object *parent, pugi::xml_node chord)
 {
     Chord *vrvChord = new Chord();
     this->ReadLayerElement(chord, vrvChord);
 
     if (m_meiversion < meiVersion_MEIVERSION_4_0_0) {
-        if (chord.attribute("size")) {
-            chord.remove_attribute("size");
-            chord.append_attribute("cue").set_value("true");
-        }
+        UpgradeSizeTo_4_0_0(chord);
     }
 
     this->ReadDurationInterface(chord, vrvChord);
@@ -6910,6 +6922,7 @@ bool MEIInput::ReadChord(Object *parent, pugi::xml_node chord)
     vrvChord->ReadStems(chord);
     vrvChord->ReadStemsCmn(chord);
     vrvChord->ReadTiePresent(chord);
+    vrvChord->ReadTypography(chord);
     vrvChord->ReadVisibility(chord);
 
     InstArticulation artic;
@@ -7222,16 +7235,14 @@ bool MEIInput::ReadMRest(Object *parent, pugi::xml_node mRest)
     this->ReadPositionInterface(mRest, vrvMRest);
 
     if (m_meiversion < meiVersion_MEIVERSION_4_0_0) {
-        if (mRest.attribute("size")) {
-            mRest.remove_attribute("size");
-            mRest.append_attribute("cue").set_value("true");
-        }
+        UpgradeSizeTo_4_0_0(mRest);
     }
 
     vrvMRest->ReadColor(mRest);
     vrvMRest->ReadCue(mRest);
     vrvMRest->ReadCutout(mRest);
     vrvMRest->ReadFermataPresent(mRest);
+    vrvMRest->ReadTypography(mRest);
     vrvMRest->ReadVisibility(mRest);
 
     if (vrvMRest->HasFermata()) {
@@ -7364,10 +7375,7 @@ bool MEIInput::ReadNote(Object *parent, pugi::xml_node note)
     this->ReadLayerElement(note, vrvNote);
 
     if (m_meiversion < meiVersion_MEIVERSION_4_0_0) {
-        if (note.attribute("size")) {
-            note.remove_attribute("size");
-            note.append_attribute("cue").set_value("true");
-        }
+        UpgradeSizeTo_4_0_0(note);
     }
 
     this->ReadAltSymInterface(note, vrvNote);
@@ -7389,6 +7397,7 @@ bool MEIInput::ReadNote(Object *parent, pugi::xml_node note)
     vrvNote->ReadStemsCmn(note);
     vrvNote->ReadStringtab(note);
     vrvNote->ReadTiePresent(note);
+    vrvNote->ReadTypography(note);
     vrvNote->ReadVisibility(note);
 
     InstArticulation artic;
@@ -7474,10 +7483,7 @@ bool MEIInput::ReadRest(Object *parent, pugi::xml_node rest)
     this->ReadLayerElement(rest, vrvRest);
 
     if (m_meiversion < meiVersion_MEIVERSION_4_0_0) {
-        if (rest.attribute("size")) {
-            rest.remove_attribute("size");
-            rest.append_attribute("cue").set_value("true");
-        }
+        UpgradeSizeTo_4_0_0(rest);
     }
 
     this->ReadAltSymInterface(rest, vrvRest);
@@ -7490,6 +7496,7 @@ bool MEIInput::ReadRest(Object *parent, pugi::xml_node rest)
     vrvRest->ReadExtSymAuth(rest);
     vrvRest->ReadExtSymNames(rest);
     vrvRest->ReadRestVisMensural(rest);
+    vrvRest->ReadTypography(rest);
 
     parent->AddChild(vrvRest);
     this->ReadUnsupportedAttr(rest, vrvRest);

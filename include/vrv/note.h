@@ -66,6 +66,7 @@ class Note : public LayerElement,
              public AttStemsCmn,
              public AttStringtab,
              public AttTiePresent,
+             public AttTypography,
              public AttVisibility {
 public:
     /**
@@ -145,6 +146,12 @@ public:
     data_DURATION GetDrawingDur() const;
     bool IsNoteGroupExtreme() const; // used to find if it is the highest or lowest note in a note group
     ///@}
+
+    /**
+     * Return true if the note is a cue note, which its player does not play: by its own @cue, else by that of the
+     * nearest that holds it, a chord, a beam or its layer
+     */
+    bool IsCueNote() const;
 
     /**
      * Return the parent TabGrp is the note is part of one.

@@ -410,7 +410,6 @@ public:
     FunctorCode VisitChord(const Chord *chord) override;
     FunctorCode VisitFTrem(const FTrem *fTrem) override;
     FunctorCode VisitHalfmRpt(const HalfmRpt *halfmRpt) override;
-    FunctorCode VisitLayer(const Layer *layer) override;
     FunctorCode VisitLayerEnd(const Layer *layer) override;
     FunctorCode VisitLayerElement(const LayerElement *layerElement) override;
     FunctorCode VisitMeasure(const Measure *measure) override;

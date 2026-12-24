@@ -78,6 +78,7 @@ Chord::Chord()
     , AttStems()
     , AttStemsCmn()
     , AttTiePresent()
+    , AttTypography()
     , AttVisibility()
 {
     this->RegisterInterface(DurationInterface::GetAttClasses(), DurationInterface::IsInterface());
@@ -88,6 +89,7 @@ Chord::Chord()
     this->RegisterAttClass(ATT_STEMS);
     this->RegisterAttClass(ATT_STEMSCMN);
     this->RegisterAttClass(ATT_TIEPRESENT);
+    this->RegisterAttClass(ATT_TYPOGRAPHY);
     this->RegisterAttClass(ATT_VISIBILITY);
 
     this->Reset();
@@ -111,6 +113,7 @@ void Chord::Reset()
     this->ResetStems();
     this->ResetStemsCmn();
     this->ResetTiePresent();
+    this->ResetTypography();
     this->ResetVisibility();
 
     this->ClearNoteGroups();

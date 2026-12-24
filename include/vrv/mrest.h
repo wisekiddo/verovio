@@ -33,6 +33,7 @@ class MRest : public LayerElement,
               public AttCue,
               public AttCutout,
               public AttFermataPresent,
+              public AttTypography,
               public AttVisibility {
 public:
     /**

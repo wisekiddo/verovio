@@ -41,6 +41,7 @@ class Chord : public LayerElement,
               public AttStems,
               public AttStemsCmn,
               public AttTiePresent,
+              public AttTypography,
               public AttVisibility {
 public:
     /**

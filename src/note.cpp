@@ -72,6 +72,7 @@ Note::Note()
     , AttStemsCmn()
     , AttStringtab()
     , AttTiePresent()
+    , AttTypography()
     , AttVisibility()
 {
     this->RegisterInterface(AltSymInterface::GetAttClasses(), AltSymInterface::IsInterface());
@@ -93,6 +94,7 @@ Note::Note()
     this->RegisterAttClass(ATT_STEMSCMN);
     this->RegisterAttClass(ATT_STRINGTAB);
     this->RegisterAttClass(ATT_TIEPRESENT);
+    this->RegisterAttClass(ATT_TYPOGRAPHY);
     this->RegisterAttClass(ATT_VISIBILITY);
 
     this->Reset();
@@ -123,6 +125,7 @@ void Note::Reset()
     this->ResetStemsCmn();
     this->ResetStringtab();
     this->ResetTiePresent();
+    this->ResetTypography();
     this->ResetVisibility();
 
     m_noteGroupPosition = 0;
@@ -213,6 +216,18 @@ const Accid *Note::GetDrawingAccid() const
 Chord *Note::IsChordTone()
 {
     return vrv_cast<Chord *>(this->GetFirstAncestor(CHORD, MAX_CHORD_DEPTH));
+}
+
+// MuseNote patch 329 (RC486): MEI marks a note, a chord, a beam or "a complete layer" as cue (Guidelines v5, 4.3.8)
+bool Note::IsCueNote() const
+{
+    for (const Object *object = this; object; object = object->Is(LAYER) ? NULL : object->GetParent()) {
+        if (!object->HasAttClass(ATT_CUE)) continue;
+        const AttCue *att = dynamic_cast<const AttCue *>(object);
+        assert(att);
+        if (att->HasCue()) return (att->GetCue() == BOOLEAN_true);
+    }
+    return false;
 }
 
 const Chord *Note::IsChordTone() const

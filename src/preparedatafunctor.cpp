@@ -9,6 +9,10 @@
 
 //----------------------------------------------------------------------------
 
+#include <optional>
+
+//----------------------------------------------------------------------------
+
 #include "altsyminterface.h"
 #include "areaposinterface.h"
 #include "beamspan.h"
@@ -178,11 +182,35 @@ FunctorCode PrepareDataInitializationFunctor::VisitTextLayoutElement(TextLayoutE
 // PrepareCueSizeFunctor
 //----------------------------------------------------------------------------
 
+namespace {
+
+    // MuseNote patch 329 (RC486): what the @fontsize of a note, chord or rest says of its size: small, or not. Nothing
+    // where it has none, or one in points: no font of so many points is drawn there
+    std::optional<bool> IsSmallByItsFontsize(const LayerElement *element)
+    {
+        if (!element->Is({ NOTE, CHORD, REST, MREST })) return std::nullopt;
+        const AttTypography *att = dynamic_cast<const AttTypography *>(element);
+        assert(att);
+        const data_FONTSIZE size = att->GetFontsize();
+        if (size.GetType() == FONTSIZE_term) return (size.GetPercentForTerm() < 100);
+        if (size.GetType() == FONTSIZE_percent) return (size.GetPercent() < 100.0);
+        return std::nullopt;
+    }
+
+} // namespace
+
 PrepareCueSizeFunctor::PrepareCueSizeFunctor() : Functor() {}
 
 FunctorCode PrepareCueSizeFunctor::VisitLayerElement(LayerElement *layerElement)
 {
     if (layerElement->IsScoreDefElement()) return FUNCTOR_SIBLINGS;
+
+    // Its own size, where it has one, over a cue's (a grace note is small as it is)
+    if (const std::optional<bool> isSmall = IsSmallByItsFontsize(layerElement);
+        isSmall && !layerElement->IsGraceNote()) {
+        layerElement->SetDrawingCueSize(*isSmall);
+        return FUNCTOR_CONTINUE;
+    }
 
     Layer *currentLayer = vrv_cast<Layer *>(layerElement->GetFirstAncestor(LAYER));
     assert(currentLayer);
@@ -198,14 +226,14 @@ FunctorCode PrepareCueSizeFunctor::VisitLayerElement(LayerElement *layerElement)
     else if (layerElement->HasAttClass(ATT_CUE)) {
         AttCue *att = dynamic_cast<AttCue *>(layerElement);
         assert(att);
-        if (att->HasCue()) layerElement->SetDrawingCueSize(att->GetCue() == BOOLEAN_true);
-    }
-    // For note, we also need to look at the parent chord
-    else if (layerElement->Is(NOTE)) {
-        Note *note = vrv_cast<Note *>(layerElement);
-        assert(note);
-        Chord *chord = note->IsChordTone();
-        if (chord) note->SetDrawingCueSize(chord->GetDrawingCueSize());
+        if (att->HasCue()) {
+            layerElement->SetDrawingCueSize(att->GetCue() == BOOLEAN_true);
+        }
+        // For note, we also need to look at the parent chord (a note is of ATT_CUE itself: it never got here)
+        else if (layerElement->Is(NOTE)) {
+            const Chord *chord = vrv_cast<const Note *>(layerElement)->IsChordTone();
+            if (chord) layerElement->SetDrawingCueSize(chord->GetDrawingCueSize());
+        }
     }
     // For tuplet, we also need to look at the first note or chord
     else if (layerElement->Is(TUPLET)) {
