@@ -50,11 +50,11 @@ public:
     ///@}
 
     /**
-     * Get all notes of the arpeggio
+     * Get all notes of the arpeggio, each once, in the order it names them
      */
     ///@{
-    std::set<Note *> GetNotes();
-    std::set<const Note *> GetNotes() const;
+    std::vector<Note *> GetNotes();
+    std::vector<const Note *> GetNotes() const;
     ///@}
 
     /**

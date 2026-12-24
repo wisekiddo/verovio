@@ -406,26 +406,31 @@ InitTimemapAdjustNotesFunctor::InitTimemapAdjustNotesFunctor() : Functor()
 
 FunctorCode InitTimemapAdjustNotesFunctor::VisitArpeg(Arpeg *arpeg)
 {
-    // Sort the involved notes by playing order
-    const bool playTopDown = (arpeg->GetOrder() == arpegLog_ORDER_down);
-    std::set<Note *> notes = arpeg->GetNotes();
-    if (notes.empty()) return FUNCTOR_CONTINUE;
+    // A bracket that says not to arpeggiate its notes (MuseNote patch 336, RC506)
+    if (arpeg->GetOrder() == arpegLog_ORDER_nonarp) return FUNCTOR_CONTINUE;
 
-    std::vector<Note *> sortedNotes;
-    std::copy(notes.begin(), notes.end(), std::back_inserter(sortedNotes));
-    std::sort(sortedNotes.begin(), sortedNotes.end(), [playTopDown](const Note *note1, const Note *note2) {
+    // Sort the involved notes by playing order. What is not sounded takes no time
+    const bool playTopDown = (arpeg->GetOrder() == arpegLog_ORDER_down);
+    std::vector<Note *> sortedNotes = arpeg->GetNotes();
+    std::erase_if(sortedNotes, [this](const Note *note) { return m_noCue && note->IsCueNote(); });
+    if (sortedNotes.empty()) return FUNCTOR_CONTINUE;
+
+    std::stable_sort(sortedNotes.begin(), sortedNotes.end(), [playTopDown](const Note *note1, const Note *note2) {
         const int pitch1 = note1->GetMIDIPitch();
         const int pitch2 = note2->GetMIDIPitch();
         return playTopDown ? (pitch1 > pitch2) : (pitch1 < pitch2);
     });
 
-    // Defer the notes in playing order
+    // Defer the notes in playing order, from pitch to pitch: one that two voices hold is one key, struck once (each
+    // note took a step, and of two on one pitch memory decided which came first: MuseNote patch 336, RC106)
     Fraction shift = 0;
     Fraction startTime = sortedNotes.front()->GetScoreTimeOnset();
     const Fraction increment = UNACC_GRACENOTE_FRACTION * (int)this->TempoAt(startTime);
+    int pitch = sortedNotes.front()->GetMIDIPitch();
     for (Note *note : sortedNotes) {
+        if (note->GetMIDIPitch() != pitch) shift = shift + increment;
+        pitch = note->GetMIDIPitch();
         if (shift != 0) this->SetNoteStartStop(note, startTime + shift);
-        shift = shift + increment;
     }
 
     return FUNCTOR_CONTINUE;

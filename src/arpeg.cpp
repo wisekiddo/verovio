@@ -113,23 +113,26 @@ void Arpeg::ResetCachedLayout()
     m_cachedXRel = VRV_UNSET;
 }
 
-std::set<Note *> Arpeg::GetNotes()
+std::vector<Note *> Arpeg::GetNotes()
 {
-    std::set<Note *> result;
-    std::set<const Note *> notes = std::as_const(*this).GetNotes();
-    std::for_each(notes.begin(), notes.end(), [&result](const Note *note) { result.insert(const_cast<Note *>(note)); });
+    std::vector<Note *> result;
+    for (const Note *note : std::as_const(*this).GetNotes()) result.push_back(const_cast<Note *>(note));
     return result;
 }
 
-std::set<const Note *> Arpeg::GetNotes() const
+std::vector<const Note *> Arpeg::GetNotes() const
 {
-    std::set<const Note *> notes;
-    auto extractNotes = [&notes](const Object *object) {
+    // (They were a set, in the order of their memory addresses: MuseNote patch 336, RC106)
+    std::vector<const Note *> notes;
+    const auto add = [&notes](const Note *note) {
+        if (std::find(notes.begin(), notes.end(), note) == notes.end()) notes.push_back(note);
+    };
+    auto extractNotes = [&add](const Object *object) {
         if (!object) return;
         if (object->Is(NOTE)) {
             const Note *note = vrv_cast<const Note *>(object);
             assert(note);
-            notes.insert(note);
+            add(note);
         }
         else if (object->Is(CHORD)) {
             const Chord *chord = vrv_cast<const Chord *>(object);
@@ -137,7 +140,7 @@ std::set<const Note *> Arpeg::GetNotes() const
             for (const Object *child : childList) {
                 const Note *note = vrv_cast<const Note *>(child);
                 assert(note);
-                notes.insert(note);
+                add(note);
             }
         }
     };
@@ -149,12 +152,10 @@ std::set<const Note *> Arpeg::GetNotes() const
 
 void Arpeg::GetDrawingTopBottomNotes(Note *&top, Note *&bottom)
 {
-    std::set<Note *> notes = this->GetNotes();
-    if (notes.size() > 1) {
+    std::vector<Note *> sortedNotes = this->GetNotes();
+    if (sortedNotes.size() > 1) {
         // Sort the involved notes by drawing Y position
-        std::vector<Note *> sortedNotes;
-        std::copy(notes.begin(), notes.end(), std::back_inserter(sortedNotes));
-        std::sort(sortedNotes.begin(), sortedNotes.end(),
+        std::stable_sort(sortedNotes.begin(), sortedNotes.end(),
             [](Note *note1, Note *note2) { return (note1->GetDrawingY() > note2->GetDrawingY()); });
 
         top = sortedNotes.front();
