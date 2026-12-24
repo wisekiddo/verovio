@@ -2989,6 +2989,235 @@ subcase (it fails on tb.18); no output of the parity set changes.
 
 **Upstream status**: not offered.
 
+### 336. An arpeggio goes from pitch to pitch (tb.82)
+
+MuseNote plan V3_3_0_18, found while patches 333 to 335 were checked over every song (root causes RC106, its second
+place, and RC506; findings W464 and W465). Ours: upstream's develop has the same code.
+
+- **The cause.** `Arpeg::GetNotes` gave an arpeggio's notes as a set in the order of their memory addresses, sorted
+  afterwards by pitch alone. Where two voices hold one pitch, memory decided which of them is struck first, and which
+  gives the sign its size. Each of them also took a step of its own, so one key was struck twice. And the player never
+  asked whether the sign is the bracket that says not to arpeggiate.
+- **The standard.** MEI 5, `<arpeg>`: a chord's notes are played one after another; `@order="nonarp"` is the bracket
+  that says they are not, as MusicXML's `<non-arpeggiate>`. Two voices on one pitch are one key.
+- **The fix.** The notes are named once each, in the arpeggio's own order, and sorted without changing it for equal
+  pitches. The play goes on by a step only where the pitch changes. A `nonarp` moves no note, and a cue note that is
+  not sounded (`midiNoCue`) takes no step.
+- **What it changes.** 16 arpeggios in four pieces of the public Catalog: Mozart's Turkish March (6), Debussy's Clair
+  de Lune (4), Liszt's Liebestraum No. 3 (4) and Bach's Prelude in C minor (2, where one line of the page moves too).
+  No licensed song has two voices on one key of an arpeggio, and none has the bracket.
+
+### 335. A clef change is placed by its own bar (tb.82)
+
+MuseNote plan V3_3_0_18, found while patch 334 was checked (root cause RC504, finding W462). Ours: upstream's reader
+has the same code.
+
+- **The cause.** The MusicXML reader places the clef changes once every part is read, by the meter and the divisions
+  of the last bar it read. One at a barline belongs at the end of the bar before, and was put one step past the length
+  of the piece's last meter: in a longer bar it stood before that bar's last notes. In a bar where its staff has no
+  notes, the gap before it was counted in the last part's divisions.
+- **The standard.** MusicXML 4.0: `<divisions>` and `<time>` are each part's own, and hold until the part changes
+  them. A clef at a barline stands before it, unless `@after-barline` says otherwise.
+- **The fix.** A clef change keeps the divisions it is counted in, and one at a barline stands after everything in the
+  bar before.
+- **What it changes.** Liszt's Liebestraum No. 3 (public Catalog): the left hand's clefs of bars 26 and 62 stand at
+  the bar's end. No licensed song changes.
+
+### 334. A later part's meter change is read whole (tb.82)
+
+MuseNote plan V3_3_0_18, found while patch 333 was checked (root cause RC503, finding W461). Ours: upstream's reader
+has the same code.
+
+- **The cause.** Of a `<time>` in a part after the first, the MusicXML reader read the `<beat-type>` alone and went on
+  by the count of the meter that part begins in. By that length it says whether a rest fills its bar and whether a bar
+  is full: from the change on, a rest of the whole bar was a dotted rest, and a full bar was marked as one its notes
+  do not fill.
+- **The standard.** MusicXML 4.0: a part's attributes are its own, and `<time>` gives both the count and the unit.
+- **The fix.** The change is read by `ReadMusicXMLMeterSig`, as the first part's is, into a definition that is thrown
+  away (`ResolveStaffChanges` makes the signs, as before), and it takes no id.
+- **What it changes.** Chopin's Ballade No. 1 (public Catalog): 502 dotted rests of the second piano are rests of the
+  whole bar. A House Is Not A Home, bar 39 of its live version, and the bars of its first that were marked as not
+  full.
+
+### 333. One place says where a beam begins and where it ends (tb.82)
+
+MuseNote plan V3_3_0_18 (the owner's "I fix it in tb.82"; root cause RC502, findings W459 and W460), on patch 276.
+Ours.
+
+- **The cause.** Dolet for Sibelius before its version 4 writes no beam's end. It copies each note's own Sibelius
+  setting (start, middle, end) as MusicXML's begin, continue and end, and in Sibelius a rest parts a beam by itself,
+  which no mark says: 5,394 beams in 133 song files have no end. Its maker's version history lists the fault as mended
+  in 5.4. Patch 276 ended such a beam at the last marked note before the next begin, over every rest and barline; and
+  a beam whose first mark is "continue" was never begun. Notation Composer leaves out begins and ends too (128 files).
+- **The standard.** MusicXML 4.0, `<beam>`: a beam goes from its begin over its continue marks to its end. It does not
+  say what a missing begin or end means. The Sibelius Reference Guide (4.15 and 4.17): "start" parts a note from the
+  one before it, "end" from the one after, "middle" joins it to both, and a rest parts a beam unless an option says
+  otherwise.
+- **The fix.** `LastNoteOfBeam` alone says where a beam begins and where it ends. In a file of Dolet for Sibelius
+  before 4, told by its `<software>`, the marks are settings: notes with no rest between them are in one beam where
+  the first is "begin" or "continue" and the next "continue" or "end", over the barline too. In every other file a
+  beam goes from begin to end, as on tb.81; one with no end goes over no rest that a beat starts on or in, nor over a
+  barline beside a rest; and marked notes in a row with no beam open are a beam from the first. Every note keeps its
+  id, and a new beam takes its first note's.
+- **What it changes.** 135 song files, 79 of them current: 289 beams in 54 current songs ran on over a rest or a
+  barline (Angels, Don't Speak, Fallin'), and 295 in 55 were not drawn (Bohemian Rhapsody, Hero, Night Life). Nothing
+  sounds otherwise. Of MuseSync's 24 starters, 3 change.
+- **Left.** A beam that begins or ends inside a tuplet is nested in MEI's tree and drawn to the tuplet's edge (three
+  song files): MuseNote finding W463.
+
+### 332. Plaine and Easie has a rest for a cue note (tb.82)
+
+MuseNote plan V3_3_0_15 (root cause RC486, findings W440 and W436), on patch 329. Ours: upstream's writer has the same
+code.
+
+- **The cause.** The Plaine and Easie writer wrote every `<note>` as a note. The format has no note that is not
+  played, so a copy sounded what its score keeps silent.
+- **The standard.** MEI Guidelines v5, 4.3.8: a cue note is "not to be played or sung by the corresponding musician".
+  Plaine and Easie has the rest (`-`) for time in which nothing sounds, and no hidden one, which is why the writer
+  makes a rest of a `<space>` too.
+- **The fix.** A cue note, or a chord of them, is written as a rest of its length by `WriteSilence`, which writes the
+  score's own rests as well and keeps a fermata. A silent grace note, which takes no time, leaves nothing. Of a chord
+  that plays, the top note that is played is written. A beam of cue notes alone loses its braces, which hold notes.
+- **What it changes.** The Plaine and Easie copies of 2 of the 19 files with small or cue notes: Girl (3 places) and
+  La Campanella (2). The app writes this format from its export sheet.
+
+### 331. What Humdrum and Volpiano draw small is small, and plays (tb.82)
+
+MuseNote plan V3_3_0_15 (root cause RC486), on patch 329. Ours: upstream's readers have the same code.
+
+- **The cause.** The Humdrum reader made a cue note (`@cue`) of each of its three "cue size" forms (`*cue`, the
+  signifier, the note parameter `cue`), and the Volpiano reader made one of each liquescent.
+- **The standard.** Humdrum's forms are of size: "`*cue` = display notes in cue size". A liquescent is a note head of
+  small size ("Notenköpfe in kleiner Größe (Liquescens)", the font's own page), and it is sung. MEI says a size by
+  `@fontsize`; its `@cue` is a note that is not played.
+- **The fix.** Each is `@fontsize="small"`.
+- **What it changes.** With `midiNoCue` these notes play. On the page nothing moves: a small note is drawn as a cue
+  note was.
+
+### 330. MusicXML's cue note and its note of cue size are two things (tb.82)
+
+MuseNote plan V3_3_0_15 (root cause RC486, findings W440 and W436), on patch 329. Ours: upstream's reader has the same
+code (6.5.0 and develop).
+
+- **The cause.** The reader made a cue note of `<cue/>` and of `<type size="cue">` alike.
+- **The standard.** MusicXML 4.0, `<cue>`: "A cue note is a silent note with no playback. Normal notes that play can
+  be specified as cue size using the `<type>` element. A cue note that is specified as full size using the `<type>`
+  element will still remain silent."
+- **The fix.** `<cue/>` is `@cue`, `<type size="cue">` is `@fontsize="small"`, and `<cue/>` with `size="full"` is both
+  `@cue` and `@fontsize="normal"`. A chord is a cue's, and small, when all its notes are.
+- **MuseScore before 3.5** wrote `<cue/>` on the first note of every small chord, one that plays too (`exportxml.cpp`,
+  2.0.2 to 3.4.2); from 3.5 on, on a small note that does not play. In a file whose `<software>` names one of those
+  versions, `<cue/>` says a small chord. The Moonlight's run in bar 188 is written so, and must sound.
+- **What it changes.** What plays, only where `midiNoCue` is set: with it, seven pieces lose the notes their files
+  keep silent (Good Riddance 158, Girl 24, Arriverderci Roma 14, Cry Me A River 7, Close to you 6, Chopin's Ballade
+  No. 1 and La Campanella 2 each). On the page, 6 of the 19 files with small or cue notes, each with the same bars on
+  every line: a hidden note of `<cue/>` and `size="full"` is measured at full size, as its file says (Good Riddance,
+  both files, Arriverderci Roma, Cry Me A River, Close to you), and in the Moonlight's bar 188 the other notes of two
+  chords are small like their first.
+
+### 329. A cue note is not played, a small note is, and the model holds both (tb.82)
+
+MuseNote plan V3_3_0_15 (root cause RC486, findings W440 and W436). Ours: upstream (6.5.0 and develop) has the same
+code, and the option.
+
+- **The cause.** Notes, chords and rests had no size of their own, so the readers wrote a small one as a cue note. MEI
+  before 4 has `@size`, and any value of it became `@cue`.
+- **The standard.** MEI 5: `@fontsize` is of note, chord, rest and mRest; a note, a chord, a beam and "a complete
+  layer" can be marked as cue (Guidelines v5, 4.3.8). MEI's own upgrade "Replace 'cue' with 'small' in @fontsize;
+  rename @size to @fontsize" (music-encoding/encoding-tools, `mei30To40.xsl`).
+- **The fix.** The four classes read and write `@fontsize`. A size below the full one is drawn at the engine's cue
+  size; a note's own size goes before a cue's, so a full-size cue note is drawn full. MEI before 4 is upgraded as MEI
+  does it. `Note::IsCueNote` asks the note, then its chord, its beam and its layer, and `midiNoCue` leaves out of the
+  MIDI and the timemap exactly the notes it names; it knew only a note's own `@cue` and a layer's, so a chord's was
+  played. A silent grace note takes no time from the note it stands before.
+- **A note's chord.** `PrepareCueSizeFunctor` looked at a note's chord in a branch no note reached (a note has `@cue`
+  itself), so the notes of an MEI `<chord cue="true">` were drawn full on a small stem.
+- **What it changes.** Without `midiNoCue`, no song's MIDI or timemap. The app sets it from this engine on.
+
+### 328. A character that no font of the app has is as wide as Unicode says (tb.82)
+
+MuseNote plan V3_3_0_12 (root cause RC481, finding W432), on patch 326. Ours.
+
+- **The cause.** Text in Chinese, Japanese or Korean, the fullwidth forms and the ideographic space are in neither the
+  text font nor the music font. The engine measured each as an "o", half an em, and the font of the reader's system
+  draws it a whole em wide.
+- **The standard.** Unicode's UAX #11, East Asian Width: a character that is Wide or Fullwidth takes the whole square.
+- **The fix.** Such a character is measured as one em wide, with OpenType's usual 0.12 em of it under the baseline.
+  The ranges are those of Unicode 16.0's EastAsianWidth.txt.
+- **What it changes.** Chaka Khan's Korean credit, and the Japanese and Chinese credits of Nada Sosou and Whatever
+  Lola Wants. Every other character is measured as before.
+
+### 327. A music sign in a text is written in the music font (tb.82)
+
+MuseNote plan V3_3_0_12 (root cause RC479, finding W429), on patch 326. A port of upstream's 1c03afb06 (Simon
+Waloschek, 2026-10-07, in 6.5.0) onto 6.2.0's `DrawText`.
+
+- **The cause.** The engine measures a character that its text font lacks with the music font, where that font has it,
+  and wrote it in the run of the text font. Of ♭ ♮ ♯ the app's text font has ♯ alone, so a flat in words was drawn by
+  a font of the reader's system, apart from its letter, and the words after it touched.
+- **The standard.** CSS Fonts 4, section 5: the font is chosen for each character, the fonts named first. Upstream
+  6.5.0 writes such a character in a `<tspan>` of the music font.
+- **The fix.** `SvgDeviceContext::DrawTextAsTspan`, upstream's: a run of characters that the text font lacks and the
+  music font has is written in a `<tspan>` of the music font, upright and at the text's size, the font it is measured
+  with.
+- **What it changes.** A flat in a word stands beside its letter, and so does a sharp. Chord symbols keep their own
+  signs (`DrawHarmString`). The flat is the staff's, and hangs below the line, as upstream draws it: MuseNote finding
+  W473.
+
+### 326. Text is measured with the font that draws it (tb.82)
+
+MuseNote plan V3_3_0_12 (root cause RC480, finding W431). Ours; upstream 6.5.0 measures from the text font's own file.
+
+- **The cause.** `data/text/Times*.xml` are upstream 6.2.0's, 185 characters a face. They name each letter beyond
+  ASCII by its UTF-8 bytes ("é" as `C3A9`), which is read as another code point, so every such letter was measured as
+  an "o". 25 to 53 of a face's 185 have no advance (A, D and G; in italic every digit and many small letters), and
+  were measured by their ink.
+- **The standard.** OpenType: a character's room is its advance in `hmtx`, by the glyph its `cmap` gives. SVG 1.1 lays
+  text out by the same advances.
+- **The fix.** `fonts/generate_text_metrics.py` (new) writes the four files from the four font files that draw "Times"
+  in the apps (Tinos 1.340, which has Times New Roman's advances): every character the font has, 3,060 a face, by its
+  code point. An advance of 0 is one, that of a mark drawn over the letter before it. Pairs of letters are not kerned:
+  a pair is drawn as wide as it is measured or closer.
+- **What it changes.** The words of nearly every song move a little, as the room for them is what they take. Of the
+  gate's 3,842 scores, 391 end a line at another bar for it (112 have a line more, 6 one fewer). In the others the
+  farthest sign moves less than a millimetre of an A4 page, but where a last line is now full enough to be stretched.
+  Nothing is read or played otherwise.
+
+**Gate of tb.82** (tb.81 against tb.82, each with the app code and the text data it ships with; one run, 2026-12-22
+23:23 to 2026-12-23 17:12, scratch `gates82`). 88 steps, 87 as they should be. The other was the native suite, where
+two older cases expected the old text: RC240's word fits its line from page width 780 now, and RC401's coda sign in
+plain words is drawn in the music font. They expect that now, and the suite was run again. Native: 1,061 of 1,061
+cases in Release (302,175 assertions; tb.82's 31 alone pass; 0 leaks); under ASan with UBSan 1,057 of 1,059, then the
+two corrected ones, no report. Parity, 27,329 outputs of the inputs tb.81's gate had: 348 MEIs and 3,841 pages differ,
+each on its patch's list. The MEI of 116 songs says something else: the beams of 105 (333), the cue and small notes of
+9 (330) and a later part's meter in 2 (334). The other pages differ by their text alone (326 to 328). None of them
+plays otherwise. No note, chord or rest takes another id (11,928 MEIs, `tool/parity/ids_kept.py`; one dotted rest of A
+House Is Not A Home v2 is a rest of the whole bar now, by the id it had); seeded ids the same on a fresh thread, 4,124
+of 4,124; 4,518 inputs read back from their MEI as they were. Of the 282 songs published since tb.81's gate, compared
+by themselves, 31 have another MEI, 30 by 333 and one by 334. No empty attribute. Every corpus input under ASan and
+UBSan: no report, and no exit code other than the plain run's in 17,292. Four new guards read all 4,059 song files and
+25 Catalog pieces in other formats: 120,376 beams begin and end where their files' marks say (on tb.81, 105 files' do
+not); 367 cue notes are left out of the time map on every pass, and 1,857 small ones are not; 790,936 texts are as
+wide as the font that draws them; and every piece is read, drawn and played the same whether its objects lie at rising
+or at falling addresses. The export gate on the corpus (4,104 songs, the 1,779 live ones among them): no mark moved.
+It refused three songs, as it did on tb.81: they hold a chord symbol marked as an alternative, for which the exports
+had no rule (MuseNote finding W504). With the rule, all 4,104 were exported again, and only those three changed. The
+copies differ from tb.81's in the beams of 333's songs, in the 10 songs with cue or small notes (Humdrum leaves a cue
+note's time empty) and in A House Is Not A Home (334). Leaks: every song (3,692) and every Humdrum read-back (4,104),
+0. The frozen readers' MEI is the same (3,798 MusicXML and 194 ABC files). MuseSync's 24 starters: 3 draw their beams
+otherwise (333), most place their words otherwise, none plays otherwise. The render history (0 boxes moved), the
+reader's switch (0 song-widths drawn otherwise than loaded), the taps (0 broken) and the locator (0 failures) are as
+on tb.81. The lyric gate judges 873 songs' words otherwise, as they have another width; in one line of Heart of Glass
+v1 (a replaced file), at the narrowest width, two words overlap. The engine says 11,058 messages for tb.81's 11,060:
+the beam span over notes that take no beam is gone (333).
+
+**Copies saved before tb.82** (AGENTS.md, "Saved copies"). The MEI that tb.77, the engine of MuseNote 3.2.0, writes of
+4,147 inputs was read by tb.81 and by tb.82. Each plays the same notes at the same times and has the same bars on the
+same pages; only the room of words is another (326 to 328). A copy keeps the beams, clefs and rests its reader gave
+it. Its cue notes are the exception, and not the engine's: a copy saved before patches 329 and 330 says `@cue` of
+small notes and of silent ones alike, and MuseNote gives each of them `@fontsize="small"` once (V3_3_0_15,
+`CueSizeRepair`), so that it goes on sounding.
+
 ### 309. A D.C. or D.S. is its ending's way back each time, and the endings go on by their numbers (tb.81)
 
 MuseNote plan V3_3_0_05, Amendment 1 (root cause RC396, finding W325), on patch 79 (RC74). Ours.
