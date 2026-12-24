@@ -285,6 +285,11 @@ private:
     bool CopyFileToStream(const std::string &filename, std::ostream &dest);
 
     /**
+     * Write a text in a <tspan>, and each run of music glyphs in it in one of its own (MuseNote patch 327)
+     */
+    void DrawTextAsTspan(const std::u32string &wtext, int x, int y, int width, int height);
+
+    /**
      * Internal method for drawing debug SVG bounding box
      */
     void DrawSvgBoundingBox(Object *object, View *view);

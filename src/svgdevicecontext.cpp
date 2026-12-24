@@ -9,6 +9,7 @@
 
 //----------------------------------------------------------------------------
 
+#include <algorithm>
 #include <cassert>
 #include <numeric>
 #include <regex>
@@ -1095,7 +1096,55 @@ void SvgDeviceContext::DrawText(
 {
     assert(m_fontStack.top());
 
-    std::string svgText = text;
+    this->DrawTextAsTspan(wtext, x, y, width, height);
+
+    if ((x != 0) && (y != 0) && (x != VRV_UNSET) && (y != VRV_UNSET) && (width != 0) && (height != 0)
+        && (width != VRV_UNSET) && (height != VRV_UNSET)) {
+        pugi::xml_node g = m_currentNode.parent().parent();
+        pugi::xml_node rectChild = g.append_child("rect");
+        rectChild.append_attribute("class") = "sylTextRect";
+        rectChild.append_attribute("x") = StringFormat("%d", x).c_str();
+        rectChild.append_attribute("y") = StringFormat("%d", y).c_str();
+        rectChild.append_attribute("width") = StringFormat("%d", width).c_str();
+        rectChild.append_attribute("height") = StringFormat("%d", height).c_str();
+        rectChild.append_attribute("opacity") = "0.0";
+    }
+}
+
+void SvgDeviceContext::DrawTextAsTspan(const std::u32string &wtext, int x, int y, int width, int height)
+{
+    const FontInfo *font = m_fontStack.top();
+    const Resources *resources = this->GetResources();
+    assert(resources);
+
+    // Characters missing in the text font are measured with the music font (DeviceContext::GetTextExtent), so they are
+    // written with it as well, in a tspan of their own (MuseNote patch 327, RC479: upstream's 1c03afb06)
+    if (font->GetSmuflFont() == SMUFL_NONE) {
+        const auto isMusic = [resources](char32_t c) { return !resources->GetTextGlyph(c) && resources->GetGlyph(c); };
+        const std::u32string::const_iterator musicBegin = std::find_if(wtext.begin(), wtext.end(), isMusic);
+        if (musicBegin != wtext.end()) {
+            const std::u32string::const_iterator musicEnd = std::find_if_not(musicBegin, wtext.end(), isMusic);
+            if (musicBegin != wtext.begin()) {
+                this->DrawTextAsTspan(std::u32string(wtext.begin(), musicBegin), x, y, width, height);
+                x = VRV_UNSET;
+                y = VRV_UNSET;
+            }
+            const std::u32string music(musicBegin, musicEnd);
+            FontInfo musicFont = *font;
+            musicFont.SetFaceName(resources->GetCurrentFont());
+            musicFont.SetSmuflWithFallback(resources->IsSmuflFallbackNeeded(music));
+            musicFont.SetStyle(FONTSTYLE_normal);
+            this->SetFont(&musicFont);
+            this->DrawTextAsTspan(music, x, y, width, height);
+            this->ResetFont();
+            if (musicEnd != wtext.end()) {
+                this->DrawTextAsTspan(std::u32string(musicEnd, wtext.end()), VRV_UNSET, VRV_UNSET, width, height);
+            }
+            return;
+        }
+    }
+
+    std::string svgText = UTF32to8(wtext);
 
     // Because IE does not support xml:space="preserve", we need to replace the initial
     // space with a non breakable space
@@ -1142,18 +1191,8 @@ void SvgDeviceContext::DrawText(
     }
     textChild.text().set(svgText.c_str());
 
-    if ((x != 0) && (y != 0) && (x != VRV_UNSET) && (y != VRV_UNSET) && (width != 0) && (height != 0)
-        && (width != VRV_UNSET) && (height != VRV_UNSET)) {
-        pugi::xml_node g = m_currentNode.parent().parent();
-        pugi::xml_node rectChild = g.append_child("rect");
-        rectChild.append_attribute("class") = "sylTextRect";
-        rectChild.append_attribute("x") = StringFormat("%d", x).c_str();
-        rectChild.append_attribute("y") = StringFormat("%d", y).c_str();
-        rectChild.append_attribute("width") = StringFormat("%d", width).c_str();
-        rectChild.append_attribute("height") = StringFormat("%d", height).c_str();
-        rectChild.append_attribute("opacity") = "0.0";
-    }
-    else if ((x != 0) && (y != 0) && (x != VRV_UNSET) && (y != VRV_UNSET)) {
+    const bool hasBoundingBox = (width != 0) && (height != 0) && (width != VRV_UNSET) && (height != VRV_UNSET);
+    if ((x != 0) && (y != 0) && (x != VRV_UNSET) && (y != VRV_UNSET) && !hasBoundingBox) {
         textChild.append_attribute("x") = StringFormat("%d", x).c_str();
         textChild.append_attribute("y") = StringFormat("%d", y).c_str();
     }
