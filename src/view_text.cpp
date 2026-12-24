@@ -331,11 +331,11 @@ void View::GetLyricStringExtent(DeviceContext *dc, const std::u32string &str, Te
         extend->m_descent = std::max(extend->m_descent, part.m_descent);
     };
 
-    // With lyricElision unicode, DrawLyricString draws each '_' as the undertie in the text, which the text font's
-    // metrics lack (measured as an 'o', above the line): the underscore, below the line where the undertie is drawn,
-    // stands for it, as before
+    // With lyricElision unicode, DrawLyricString draws each '_' as the undertie, a character of the text
     if (m_doc->GetOptions()->m_lyricElision.GetValue() == ELISION_unicode) {
-        add(str);
+        std::u32string drawn = str;
+        std::replace(drawn.begin(), drawn.end(), U'_', UNICODE_UNDERTIE);
+        add(drawn);
         return;
     }
 

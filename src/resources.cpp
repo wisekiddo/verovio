@@ -425,8 +425,7 @@ bool Resources::InitTextFont(const std::string &fontName, const StyleAttributes 
 {
     // For the text font, we load the bounding boxes only
     pugi::xml_document doc;
-    // For now, we have only Times bounding boxes for ASCII chars
-    // For any other char, we currently use 'o' bounding box
+    // Those of every character of the font that draws "Times" (fonts/generate_text_metrics.py: MuseNote patch 326)
     std::string filename = GetPath() + "/text/" + fontName + ".xml";
     pugi::xml_parse_result result = doc.load_file(filename.c_str());
     if (!result) {

@@ -256,17 +256,7 @@ void DeviceContext::GetTextExtent(const std::u32string &string, TextExtend *exte
         if (!glyph) {
             glyph = resources->GetGlyph(c);
         }
-        if (!glyph) {
-            // There is no glyph for space, and we would use 'o' to increase extend width. However 'o' is wider than
-            // space, which led to incorrect rendering. For the time being, set width to that of '.' instead.
-            // This will probably need to be improved to change with font size/style
-            if (c == U' ') {
-                glyph = resources->GetTextGlyph(L'.');
-            }
-            else {
-                glyph = unknown;
-            }
-        }
+        if (!glyph) glyph = unknown;
         this->AddGlyphToTextExtend(glyph, extend);
     }
 }
@@ -301,8 +291,6 @@ void DeviceContext::AddGlyphToTextExtend(const Glyph *glyph, TextExtend *extend)
 
     glyph->GetBoundingBox(x, y, partialWidth, partialHeight);
 
-    tmp = partialWidth * m_fontStack.top()->GetPointSize();
-    partialWidth = ceil(tmp / (double)glyph->GetUnitsPerEm());
     tmp = partialHeight * m_fontStack.top()->GetPointSize();
     partialHeight = ceil(tmp / (double)glyph->GetUnitsPerEm());
     tmp = y * m_fontStack.top()->GetPointSize();
@@ -324,7 +312,8 @@ void DeviceContext::AddGlyphToTextExtend(const Glyph *glyph, TextExtend *extend)
     // Changed because the width should only be the sum of advX
     // Alternatively we could add what is below 0 for the first and what is beyond the advx for the last
     // extend->m_width += std::max(partialWidth + x, advX);
-    extend->m_width += (advX == 0) ? partialWidth : advX;
+    // An advance of 0 is one: a mark drawn over the letter before it takes no room (MuseNote patch 326, RC480)
+    extend->m_width += advX;
     extend->m_height = std::max(partialHeight, extend->m_height);
     extend->m_ascent = std::max(partialHeight + y, extend->m_ascent);
     extend->m_descent = std::max(-y, extend->m_descent);
