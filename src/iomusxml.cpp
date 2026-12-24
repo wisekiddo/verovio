@@ -223,6 +223,9 @@ void MusicXmlInput::ProcessClefChangeQueue(Section *section)
     while (!m_clefChangeQueue.empty()) {
         musicxml::ClefChange clefChange = m_clefChangeQueue.front();
         m_clefChangeQueue.pop_front();
+        // MuseNote patch 335 (RC504): every part is read by now, and what is still held of a meter and of divisions is
+        // the last bar's: a gap before the clef is filled in its own bar's divisions
+        m_ppq = clefChange.m_ppq;
         // The bar of the score the clef's bar went into (by its number it was the first bar with that number:
         // MuseNote RC54)
         Measure *currentMeasure = this->ContentMeasureOf(clefChange.m_measure);
@@ -254,14 +257,11 @@ void MusicXmlInput::ProcessClefChangeQueue(Section *section)
                 this->AddClefs(currentMeasure, clefChange);
             }
             else {
-                // For previous measure we need to make sure that clef is set at the end, so pass high duration value
-                // (since it won't matter there) and no bar, since it doesn't matter as well. (A <time> with no
-                // <beat-type> leaves the unit at 0, which no value is divided by: MuseNote RC193)
-                int steps = 1;
-                for (int &num : m_meterCount) steps += num;
-                const int endDuration = 4 * m_ppq * steps / std::max(1, m_meterUnit);
-                musicxml::ClefChange previousClefChange(
-                    NULL, previousStaff, previousLayer, clefChange.m_clef, endDuration, false);
+                // At the end of the previous measure, whatever its length: after any time in it. (The time was one more
+                // step than the last meter read, the piece's, holds: in a longer bar the clef stood before its last
+                // notes. MuseNote patch 335, RC504.) No bar, since it doesn't matter
+                musicxml::ClefChange previousClefChange(NULL, previousStaff, previousLayer, clefChange.m_clef,
+                    std::numeric_limits<int>::max(), m_ppq, false);
                 this->AddClefs(previousMeasure, previousClefChange);
             }
         }
@@ -3031,7 +3031,7 @@ void MusicXmlInput::ReadMusicXmlAttributes(
         if (meiClef) {
             const bool afterBarline = clef.attribute("after-barline").as_bool();
             m_clefChangeQueue.push_back(
-                musicxml::ClefChange(measure, staff, m_currentLayer, meiClef, m_durTotal, afterBarline));
+                musicxml::ClefChange(measure, staff, m_currentLayer, meiClef, m_durTotal, m_ppq, afterBarline));
             m_clefChanged++;
         }
     }

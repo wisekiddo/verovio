@@ -129,7 +129,7 @@ namespace musicxml {
 
     // A clef change, by the bar it was read in (MuseNote RC54)
     struct ClefChange {
-        ClefChange(const Measure *measure, Staff *staff, Layer *layer, Clef *clef, const int &scoreOnset,
+        ClefChange(const Measure *measure, Staff *staff, Layer *layer, Clef *clef, const int &scoreOnset, int ppq,
             bool afterBarline)
         {
             m_measure = measure;
@@ -137,6 +137,7 @@ namespace musicxml {
             m_layer = layer;
             m_clef = clef;
             m_scoreOnset = scoreOnset;
+            m_ppq = ppq;
             m_afterBarline = afterBarline;
         }
 
@@ -145,6 +146,7 @@ namespace musicxml {
         Layer *m_layer;
         Clef *m_clef;
         int m_scoreOnset; // the score position of clef change
+        int m_ppq; // the divisions of a quarter it is counted in (MuseNote RC504)
         bool m_afterBarline = false; // musicXML attribute
     };
 
