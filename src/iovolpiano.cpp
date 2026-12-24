@@ -100,8 +100,12 @@ bool VolpianoInput::Import(const std::string &volpiano)
                 note->AddChild(accid);
                 accidVal = ACCIDENTAL_WRITTEN_NONE;
             }
+            // MuseNote patch 331 (RC486): a liquescent is a note head of small size ("Notenköpfe in kleiner Größe
+            // (Liquescens)": the font's own page, fawe.de/volpiano), and it is sung. It was made a cue note
             if (liquescent) {
-                note->SetCue(BOOLEAN_true);
+                data_FONTSIZE size;
+                size.SetTerm(FONTSIZETERM_small);
+                note->SetFontsize(size);
             }
             layer->AddChild(note);
         }

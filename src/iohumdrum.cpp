@@ -5707,6 +5707,21 @@ std::string HumdrumInput::getInstrumentAbbreviation(StaffDef *sd)
 
 //////////////////////////////
 //
+// setCueSize -- MuseNote patch 331 (RC486): Humdrum says how large such a
+//    note is ("*cue = display notes in cue size", the signifier "cue size",
+//    the note parameter "cue"), and it sounds: MEI's @fontsize. It was made a
+//    cue note, which its player does not play (MEI Guidelines v5, 4.3.8).
+//
+
+template <class ELEMENT> static void setCueSize(ELEMENT *element)
+{
+    data_FONTSIZE size;
+    size.SetTerm(FONTSIZETERM_small);
+    element->SetFontsize(size);
+}
+
+//////////////////////////////
+//
 // decorationNumber -- MuseNote patch 192 (RC285): a number of a system
 //    decoration (a staff, a track or a spine), or -1, no number of the score,
 //    when it has more digits than an int holds. Added up digit by digit in an
@@ -14941,10 +14956,10 @@ bool HumdrumInput::fillContentsOfLayer(int track, int startline, int endline, in
                 addHairpinAccent(token);
             }
             if (!m_signifiers.cuesize.empty() && token->find(m_signifiers.cuesize) != std::string::npos) {
-                note->SetCue(BOOLEAN_true);
+                setCueSize(note);
             }
             else if (m_staffstates.at(staffindex).cue_size.at(m_currentlayer)) {
-                note->SetCue(BOOLEAN_true);
+                setCueSize(note);
             }
             addArticulations(note, token);
             addOrnaments(note, token);
@@ -17622,11 +17637,11 @@ void HumdrumInput::processChordSignifiers(Chord *chord, hum::HTp token, int staf
             }
         }
         if ((cuecount > 0) && (tcount == cuecount)) {
-            chord->SetCue(BOOLEAN_true);
+            setCueSize(chord);
         }
     }
     else if (m_staffstates.at(staffindex).cue_size.at(m_currentlayer)) {
-        chord->SetCue(BOOLEAN_true);
+        setCueSize(chord);
     }
 
     processTerminalLong(token); // Not tested and probably won't work yet on chords.
@@ -27150,7 +27165,7 @@ void HumdrumInput::convertNote(Note *note, hum::HTp token, int staffadj, int sta
         note->SetStemVisible(BOOLEAN_false);
     }
     if (addCueSizeQ) {
-        note->SetCue(BOOLEAN_true);
+        setCueSize(note);
     }
     if (stemslashes) {
         note->SetStemMod(note->AttStems::StrToStemmodifier(std::to_string(stemslashes) + "slash"));
@@ -27752,10 +27767,10 @@ void HumdrumInput::convertNote(Note *note, hum::HTp token, int staffadj, int sta
 
     // check for cue-size signifier:
     if (!m_signifiers.cuesize.empty() && tstring.find(m_signifiers.cuesize) != std::string::npos) {
-        note->SetCue(BOOLEAN_true);
+        setCueSize(note);
     }
     else if (m_staffstates.at(staffindex).cue_size.at(m_currentlayer)) {
-        note->SetCue(BOOLEAN_true);
+        setCueSize(note);
     }
 
     // If the note is the start or stop of an analytic phrase,
