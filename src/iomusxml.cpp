@@ -1617,9 +1617,42 @@ namespace {
 
 } // namespace
 
+namespace {
+
+    // MuseNote patch 330 (RC486): whether the file is MuseScore's from before 3.5, which wrote <cue/> for every small
+    // chord (its exportxml.cpp up to 3.4.2: "else if (note->chord()->small()) // need this only once per chord").
+    // From 3.5 on it is a small note's that does not play (isCueNote)
+    bool IsMuseScoreBefore3_5(const pugi::xml_node &root)
+    {
+        const pugi::xpath_node software
+            = root.select_node("/score-partwise/identification/encoding/software[starts-with(., 'MuseScore ')]");
+        if (!software) return false;
+        static const std::regex version("MuseScore (\\d+)\\.(\\d+).*");
+        const std::string name = software.node().text().as_string();
+        std::smatch m;
+        if (!std::regex_match(name, m, version)) return false;
+        const std::optional<int> major = ToInt(m[1].str());
+        const std::optional<int> minor = ToInt(m[2].str());
+        return major && minor && ((*major < 3) || ((*major == 3) && (*minor < 5)));
+    }
+
+    // MuseNote patch 330 (RC486): a cue note, and the size a note, chord or rest is drawn at where a cue note's own
+    // size does not say it
+    template <class ELEMENT> void SetCueAndSize(ELEMENT *element, bool isCue, bool isSmall)
+    {
+        element->SetCue(isCue ? BOOLEAN_true : BOOLEAN_NONE);
+        data_FONTSIZE size;
+        if (isSmall != isCue) size.SetTerm(isSmall ? FONTSIZETERM_small : FONTSIZETERM_normal);
+        element->SetFontsize(size);
+    }
+
+} // namespace
+
 bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
 {
     assert(root);
+
+    m_isCueSmall = IsMuseScoreBefore3_5(root);
 
     // initialize accidentals map
     this->ResetAccidentals();
@@ -4109,7 +4142,17 @@ void MusicXmlInput::ReadMusicXmlNote(
 
     const pugi::xpath_node notations = node.select_node("notations[not(@print-object='no')]");
 
-    const bool cue = (node.child("cue") || node.select_node("type[@size='cue']")) ? true : false;
+    // MuseNote patch 330 (RC486): <cue/> is "a silent note with no playback. Normal notes that play can be specified as
+    // cue size using the <type> element. A cue note that is specified as full size using the <type> element will still
+    // remain silent" (MusicXML 4.0, <cue>): a cue note is MEI's @cue, a note of cue size its @fontsize. Both were made
+    // cue notes. MuseScore before 3.5 wrote <cue/> on the first note of every small chord, one that plays too
+    const std::string typeSize = node.child("type").attribute("size").as_string();
+    if (!isChord) m_isChordMarkedCue = node.child("cue");
+    const bool cue = node.child("cue") && !m_isCueSmall;
+    const bool isDrawnSmall
+        = (m_isCueSmall && m_isChordMarkedCue) || (typeSize == "cue") || (cue && (typeSize != "full"));
+    m_isChordCue = cue && (!isChord || m_isChordCue);
+    m_isChordSmall = isDrawnSmall && (!isChord || m_isChordSmall);
     pugi::xml_node grace = node.child("grace");
 
     // duration string and dots
@@ -4270,7 +4313,7 @@ void MusicXmlInput::ReadMusicXmlNote(
             else {
                 MRest *mRest = new MRest();
                 element = mRest;
-                if (cue) mRest->SetCue(BOOLEAN_true);
+                SetCueAndSize(mRest, cue, isDrawnSmall);
                 if (!stepStr.empty()) mRest->SetPloc(ConvertStepToPitchName(stepStr));
                 if (const std::optional<int> octave = ToInt(octaveStr)) mRest->SetOloc(*octave);
                 if (!noteID.empty()) {
@@ -4311,7 +4354,7 @@ void MusicXmlInput::ReadMusicXmlNote(
                     rest->ResetAugmentDots();
                     if (playedDots > 0) rest->SetDots(playedDots);
                 }
-                if (cue) rest->SetCue(BOOLEAN_true);
+                SetCueAndSize(rest, cue, isDrawnSmall);
                 if (!stepStr.empty()) rest->SetPloc(ConvertStepToPitchName(stepStr));
                 if (const std::optional<int> octave = ToInt(octaveStr)) rest->SetOloc(*octave);
                 if (!noteID.empty()) {
@@ -4523,7 +4566,6 @@ void MusicXmlInput::ReadMusicXmlNote(
                 this->KeepUnbracketedRatio(node, layer, chord);
                 m_elementStackMap.at(layer).push_back(chord);
                 element = chord;
-                if (cue) chord->SetCue(BOOLEAN_true);
                 if (grace) {
                     if (grace.attribute("slash").as_bool()) {
                         chord->SetGrace(GRACE_unacc);
@@ -4547,14 +4589,9 @@ void MusicXmlInput::ReadMusicXmlNote(
                 delete note;
                 return;
             }
-            // Mark a chord as cue=true if and only if all its child notes are cue.
+            // Mark a chord as cue=true if and only if all its child notes are cue, and as small if all are drawn small.
             // (This causes it to have a smaller stem).
-            if (!cue) {
-                chord->SetCue(BOOLEAN_NONE);
-            }
-            else if (cue && chord->GetCue() != BOOLEAN_NONE) {
-                chord->SetCue(BOOLEAN_true);
-            }
+            SetCueAndSize(chord, m_isChordCue, m_isChordSmall);
             grace = pugi::xml_node();
         }
 
@@ -4568,7 +4605,7 @@ void MusicXmlInput::ReadMusicXmlNote(
                 note->SetGrace(GRACE_acc);
             }
         }
-        if (cue) note->SetCue(BOOLEAN_true);
+        SetCueAndSize(note, cue, isDrawnSmall);
 
         // set attributes to the note if we are not in a chord
         if (!isTablature && (m_elementStackMap.at(layer).empty() || !m_elementStackMap.at(layer).back()->Is(CHORD))) {

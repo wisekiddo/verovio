@@ -826,6 +826,12 @@ private:
     bool m_mRpt = false;
     /* measure repeats */
     bool m_slash = false;
+    /* Whether <cue/> is a small chord's in this file, one that plays too (MuseScore before 3.5) */
+    bool m_isCueSmall = false;
+    /* The chord being read: whether <cue/> is its first note's, all its notes are cue notes, all are drawn small */
+    bool m_isChordMarkedCue = false;
+    bool m_isChordCue = false;
+    bool m_isChordSmall = false;
     /* MIDI ticks */
     int m_ppq = -1;
     /* measure time */
