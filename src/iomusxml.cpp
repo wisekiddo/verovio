@@ -4707,20 +4707,19 @@ void MusicXmlInput::ReadMusicXmlNote(
             // or update the carried-over accidentals with current accidental value.
             if (note->HasPname()) {
                 ListOfObjects accids = note->FindAllDescendantsByType(ACCID);
+                // How the file says the note sounds: its <alter> (none is a natural). What is carried over below
+                // is only how the importer believes it sounds, from one key and one bar of accidentals held for
+                // the whole score: a part after the first is read under the key it began in (its changes of key
+                // are not read), a tie does not hold an accidental over the barline, an accidental is carried to
+                // every octave and staff, and a sound the file gives with no <accidental> is not known at all.
+                const float alter = pitch.child("alter").text().as_float();
+                const data_ACCIDENTAL_WRITTEN said = Att::AccidentalGesturalToWritten(ConvertAlterToAccid(alter));
+                // Taken only where the accidental made from it plays exactly what the file says: whole
+                // semitones the importer has a sign for. A quarter tone or three flats would be played as a
+                // natural, further from the file than what is carried (an <alter> with no sign at all gives
+                // no accidental here, which plays 0, and is never the file's own 0: that one is a natural)
+                const bool saidIsPlayed = (TransPitch::GetChromaticAlteration(ACCIDENTAL_GESTURAL_NONE, said) == alter);
                 if (!accids.size()) {
-                    // How the file says the note sounds: its <alter> (none is a natural). What is carried over below
-                    // is only how the importer believes it sounds, from one key and one bar of accidentals held for
-                    // the whole score: a part after the first is read under the key it began in (its changes of key
-                    // are not read), a tie does not hold an accidental over the barline, an accidental is carried to
-                    // every octave and staff, and a sound the file gives with no <accidental> is not known at all.
-                    const float alter = pitch.child("alter").text().as_float();
-                    const data_ACCIDENTAL_WRITTEN said = Att::AccidentalGesturalToWritten(ConvertAlterToAccid(alter));
-                    // Taken only where the accidental made from it plays exactly what the file says: whole
-                    // semitones the importer has a sign for. A quarter tone or three flats would be played as a
-                    // natural, further from the file than what is carried (an <alter> with no sign at all gives
-                    // no accidental here, which plays 0, and is never the file's own 0: that one is a natural)
-                    const bool saidIsPlayed
-                        = (TransPitch::GetChromaticAlteration(ACCIDENTAL_GESTURAL_NONE, said) == alter);
                     try {
                         // (each a copy: what the file says of this note changes nothing of what the bar carries)
                         for (musicxml::Accidental current : m_currentAccids.at(note->GetPname())) {
@@ -4763,6 +4762,14 @@ void MusicXmlInput::ReadMusicXmlNote(
                     for (Object *object : accids) {
                         Accid *accid = vrv_cast<Accid *>(object);
                         accid->SetAccidGes(Att::AccidentalWrittenToGestural(accid->GetAccid()));
+                        // (its sign is what is written, <alter> what sounds: MusicXML 4.0, <accidental>, <alter>. Where
+                        // they would not play the same key the note has <alter>'s sound: a word that is none of
+                        // MusicXML's, "double-flat", left it a natural. MuseNote RC547)
+                        if (saidIsPlayed
+                            && (TransPitch::GetChromaticAlteration(accid->GetAccidGes(), ACCIDENTAL_WRITTEN_NONE)
+                                != alter)) {
+                            accid->SetAccidGes(ConvertAlterToAccid(alter));
+                        }
                         m_currentAccids[note->GetPname()].push_back(
                             musicxml::Accidental(accid->GetAccid(), accid->GetGlyphName(), accid->GetGlyphAuth()));
                     }
@@ -6859,7 +6866,7 @@ data_ACCIDENTAL_GESTURAL MusicXmlInput::ConvertAlterToAccid(const float value)
         { 1.5, ACCIDENTAL_GESTURAL_su }, //
         { 2, ACCIDENTAL_GESTURAL_ss }, //
         { 2.5, ACCIDENTAL_GESTURAL_xu }, //
-        { 2, ACCIDENTAL_GESTURAL_ts } //
+        { 3, ACCIDENTAL_GESTURAL_ts } // (MuseNote RC547: upstream has a second 2 here)
     };
 
     const auto result = Alter2Accid.find(value);
@@ -7668,6 +7675,8 @@ std::optional<int> AlterOfWritten(data_ACCIDENTAL_WRITTEN accid)
         case ACCIDENTAL_WRITTEN_ss:
         case ACCIDENTAL_WRITTEN_x: return 2;
         case ACCIDENTAL_WRITTEN_ff: return -2;
+        case ACCIDENTAL_WRITTEN_ts: return 3; // (three, here and below: MuseNote RC547)
+        case ACCIDENTAL_WRITTEN_tf: return -3;
         default: return std::nullopt;
     }
 }
@@ -7680,6 +7689,8 @@ std::optional<int> AlterOfGestural(data_ACCIDENTAL_GESTURAL accid)
         case ACCIDENTAL_GESTURAL_f: return -1;
         case ACCIDENTAL_GESTURAL_ss: return 2;
         case ACCIDENTAL_GESTURAL_ff: return -2;
+        case ACCIDENTAL_GESTURAL_ts: return 3;
+        case ACCIDENTAL_GESTURAL_tf: return -3;
         default: return std::nullopt;
     }
 }
@@ -7693,6 +7704,8 @@ data_ACCIDENTAL_WRITTEN SignOf(int alter)
         case -1: return ACCIDENTAL_WRITTEN_f;
         case 2: return ACCIDENTAL_WRITTEN_x;
         case -2: return ACCIDENTAL_WRITTEN_ff;
+        case 3: return ACCIDENTAL_WRITTEN_ts;
+        case -3: return ACCIDENTAL_WRITTEN_tf;
         default: return ACCIDENTAL_WRITTEN_NONE;
     }
 }

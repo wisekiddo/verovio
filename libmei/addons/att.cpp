@@ -960,6 +960,8 @@ data_ACCIDENTAL_WRITTEN Att::AccidentalGesturalToWritten(data_ACCIDENTAL_GESTURA
         case ACCIDENTAL_GESTURAL_f: accid = ACCIDENTAL_WRITTEN_f; break;
         case ACCIDENTAL_GESTURAL_ss: accid = ACCIDENTAL_WRITTEN_ss; break;
         case ACCIDENTAL_GESTURAL_ff: accid = ACCIDENTAL_WRITTEN_ff; break;
+        case ACCIDENTAL_GESTURAL_ts: accid = ACCIDENTAL_WRITTEN_ts; break; // (these two: MuseNote RC547)
+        case ACCIDENTAL_GESTURAL_tf: accid = ACCIDENTAL_WRITTEN_tf; break;
         case ACCIDENTAL_GESTURAL_n: accid = ACCIDENTAL_WRITTEN_n; break;
         case ACCIDENTAL_GESTURAL_su: accid = ACCIDENTAL_WRITTEN_su; break;
         case ACCIDENTAL_GESTURAL_sd: accid = ACCIDENTAL_WRITTEN_sd; break;
@@ -979,12 +981,10 @@ data_ACCIDENTAL_GESTURAL Att::AccidentalWrittenToGestural(data_ACCIDENTAL_WRITTE
         case ACCIDENTAL_WRITTEN_ss:
         case ACCIDENTAL_WRITTEN_x: accidGes = ACCIDENTAL_GESTURAL_ss; break;
         case ACCIDENTAL_WRITTEN_ff: accidGes = ACCIDENTAL_GESTURAL_ff; break;
-        /* To verified - triple sharp missing in gestural ? */
         case ACCIDENTAL_WRITTEN_xs:
         case ACCIDENTAL_WRITTEN_sx:
-        case ACCIDENTAL_WRITTEN_ts: accidGes = ACCIDENTAL_GESTURAL_ss; break;
-        /* To be verified - triple flat missing in gestural ? */
-        case ACCIDENTAL_WRITTEN_tf: accidGes = ACCIDENTAL_GESTURAL_ff; break;
+        case ACCIDENTAL_WRITTEN_ts: accidGes = ACCIDENTAL_GESTURAL_ts; break; // (these two: MuseNote RC547)
+        case ACCIDENTAL_WRITTEN_tf: accidGes = ACCIDENTAL_GESTURAL_tf; break;
         case ACCIDENTAL_WRITTEN_n: accidGes = ACCIDENTAL_GESTURAL_n; break;
         case ACCIDENTAL_WRITTEN_nf: accidGes = ACCIDENTAL_GESTURAL_f; break;
         case ACCIDENTAL_WRITTEN_ns: accidGes = ACCIDENTAL_GESTURAL_s; break;

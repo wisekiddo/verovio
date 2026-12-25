@@ -107789,6 +107789,15 @@ string Tool_mei2hum::getHumdrumPitch(xml_node note, vector<xml_node>& children) 
 		output += acc;
 	} else if (accidvischild != "") {
 		string acc = accidToKern(accidvischild);
+		// **kern holds the pitch that sounds: where the sign that is
+		// written is another (MEI @accid.ges beside @accid), it has the
+		// one that sounds.  MuseNote RC547.
+		if (accidgeschild != "") {
+			string sound = accidToKern(accidgeschild);
+			if (sound != (acc == "n" ? "" : acc)) {
+				acc = sound;
+			}
+		}
 		output += acc;
 	} else if (accidgeschild != "") {
 		string acc = accidToKern(accidgeschild);
