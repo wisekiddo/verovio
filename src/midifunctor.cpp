@@ -875,9 +875,14 @@ FunctorCode GenerateMIDIFunctor::VisitMeasure(const Measure *measure)
         if (!scoreStart && (tempo == m_currentTempo)) continue;
         m_currentTempo = tempo;
         const int tick = MidiTick((m_totalTime + offset.ToDouble()) * m_midiFile->getTPQ());
-        // Check if there was already a tempo event added for the given tick
-        if (m_tempoEventTicks.insert(tick).second) {
-            m_midiFile->addTempo(0, tick, m_currentTempo);
+        // One tempo event at a tick, for every track: the last tempo said for it, as the timemap has it. (The first was
+        // kept: a tempo at a bar's end kept the next bar's own out of the MIDI. MuseNote RC528)
+        smf::MidiEvent *&event = m_tempoEvents[tick];
+        if (event) {
+            event->setMetaTempo(m_currentTempo);
+        }
+        else {
+            event = m_midiFile->addTempo(0, tick, m_currentTempo);
         }
     }
 

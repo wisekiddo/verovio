@@ -15,6 +15,7 @@
 #include "alignfunctor.h"
 
 namespace smf {
+class MidiEvent;
 class MidiFile;
 }
 
@@ -378,7 +379,7 @@ public:
      * Getter for properties
      */
     ///@{
-    std::set<int> GetTempoEventTicks() const { return m_tempoEventTicks; }
+    std::map<int, smf::MidiEvent *> GetTempoEvents() const { return m_tempoEvents; }
     ///@}
 
     /*
@@ -393,7 +394,7 @@ public:
     void SetLayerN(int layerN) { m_layerN = layerN; }
     void SetOctaves(const std::list<OctaveInfo> &octaves) { m_octaves = octaves; }
     void SetStaffN(int staffN) { m_staffN = staffN; }
-    void SetTempoEventTicks(const std::set<int> &ticks) { m_tempoEventTicks = ticks; }
+    void SetTempoEvents(const std::map<int, smf::MidiEvent *> &events) { m_tempoEvents = events; }
     void SetTrack(int track) { m_midiTrack = track; }
     void SetTransSemi(int transSemi) { m_transSemi = transSemi; }
     void SetInstrDef(const InstrDef *instrDef) { m_instrDef = instrDef; }
@@ -463,8 +464,8 @@ private:
     // The current tempo
     double m_currentTempo;
     // Tempo events are always added on track 0
-    // This set contains the ticks of all added tempo events to avoid multiple events at the same time
-    std::set<int> m_tempoEventTicks;
+    // The tempo event added at each tick (the MIDI file's own): there is one at a tick
+    std::map<int, smf::MidiEvent *> m_tempoEvents;
     // The last (non grace) note that was performed
     const Note *m_lastNote;
     // Expanded notes due to ornaments and tremolandi

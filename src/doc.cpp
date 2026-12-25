@@ -453,7 +453,7 @@ void Doc::ExportMIDI(smf::MidiFile *midiFile, std::map<std::string, int> *notePi
     }
 
     double tempo = MIDI_TEMPO;
-    std::set<int> tempoEventTicks; // track the ticks of added tempo events
+    std::map<int, smf::MidiEvent *> tempoEvents; // the tempo event added at each tick
 
     // set MIDI tempo (the score's own, as every tempo is read: MuseNote RC191). The tempo event at tick 0 is written
     // by the first bar, which starts with the score's tempo or one of its own (MuseNote RC189: written here first, it
@@ -616,7 +616,7 @@ void Doc::ExportMIDI(smf::MidiFile *midiFile, std::map<std::string, int> *notePi
             generateMIDI.SetTrack(midiTrack);
             generateMIDI.SetStaffN(staves.first);
             generateMIDI.SetLayerN(layers.first);
-            generateMIDI.SetTempoEventTicks(tempoEventTicks);
+            generateMIDI.SetTempoEvents(tempoEvents);
             generateMIDI.SetTransSemi(transSemi);
             generateMIDI.SetCurrentTempo(tempo);
             generateMIDI.SetOctaves(initMIDI.GetOctaves());
@@ -629,7 +629,7 @@ void Doc::ExportMIDI(smf::MidiFile *midiFile, std::map<std::string, int> *notePi
             // LogDebug("Exporting track %d ----------------", midiTrack);
             this->Process(generateMIDI);
 
-            tempoEventTicks = generateMIDI.GetTempoEventTicks();
+            tempoEvents = generateMIDI.GetTempoEvents();
             // Process them only once per staff
             controlEvents = false;
         }
