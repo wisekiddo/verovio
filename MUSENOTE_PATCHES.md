@@ -2989,6 +2989,937 @@ subcase (it fails on tb.18); no output of the parity set changes.
 
 **Upstream status**: not offered.
 
+### 397. Nothing is divided by a number of the file that is 0 (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC653, finding W659). Ours.
+
+- **The cause.** What the engine divides by came from the file in six places, and nothing asked whether it is 0: a
+  meter over 0 in a group of meters (`MeterSigGrp::GetSimplifiedMeterSig()` and both MusicXML readers), a hairpin
+  from or to nothing whose ends meet on the page, a chord that says it has no dots, holds a dotted note and has a
+  tie, a fraction over 0 in two of the built-in Humdrum tools (`meter` and `binroll`), and an EsAC tune's meter. An
+  ARM processor answers 0 and goes on. An Intel one ends the process, and Android's engine is built for both
+  (`x86_64`: many Chromebooks).
+- **The standard.** C++, [expr.mul]: a whole number divided by 0 has no defined result. MusicXML 4.0 (`<beat-type>`)
+  and MEI 5.1 (`meterSig@unit`) set the lower number no limit, so a file that says 0 is read, not refused.
+- **The fix.** A meter over 0 in a group has its upper number drawn, as one that stands alone, and nothing is counted
+  by it: the group's meter is that of its others. A hairpin of no length and a chord of no dots move nothing, an
+  infinite value in a Humdrum tool has no whole part, and an EsAC tune over 0 is one whose meter is not told. The
+  frozen 6.2.0 reader (`iomusxml620.cpp`, by patch 129's rule) gives 0 there, as its division did on ARM and as patch
+  142 has it.
+- **What it changes.** None of the 4,144 files has such a number. A user's file that has one opens on an Intel-type
+  Android device too, where it closed the app.
+
+### 396. The offset of a mark is its time in a file of MuseScore (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC646, finding W642), on patch 265 (RC385). Ours.
+
+- **The cause.** MuseScore writes a mark that stands between two notes at the note before it, or at the bar's end,
+  with the time between them as an `<offset>` that does not say whether it sounds. Since patch 265 such an offset
+  moved what is drawn alone, in every file, and the tempo or dynamic played from the place where it is written.
+- **The standard.** MusicXML 4.0, `<offset>`: it moves how a direction looks, and what is played only with
+  `sound="yes"`. MuseScore's writer gives each mark's own time and never says that word, and its reader adds the
+  offset to the time of every mark (3.6.2 and 4.6.0).
+- **The fix.** In a file whose `<software>` is MuseScore, an offset that does not say whether it sounds is a time. It
+  is one within its bar alone: MuseScore's marks stand in the bar that they are written in, and an offset that leads
+  out of it (0.9.4 and 1.3 wrote some) is as the standard has it. So is every other program's, and one that says
+  `yes` or `no` is what it says.
+- **What it changes.** In five Catalog pieces, as their files were until 2026-12-24, 25 tempos play at their time
+  again, as in the app of the stores (the files since then say it themselves), and 2 dynamics have it. No page
+  changes, and no song sounds otherwise.
+
+### 393. A reference is followed only to what it can lead to (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC627, finding W615). Ours.
+
+- **The cause.** An element of MEI names others by their ids, and a file can name any element there, or one that is
+  not there. Five references were followed without asking, and each ended the process: the list of a `<beamSpan>`,
+  where a clef, a syllable, a tremolo or a tuplet was asked for a note's length; `@sameas`, where a note that is the
+  same as its bar or its chord was played as that, and a sign that is the same as its note was played for ever; the
+  start of a mark at a tremolo of two notes or a grace group, which have no time of their own; the start of a
+  `<reh>`, where there is none; and `@next`, which was taken for the end of any mark that has none: a slur, a tie, a
+  hairpin or a bracket was laid out by an end it did not have, and a next that is a note, a bar or a mark that begins
+  nowhere was asked for its start. Other marks at such a group stood at the left of their bar, and a Humdrum copy
+  left them out, or wrote the end of a slur alone. And a chord that a beam names by one of its notes kept its flag
+  beside the beam. An element with a `@sameas` is not drawn, and what stands in it has no box: a beam over such a
+  rest, and a tremolo at such a note with a dot, were set out by numbers that nobody had set. An empty `xml:id` was
+  taken for an id: in the copy of a passage that is played again, each reference that is not there led to the element
+  without a name, and its notes were silent the second time, or the process ended.
+- **The standard.** MEI 5.1: `@plist` names what takes part, and a `<beamSpan>` goes from one event to another;
+  `@sameas` names the element that this one is the same as; `@startid` and `@endid` name the first and the last
+  element of the events that a mark applies to; `@next` points to the next one of what belongs together, and a
+  hairpin, a slur or an octave line still has to say its own end (one of `@dur`, `@dur.ges`, `@endid` and
+  `@tstamp2`). W3C, xml:id: an id is a name, of one character or more; MusicXML's `id` is the same (xs:ID).
+- **The fix.** A `<beamSpan>` has the events that a `<beam>` would have, each once: the notes of a group for the
+  group, a chord for its notes. Only something of a voice is the same as something of a voice: any other link leads
+  to nothing, as one to an element that is not there, and the warning stays. A mark at a tremolo of two notes or a
+  grace group begins at its first event and ends at its last, on the page, in the sound and in a Humdrum copy. A
+  `<reh>` without a start hides no bar number. A direction, a dynamic, an octave line and a pitch bend that have no
+  end are drawn on to where their next begins, as before; any other mark needs an end of its own, as without a next,
+  and a next that begins nowhere is none. An empty id is no id, whatever the format: the element keeps the one that
+  the engine gave it. What was not drawn is in the way of nothing, and a tuplet that is not drawn has no bracket to
+  make room for or to move (two assertions ended a debug build there).
+- **What it changes.** No page of a song or a Catalog piece changes; a user's MEI file with such a reference opens,
+  where the app was closed.
+
+### 392. Each note of a repeat is named after the note that it repeats (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC626, finding W614). Ours.
+
+- **The cause.** A passage that is played again is copied, and each element of the copy is named after the one it
+  copies. The names came from two lists, all elements of the passage and all of the copy, paired by their place. A
+  remark (`<annot>`), a block of text (`<div>`) and a page header get no copy, so after one of them each note had the
+  name of the next: the time map gave other notes for the second time through, a tie or a slur of the repeat joined
+  other notes, and a `<beamSpan>` that took a tremolo for a note so ended the process.
+- **The standard.** MEI 5.1, `<expansion>`: it names the sections that are played, in their order; what is played
+  again is the same music.
+- **The fix.** An element and its copy are named together, child by child, past what has no copy. (An element of a
+  class without a copy is left out by design: the assertion that there is none, which ended a debug build, is gone.)
+- **What it changes.** No song or Catalog piece holds one of these in a repeat. In a user's MEI file that does, the
+  right notes light up and are held the second time.
+
+### 391. A roll that is not drawn moves nothing (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC625, finding W613). Ours.
+
+- **The cause.** A staff that is hidden in every bar of a line is taken out of the line, and the roll of a chord on
+  it is not drawn. What keeps a roll clear of the notes before it asked for the roll's place all the same. There is
+  none, and the process ended.
+- **The standard.** MusicXML 4.0, `<staff-details>`: `print-object` says whether a staff is shown; MEI 5.1,
+  `@visible`: the same.
+- **The fix.** A roll that has no place moves nothing.
+- **What it changes.** None of the 4,144 files hides a staff; a user's file that hides one under a rolled chord
+  opens, where the app was closed.
+
+### 390. A file whose bars do not begin together is refused, and the process goes on (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC624, finding W612). Ours.
+
+- **The cause.** In MusicXML the bars of one part may begin where those of the others do not (`<measure
+  non-controlling="yes">`). The reader does not read such music. It said so and then ended the process, and with it
+  the app.
+- **The standard.** MusicXML 4.0, `<measure>`: `non-controlling` is for music whose parts have bars of different
+  lengths at one time. How a file that cannot be read is told of is the library's own rule: it is refused, with a
+  message.
+- **The fix.** The reader refuses the file with the message it had; so does the reader kept of 6.2.0. No other place
+  of the engine ends the process by itself.
+- **What it changes.** None of the 4,144 files has such a bar. A user's file that has one is still not opened, but
+  the app stays open.
+
+### 389. A figured bass is the staff's whose spine stands before it (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC622, finding W609). Ours.
+
+- **The cause.** Which staff a `**fb` column belongs to was counted at six places in four ways: all spines of notes,
+  with the hidden and the resting ones that have no staff on the page; all fields of a line, a split spine twice; the
+  spines named `**kern` alone; or from the other end. The place could lie past the end of the list, or, for a resting
+  staff that splits, before its start: the process ended, or the file was refused. And with the staves written from
+  the top down, the brackets of the other staff's tuplets were turned away from the figures.
+- **The standard.** Verovio's Humdrum documentation, "Figured bass": the figures are placed below the staff before
+  them, and above it from `*above` on.
+- **The fix.** The staff is looked up by its spine, where all else finds it. A figured bass before the first staff is
+  that staff's. One beside a staff that is not on the page is not shown. A staff that rests has no voices there
+  either, however its spine splits. The lists of what is told of a spine have a place for each spine, not a thousand.
+- **What it changes.** No song or Catalog piece has a figured bass in Humdrum; a user's file that hides or splits a
+  staff beside one opens.
+
+### 388. What stands beside the staves of old notation goes with them into the new system (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC621, finding W608). Ours.
+
+- **The cause.** A score in mensural notation or neumes is read as one endless bar, and its content is then moved
+  into a system that can break anywhere, kind by kind. An editorial element around sections and a block of text were
+  in no kind: they were deleted with the old system, while the editorial element's end was moved and asked for its
+  start: the process ended. The text was only gone, from the page and from the saved score.
+- **The standard.** MEI 5.1, `<section>`: it may hold annotations, readings, corrections and blocks of text beside
+  its staves.
+- **The fix.** All that stands in the system goes with it, in its order. The conversion to common notation, an option
+  that the app does not use, has the same rule.
+- **What it changes.** No song or Catalog piece is in old notation; a user's file with a remark in a section opens,
+  where the app was closed.
+
+### 387. The signs of each notation are counted for its own spines (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC620, finding W607). Ours.
+
+- **The cause.** The signs before the notes are counted once for `**kern` and once for `**mens`. The second count
+  went through the `**kern` notes too, which have no place in its table: it read and wrote before the table's start,
+  which gave wrong signs or ended the process.
+- **The standard.** Humdrum User's Guide, ch. 5: each spine has the representation that its exclusive interpretation
+  names, and a file may mix them.
+- **The fix.** Each count goes through the spines that it was asked for.
+- **What it changes.** No song or Catalog piece has both; a user's file that has them opens with its own signs.
+
+### 386. A stem starts at a head that is drawn with lines, or whose number the font has not (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC619, finding W606). Ours.
+
+- **The cause.** Where a stem meets its head was asked of the head's sign. A note longer than a semibreve of old
+  notation has none, it is drawn with lines, and neither has a head given by a number that the music font lacks: the
+  process ended when the page was drawn. A note of nine flags (a 2048th) has none for them, and neither has a double
+  sharp or flat with an arrow over a trill, a mordent or a turn: each ended the process too. And a note of old
+  notation never got its stem, which a beam and a tremolo ask of every note in them.
+- **The standard.** MEI 5.1, data.DURATION: a note, also one of a chord, may have any value up to maxima, and those
+  of mensural notation; data.HEADSHAPE: a head may be given by its number. MusicXML 4.0, `<type>`: up to maxima;
+  accidental-value: `double-sharp-up` and the three like it. SMuFL has flags up to the 1024th.
+- **The fix.** Without a sign the stem starts at the head's usual place. A number that the font lacks gives the plain
+  head, as it does for every other sign. No sign has no size, wherever one is asked for. The note's stem is told
+  before the notes of old notation are left for having no flag.
+- **What it changes.** None of the 4,144 files has such a note; a user's file that has one opens, where the app was
+  closed.
+
+### 385. What a tool leaves is read again before anything goes on with it (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC618, finding W605), on patches 229 (RC330) and 372 (RC541). Ours.
+
+- **The cause.** A Humdrum file can start one of about ninety tools (`!!!filter: recip`). A tool that changes the
+  score where it stands left the fields it added without a track, a place and a length, and the next tool or the
+  reader went on with them: `recip`, `metlev` and `phrase` never ended, `deg` ended the process. A tool that was not
+  given the value of an option (`recip -k`, without the number) was run all the same, and left the score half done:
+  nobody read that again, and the reader never ended on it (`recip`, `metlev`, `phrase`, `imitation`, `fb`). What was
+  held against one text was held against the next, and `kernify`, which gives a movement without staves its own, gave
+  the second movement the text of both. Two tools wrote a text that is wrong in itself: `recip` joined the parts of
+  two spines on one line and took a spine's number for its place on it, and a `**recip` column had no length, so that
+  all notes beside one came late, in a typed file too. And tools asked their own lists for places that they have not:
+  an option's name of 1,024 letters, a bar line without a number, a bar, line, staff or label that the score has not,
+  a staff or a note in a text that has none, on a line a staff that begins later or has ended (`sab2gs`, `satb2gs`,
+  `deg -I`), the fields of a line that holds a remark. An analysis that ended early left lists that point at fields
+  which are gone, and what `extract -t` and `myank` had found in a text was read when that text was gone. And the
+  reader itself had room for the beams, slurs and phrases of eight voices of a staff and four levels of `&`, and
+  called itself for every empty line under a held note. A staff whose spine begins later (`*+`) had its place in the
+  score looked for past its own end where nothing beside it has a rhythm, a text column for one: that ended the
+  process, of a file without a tool too. The bars before such a staff were left out where it is the top one.
+- **The standard.** Humdrum User's Guide, ch. 3: the output of one command is the input of the next, so each reads a
+  text; ch. 5: neighbouring `*v` on one line are one join, and `*+` adds a spine at any place in the score.
+  POSIX.1-2017, 12.2, guidelines 10 and 13: `--` ends the options, and `-` is an operand.
+- **The fix.** What a tool changed in place is written and read again, without the rhythm, as the reader reads a
+  file. A tool whose options cannot be read is not run, as humlib's own programs end then, and the score is read as
+  it stands. A text that cannot be read ends the pipeline; it is said, and left out, after the tools as before them.
+  Each movement has a `kernify` of its own, and keeps its name. `recip` writes two joins on two lines, and `**recip`
+  has a length, as `hasRhythm()` says of it. Every option of the 83 tools that the filter runs was tried, each on its
+  own, over odd scores on a memory-checked engine, and each place that asked past the end of a list asks first. The
+  lists of open beams, slurs and phrases are as long as the staff has voices and levels. The class that searches a
+  text (`HumRegex`) keeps it, since what it finds points into it. A spine that begins later goes on where the music
+  before it stands, or begins it; the bars begin with the staff that begins first; and what the header has of a staff
+  is no change where its spine begins. `recip` says that it can add nothing beside spines that change places or begin
+  later.
+- **What it changes.** No song or Catalog piece starts a tool. A user's Humdrum file that does so opens, where the
+  app was closed or never came back; one with a `**recip` column plays in time, and one whose staff joins later has
+  all its bars.
+
+### 384. A group of meters with no meter in it gives none (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC615, finding W602). Ours.
+
+- **The cause.** A `<meterSigGrp>` was asked for its first meter, or its next, also where it holds none: the process
+  ended as soon as the score was read.
+- **The standard.** MEI 5.1, `<meterSigGrp>`: it holds two meters or more, which may be groups themselves. This
+  reader leaves a group in a group out, so a file that is valid can leave one empty.
+- **The fix.** Such a group gives no meter, as one with `func="mixed"` gave none already, and the meter before it
+  goes on. Each that asks was ready for that.
+- **What it changes.** None of the Catalog's MEI pieces has one; a user's file that has it opens, where the app was
+  closed.
+
+### 383. What the file's first part changes stands at its own bar (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC614, finding W601), on patch 150 (RC127). Ours.
+
+- **The cause.** The parts are read in the order of the `<part-list>`, and the keys, meters, breaks and tunings that
+  are the whole score's are those of the file's first `<part>`. Where that one is listed later, every bar was there
+  already when it was read, and all it changes went after the last bar, into one `<scoreDef>`. Patch 150, which hands
+  a bar's change to its staves, took one bar's sign for another's there and ended the process. And where the first
+  `<part>` has no id or is not listed it is not read at all, and a change of all the other staves was lost.
+- **The standard.** MusicXML 4.0: a `<part>` is tied to its `<score-part>` by its id, and the list gives the parts'
+  order from top to bottom, so the two may stand in different orders; `<attributes>` change the music from the place
+  in the score where they stand.
+- **The fix.** Each change and each break stands before the bar of the score that its measure is read for. No note,
+  chord or rest has another id: the one `<scoreDef>` that 6.2.0 made takes its own as before, and any other stands
+  beside the sequence. Where the file's first `<part>` is not read, a change of all staves is written from theirs,
+  when every note has its id.
+- **What it changes.** One song's page: A House Is Not A Home shows its four changes of meter. A user's file of that
+  kind opens, where the app was closed.
+
+### 382. A number that no score can have is held to the range it can have (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC613, finding W600). Ours.
+
+- **The cause.** A rest of -4 bars, a staff of size 0 and a note in octave 99999 were taken as they stand, and what
+  is drawn, played or copied goes on by them: the rest's signs and the dots of a repeat without end, each of fifty
+  thousand ledger lines, two thousand million bars of time, a minute for a part of 32767 staves, and 2.4 GB for the
+  Humdrum copy of a verse numbered 99999. A MusicXML bar had as many blank pages before it (`<print blank-page>`),
+  and as many slashes in it, one for each beat, as the file says: two thousand million of either filled the memory.
+  And a staff plays in the MIDI track that has its number: one numbered two thousand million, or a track of -1,
+  filled the memory or ended the process.
+- **The standard.** MusicXML 4.0 and MEI 5.1: the bars of a rest are a positive integer, an octave is 0 to 9; in
+  MusicXML a string is numbered from 1, `blank-page` is a positive integer, and a `<staff-size>` is not negative; in
+  MEI `@midi.track` is a positive integer. A Standard MIDI File counts its tracks in 16 bits. Neither format says how
+  large a staff may be, nor how many a part may have: MuseScore's own range for the size is 10% to 1000%, and it
+  takes 4 staves of a part.
+- **The fix.** Each has its range at the one place that every format goes through: `MultiRest::GetBars()` is 1 or
+  more, and so are the bars that the Humdrum writer reads for itself; `StaffDef::GetStaffSize()`, asked in the nine
+  places that took the raw number, is 10 to 1000, and 100 where the file's size is none; nothing stands further from
+  its staff than `LOC_LIMIT`, 100 steps, more than those octaves reach in any clef; a part has 100 staves at the most
+  and a Humdrum copy 100 verses; a bar has `COUNT_LIMIT`, 10,000, blank pages before it and slashes in it at the
+  most, in the frozen 6.2.0 reader too (`iomusxml620.cpp`, by patch 129's rule); a staff or an instrument whose
+  number no track can have plays in the next free track. A MusicXML bar whose `<multiple-rest>` says less than 1 is
+  read as any other, as MuseScore reads it.
+- **What it changes.** None of the 4,144 files has such a number; a user's file that has one opens, where the app
+  never came back.
+
+### 381. The end of a principal voice that never began ends nothing (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC611, finding W597). Ours.
+
+- **The cause.** A `<principal-voice type="stop">` closes the first bracket that is open, and took it from an empty
+  list where none is: the process ended.
+- **The standard.** MusicXML 4.0, `<principal-voice>`: it is a start or a stop, and nothing is said of one without
+  the other.
+- **The fix.** It asks first whether one is open, as a `<bracket>`'s end does, and the log names the measure.
+- **What it changes.** None of the 4,144 files has a principal voice; a user's file that has only its end opens,
+  where the app was closed.
+
+### 380. The ratio of a tablature's notes goes around their group (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC597, finding W579), on patch 52. Ours.
+
+- **The cause.** A ratio that no `<tuplet>` shows makes a hidden tuplet, and it went around the note inside its
+  `<tabGrp>`: the group's own value was not shortened, and what followed came late.
+- **The standard.** MEI 5.1 has no `<tuplet>` in a `<tabGrp>`: the group is what has the value. MusicXML 4.0,
+  `<time-modification>`, is the note's, shown or not.
+- **The fix.** Around the whole `<tabGrp>`, once, as around a chord.
+- **What it changes.** None of the 4,144 files has a tablature; a user's guitar tablature keeps the time of its
+  triplets.
+
+### 379. A line break between two texts of one mark divides them (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC595, finding W578), on patch 89 (RC103). Ours.
+
+- **The cause.** A line break at a text's end was taken for the file's layout, also where another text of the same
+  mark follows, and both stood on one line.
+- **The standard.** MusicXML 4.0: a `<direction-type>` is one mark, which may hold several `<words>`; the white space
+  of a text is its own.
+- **The fix.** It is layout only where the mark ends, and an `<lb/>` inside the first text's own `<rend>` where more
+  of it follows.
+- **What it changes.** The heading of Moonlight's first movement stands on two lines. It is the one mark of the 4,144
+  files with such a break.
+
+### 378. A syllable is held over bars and lines (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC589, finding W572), on patch 214 (RC295). Ours.
+
+- **The cause.** A held syllable was kept for one line of words and one bar: a "|", the next line of words or the
+  next line of music ended it.
+- **The standard.** ABC 2.1, 5.1: "_" holds the syllable before it for one more note, "|" goes on to the next bar.
+  Neither ends at a bar or a line, and abcjs and abcm2ps hold on over both. Where a bar has its words already, the
+  "|" after them says no more than that.
+- **The fix.** A "_" is kept with its note, by verse, and once the tune is read each voice's syllables are held over
+  its notes: to the next syllable, or to the first note with neither, where the line ends. Words that have a bar for
+  each bar of their music keep to it, as before: a "_" or a "*" past the end of its bar is not sung in the next, "|"
+  does not go on from it, and the line is drawn to there.
+- **What it changes.** No song; ABC files, and the app's own ABC copies opened again. A copy of MuseNote 3.1 or 3.2
+  has a song's own underscores ("say __") as they are, and its words stand where they did.
+
+### 377. The "b" and "#" of a chord symbol are signs (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC588, finding W570), with patch 337. Ours.
+
+- **The cause.** A chord symbol kept the letters as typed, "Bb7", where one of MusicXML or MEI has the signs.
+- **The standard.** ABC 2.1, 4.18: a note, its accidental ("b" or "#"), its kind and its bass; a program should not
+  be strict about it. abcjs and abcm2ps print the signs.
+- **The fix.** The signs of its note names, by the function that finds them for a transposition, and of its altered
+  degrees (right before a number, not first in a word). A text that only begins as a name does ("About 120"), and an
+  annotation, stay as typed.
+- **What it changes.** No song; ABC files that users open.
+
+### 376. A rolled chord is as fast as its shortest note needs (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC586, finding W566). Ours.
+
+- **The cause.** The keys of a roll were struck one fixed step apart, also in a chord shorter than its roll: the last
+  ones after they were let go.
+- **The standard.** MEI 5.1, `<arpeg>`, and MusicXML 4.0, `<arpeggiate>`, give a roll no speed. MuseScore parts the
+  chord's length among its notes, at most its own fixed step (`arpeggiorenderer.cpp`).
+- **The fix.** The step is no longer than lets each key sound before it is let go. A note that a tie holds from
+  before is not struck and needs none.
+- **What it changes.** The Prelude in C minor (WTC 1), bar 34: one note.
+
+### 375. An octave line stands over every voice of its staff, by the time of its notes (tb.83)
+
+MuseNote plan V3_3_0_19 (root causes RC582, RC606, findings W562, W591). Ours.
+
+- **The cause.** The MusicXML reader took for a line's notes those written between its start and its stop, and a file
+  writes the voices of a bar one after the other: a second voice stood under the line or not by chance. The player
+  and the Humdrum converter moved one voice of the staff. And a note whose head is not drawn kept its ledger lines,
+  which patch 375 alone would have shown in one more bar.
+- **The standard.** MusicXML 4.0, `<octave-shift>`, and start-stop-continue: start and stop are said in the order of
+  the score, not in that of the file; number-level tells apart what overlaps in the file, so two lines of one number
+  may overlap in the score, one in each voice. MEI 5.1, `<octave>`: its @staff, and a @layer where it names one.
+  MuseScore's reader goes by the staff and the time (`importmusicxmlpass1.cpp`), and it writes a hidden note as
+  `<notehead>none</notehead>` and draws no ledger line for it.
+- **The fix.** The lines are placed once their part is read, over what is drawn on their staff from their start to
+  their stop, by time; a stop is for the line its number names, else for its own staff's. Where two lines are open at
+  once, a line has the stop that the file has next for its number, and a note goes with its own voice's line, or with
+  the last that the file starts before it. The player and the converter move every voice, or the one @layer names,
+  and none under a line whose notes say themselves where they sound (@oct.ges). A head that is not drawn has no
+  ledger line. The app keeps a user's mark by its note's written octave, so it knows the note at its place by the
+  octave it had before too (`MeiNoteRecord.wasDescribedAs`).
+- **What it changes.** La Campanella (113 notes), the Toccata (7) and Ballade No. 1 (2; and its stray ledger lines).
+  A copy saved before keeps its notes where they are, and sounds right; its stray ledger lines go too.
+
+### 374. Ties and grace notes agree (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC581, finding W561). Ours.
+
+- **The cause.** A tie's length was read before the grace notes have times of their own: a note tied to a grace note
+  was not struck at all, and a grace note held into its main note sounded one note late.
+- **The standard.** MEI 5.1, data.GRACE: "unacc" takes its time from the note before, "acc" from the note after.
+  MusicXML's `<tied>` holds a note to the end of the last one.
+- **The fix.** One function places the grace notes, where three did, and the ties are read after it.
+- **What it changes.** No song by itself; a user's file with such a tie.
+
+### 373. A sign at a grace note is that note's (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC578, findings W552, W560). Ours.
+
+- **The cause.** A ")" or a "-" inside the braces was given to the last main note before them, so a slur that ends on
+  a grace note took the end of a later one; and ">" and "<" after grace notes were passed over.
+- **The standard.** ABC 2.1, 4.11 and 4.12: slurs and ties belong to the note the sign stands at, and a broken rhythm
+  takes no notice of grace notes.
+- **The fix.** Inside the braces a sign is the event's before it, grace or not; a tie from a grace note goes to the
+  next note of its pitch in the group, or to the main note after it; a broken rhythm looks past the braces.
+- **What it changes.** No song; ABC files with grace notes.
+
+### 372. A work of several movements is one copy of several segments (tb.83)
+
+MuseNote plan V3_3_0_19 (root causes RC541, RC590, findings W509, W573). Ours.
+
+- **The cause.** The converter wrote the first `<mdiv>` alone, and the reader read the first segment alone. A text
+  that humlib cannot analyse was converted all the same, and a stream that begins with comments gave a score with no
+  page: either ended the process.
+- **The standard.** Humdrum Extras: several texts in one stream, each after a `!!!!SEGMENT:` line.
+- **The fix.** Each movement is a segment, and each segment an `<mdiv>`. A text without spines, or that cannot be
+  analysed, is left out before any tool goes over it, and a file with none is refused.
+- **What it changes.** The quartet's copy has its four movements. A damaged Humdrum file is refused, where the app
+  was closed.
+
+### 371. A tie from one staff to another is kept, and a chain of ties lasts to its last note (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC540, finding W508), with patch 365. Ours.
+
+- **The cause.** "[" and "]" are looked for in one spine, so a tie to the other hand was lost in the copy; and the
+  player joined a chain only in the order its ties stand in, and added up the lengths of its notes.
+- **The standard.** Verovio's Humdrum documentation, "Cross-staff tied notes": the link signifier before each mark
+  ("N[", "N_", "N]") with `!!!RDF**kern: N = linked`.
+- **The fix.** The converter writes the linked form, which the reader knows. The player joins ties in any order and
+  holds a note to the end of the last one, over what stands between; a tie that goes back holds nothing.
+- **What it changes.** The copies of two Catalog pieces (five notes), and the player's side of 365's seven notes.
+
+### 370. A mark inside a rest of several bars stands at its own time (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC573, finding W544). Ours.
+
+- **The cause.** The bars of such a rest are one measure on the page. The marks of the later ones were set at its
+  start, their chord symbols left out, and a line that goes over the rest counted each of them. The Humdrum copy
+  writes the rest out as its bars, and gave the first of them every mark.
+- **The standard.** MusicXML 4.0, `<multiple-rest>`: it shows several bars as one; each bar is still written, with
+  its marks.
+- **The fix.** Each mark stands at its own time of the rest, in proportion, and so does what its `<offset>` says; a
+  line counts the rest as the one measure it is. The rest's length is counted in fractions, so that no meter a file
+  can say takes a mark out of it; and it is a full bar also where a bar is no whole number of the file's ticks. In
+  the Humdrum copy each mark goes with the bar it stands in; the Humdrum reader joins the bars without one again, and
+  takes what stands before the next barline for the next bar's.
+- **What it changes.** Superstition, bar 35 (v1 and v2): "D.S. al Coda" at the rest's end, in its Humdrum copy too.
+
+### 369. A rehearsal mark stands at its beat (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC572, finding W543). Ours.
+
+- **The cause.** It was read with no time and stood at its bar's start, and the Humdrum copy said no time of one
+  either.
+- **The standard.** MusicXML 4.0: a `<direction>` stands at the place of the cursor. MEI 5.1, `<reh>` has @tstamp.
+- **The fix.** It gets the time it is written at. The Humdrum copy writes it as the mark's `qo`, the quarter notes
+  from the barline, which Verovio's Humdrum reader reads.
+- **What it changes.** Mack The Knife, Josie, J'ai Deux Amours, Superstition and Baila Esta Cumbia.
+
+### 368. A grace note with no value is an eighth (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC571, finding W542). Ours.
+
+- **The cause.** MusicXML lets a note leave its `<type>` out. A grace note then had no value and was drawn as a head
+  with no stem.
+- **The standard.** MusicXML 4.0: `<type>` is optional, and a grace note has no `<duration>` to tell it from.
+  MuseScore and this engine's ABC reader take an eighth.
+- **The fix.** An eighth. The app knows a user's mark on such a note at its place by the description without a value
+  too (`MeiNoteRecord.wasDescribedAs`).
+- **What it changes.** I Believe I Can Fly, It Ends Tonight and Under the Bridge (v1 and v2 of each).
+
+### 367. A sign inside a chord's brackets is the next note's (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC570, finding W541). Ours.
+
+- **The cause.** One inside the brackets went on the chord, and its short form was not read there.
+- **The standard.** ABC 2.1, 4.17: a decoration may be one note's of the chord, inside the brackets, or the whole
+  chord's, before them.
+- **The fix.** A finger or an ornament is its note's; an articulation, which stands on the stem all the notes share,
+  and any other mark stay the chord's.
+- **What it changes.** No song; an ABC file with finger numbers in its chords.
+
+### 366. A tuplet given by its ends holds those notes alone (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC551, finding W521). Ours.
+
+- **The cause.** A `<tupletSpan>` was made a tuplet around the outermost elements that hold its two ends, so a beam
+  that holds one end went in whole.
+- **The standard.** MEI 5.1, `<tupletSpan>`: from its @startid to its @endid.
+- **The fix.** Where the beam holds more than the span, the tuplet goes into the beam.
+- **What it changes.** 27 of the 409 tuplets of Beethoven's quartet.
+
+### 365. A tie holds over the notes between its two (tb.83)
+
+MuseNote plan V3_3_0_19 (root causes RC549, RC550, findings W519, W520), on patch 62 (W55). Ours.
+
+- **The cause.** The reader joined neighbours alone, because some files write slurs as ties.
+- **The standard.** MusicXML 4.0, `<tie>` and `<tied>`: a start on the first note and a stop on the second of one
+  pitch, with nothing said of what its voice plays between them.
+- **The fix.** At the bar's end a stop left over also ends the start left over of its pitch, over notes alone: no
+  rest between, and no start between that has no stop (the sign of a slur written as ties). The player's half is
+  patch 371.
+- **What it changes.** Arabesque No. 1 (bar 26) and the Prelude in C minor (bars 34 and 38): seven held notes are not
+  struck again.
+
+### 364. A note's sound is its pitch's (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC547, finding W517). Ours.
+
+- **The cause.** A note with an `<accidental>` took its sound from the sign alone, so a word that is none of
+  MusicXML's left it a natural.
+- **The standard.** MusicXML 4.0: `<alter>` is the alteration that sounds, `<accidental>` the sign that is written.
+  **kern holds the pitch that sounds.
+- **The fix.** `<alter>` decides what sounds, and a sign the reader does not know is told from it. The Humdrum copy
+  writes the pitch that sounds, up to three sharps or flats.
+- **What it changes.** My Prayer v2 (live), bars 3 and 7: B double flat. Nobody's Perfect v1 (replaced), bar 73.
+
+### 363. A chord's glissando is each note's own (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC546, finding W516). Ours.
+
+- **The cause.** It was put on the chord's first child, which is a `<verse>` where the chord has words: no line was
+  drawn.
+- **The standard.** MusicXML 4.0: `<notations>`, and the `<glissando>` or `<slide>` in it, is a note's.
+- **The fix.** Each note of the chord has the line its own `<notations>` say.
+- **What it changes.** Help!, bar 43 (v1 and v2).
+
+### 362. The signs a backslash makes are read in their order (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC533, finding W498). Ours.
+
+- **The cause.** A line was cut at its first "%" of any kind, before the signs were read.
+- **The standard.** ABC 2.1, 8.2: "\\", "\%" and "\&" are a backslash, a percent sign and an ampersand; \u has four
+  digits.
+- **The fix.** A comment begins at the first "%" that no backslash stands before; "\U" with eight digits is a code
+  point too, and "\~n" in sung words is one letter.
+- **What it changes.** No song; an ABC file with "100\%" keeps the rest of its line.
+
+### 361. An octave clef with no side given has its 8 below (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC553, finding W523). Ours.
+
+- **The cause.** A clef with @dis and no @dis.place was drawn with the 8 below, but its notes and its key signature
+  were placed as under a clef without one.
+- **The standard.** MEI 5.1 gives @dis.place no default. The usual clef with an 8 is the tenor's, below, and that is
+  what the engine draws.
+- **The fix.** Below, for the notes and the key signature too.
+- **What it changes.** The Hymn to Joy's tenor (148 notes) stands an octave higher, in its place.
+
+### 360. A clef is its staff's, for every voice (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC552, finding W522). Ours.
+
+- **The cause.** A note was put at its height by the last clef of its own layer, which is another than the one drawn
+  where a file has the change in one layer alone, or at another time in each.
+- **The standard.** On paper a staff has one clef at a time. MEI 5.1: a `<clef>` in a layer changes the staff's clef;
+  a copy of it in the other layers is a @sameas.
+- **The fix.** Each note is read by the clef drawn last before it on its staff, grace notes too, and the next bar
+  begins with the last clef in time.
+- **What it changes.** The Mazurka op. 6/1, Scarlatti's sonata, the Toccata and the Pathétique's second movement; and
+  copies saved before, which are right when they are opened (Clair de Lune, bars 66 to 69). With 359 and 361 no head
+  shows another note than the one that sounds: 229 do with tb.82, in seven Catalog pieces.
+
+### 359. A clef change stands at its time (tb.83)
+
+MuseNote plan V3_3_0_19 (root causes RC543, RC545, RC558, findings W513, W515, W529), on patch 358. Ours.
+
+- **The cause.** A clef's place in a voice is what the voice holds before it. Inside time that shows nothing the clef
+  stood after that time, after a voice that ends early where the voice ends, and in an empty staff it was lost. A
+  hidden dotted rest written anew for its ticks kept its dots.
+- **The standard.** MusicXML 4.0, `<attributes>`: a change inside a bar counts in the order of the score, not in that
+  of the file. MEI 5.1: a `<clef>` among a layer's events stands at the time of what precedes it.
+- **The fix.** The unseen time ends at its clef: it is two, with the clef between them, or is added up to it. A rest
+  written anew takes no dots with it.
+- **What it changes.** La Campanella (bar 129 among them), Arabesque No. 1 and the Toccata.
+
+### 358. A place in a bar is counted exactly, not in the file's rounded lengths (tb.83)
+
+MuseNote plan V3_3_0_19 (root causes RC532, RC543, RC544, RC591, RC593, findings W497, W513, W514, W574, W576). Ours.
+
+- **The cause.** Divisions round a length that is no whole number of them, and the MusicXML reader counted places in
+  the rounded lengths while its notes last the exact ones: a later voice began up to 14 ticks late, and hair-thin
+  gaps were filled. A clef change in a gap was lost or late; `<divisions>` of 0 with a gap never ended; a `<backup>`
+  past the bar's beginning was followed; and a gap of an uncommon length in a Humdrum file lasted a quarter.
+- **The standard.** MusicXML 4.0, `<divisions>`: a positive number of divisions per quarter note; a `<backup>` does
+  not leave its bar. MuseScore takes such a one for the bar's beginning.
+- **The fix.** The cursor is an exact fraction, beside the file's own count, which says only how many ids the spaces
+  take (no note's id moves). Divisions of 0 or less, or past what a bar can be counted in, are told from the first
+  note, as missing ones are. The Humdrum reader fills a gap of any length. A tuplet is asked for its first element
+  where all of them were listed for each, which a gap of 8000 quarters made 9 s. A `<fret>` on a staff that is no
+  tablature is read as before, and no longer ends a debug build.
+- **What it changes.** Chord symbols, words, rests and clefs stand at their time in 19 files (live: Roxanne,
+  Superstition v2 and Your Song v3).
+
+### 357. A grace note's stroke and its time are two things (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC531, finding W496), on patch 104 (RC126). Ours.
+
+- **The cause.** The stroke alone decided both, in the MusicXML reader and in the drawing.
+- **The standard.** MusicXML 4.0, `<grace>`: slash is the stroke, steal-time-previous and steal-time-following say
+  which note the time is taken from. MEI 5.1: @stem.mod is the stroke, @grace the time.
+- **The fix.** Each is read, kept and drawn by itself. A user's mark on such a grace note was kept with the time its
+  stroke told; the app knows the note at its place by that too (`MeiNoteRecord.wasDescribedAs`).
+- **What it changes.** The strokes of the Mazurka op. 6/1, in the file it had until 2026-12-24. A MusicXML copy that
+  says whose time is stolen, as the app's does from plan V3_3_0_16 on, plays its grace notes as the score: 178 in
+  four pieces sounded on the beat.
+
+### 356. A tie or fermata said twice is one (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC530, findings W495, W512). Ours.
+
+- **The cause.** @tie and @fermata were each made an element whether or not the file had one: the mark was drawn and
+  exported twice, and a chain of ties said twice was broken.
+- **The standard.** MEI 5.1: the attributes and the elements are two ways to say one mark.
+- **The fix.** An attribute that an element already says makes none.
+- **What it changes.** In the files that eight Catalog pieces had until 2026-12-24, 564 ties and 57 fermatas are
+  drawn once, and tied notes last to their end. The files that are live since then say each once.
+
+### 355. A mark is moved to the bar of the note it starts at (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC554, finding W524). Ours.
+
+- **The cause.** The engine draws, times and exports a mark from the bar it stands in, and only warned where its
+  @startid is in another one: it found nothing to hold on to.
+- **The standard.** MEI 5.1 guidelines, 4.2: a slur or tie is best given in the bar where it starts, and may stand in
+  the one where it ends or in the last one.
+- **The fix.** The reader puts each such mark into the bar its start is in.
+- **What it changes.** Ein feste Burg has the two slurs that were missing and its six fermatas in place, and so has a
+  page of the Musikalisches Opfer's trio, in the files these two had until 2026-12-24. The files that are live since
+  then have each mark in its bar.
+
+### 354. A score of several sections, or with an ending beside its section, has an order of play (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC529, finding W494), on patch 57. Ours.
+
+- **The cause.** The order was made only for a score in one section with its endings inside it, so any other played
+  its bars once, without the repeats its page prints.
+- **The standard.** MEI 5.1 guidelines, 2.1.2.2: a `<score>` holds sections and endings side by side; that is its
+  most common form.
+- **The fix.** The one rule (`OrderOfPlayOf`) takes the bars of the whole piece, whatever holds them.
+- **What it changes.** The Hymn to Joy, Beethoven's quartet, the Mazurka op. 6/1, Mozart's quintet and Scarlatti's
+  sonata play their repeats, in the app and in their copies.
+
+### 353. Of two tempos at one tick the last one holds (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC528, finding W493), on tb.80. Ours.
+
+- **The cause.** The MIDI file kept the first tempo of a tick and the time map the last, so the sound and the cursor
+  parted: a tempo at a bar's end, or one a hair before it that rounds to it, kept the next bar's own out of the MIDI
+  file.
+- **The standard.** Standard MIDI Files 1.0: a Set Tempo holds until the next one; at one tick the later one is the
+  one that lasts.
+- **The fix.** The last tempo of a tick holds in both.
+- **What it changes.** Clair de Lune (ten bars at 18 beats a minute, up to 122 seconds apart), the Toccata (12 s) and
+  Arabesque No. 1 (7 s) play as their cursor goes. The fault came with tb.80: no store version has it.
+
+### 352. A roll over two staves is one roll (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC539, finding W507). Ours.
+
+- **The cause.** The converter wrote ":" for every roll, and the reader takes "::" for one that crosses staves: one
+  roll came back as one on each staff, and the reader dropped a second voice's roll where the staff before had one.
+- **The standard.** **kern: ":" arpeggiates a chord in one spine, "::" across the system.
+- **The fix.** "::" over two staves, ":" on one; a bracket that says not to roll (@order "nonarp") is no roll; the
+  reader looks at its own staff's voices alone.
+- **What it changes.** The copies of six Catalog pieces with such rolls.
+
+### 351. The score alone is read, and all of it (tb.83)
+
+MuseNote plan V3_3_0_19 (root causes RC522, RC585, RC592, findings W486, W565, W575). Ours.
+
+- **The cause.** An incipit in the header (`<incip><score>`) gave the count of staves, and what stands straight in
+  the `<score>`, an `<ending>` or a break, was passed over with its bars. A line break was written without the name
+  of its group, which no reader takes, and a page break not at all; one before the first bar ended the process.
+- **The standard.** MEI 5.1: the music is the `<mdiv>`'s `<score>`, which holds sections, endings and breaks alike.
+  Verovio's Humdrum documentation: `!!LO:LB:g=original`, `!!LO:PB:g=original`.
+- **The fix.** Only the piece's own score is read; an ending or a break straight in it as one in a section; breaks
+  are written with their group, and one before the first bar gets a bar line to stand at.
+- **What it changes.** Hilf, Herr Jesu's copy has all its voices (it had the soprano alone), the Hymn to Joy's its 24
+  staves (it had one). Copies keep the score's line and page breaks.
+
+### 350. A beam's tuplets of several ratios are each a tuplet (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC535, finding W503). Ours.
+
+- **The cause.** The groups were compared while they were renumbered, a number already moved up with one that was
+  not, so only the first change of ratio under a beam was seen.
+- **The standard.** A tuplet is one ratio (MEI 5.1, `<tuplet>` num and numbase); **kern gives each note its own
+  value.
+- **The fix.** Each change of ratio begins a tuplet, and the numbers are made anew from the starts and ends.
+- **What it changes.** La Campanella's copy from bar 75 on (10:8, 6:4 and 15:12 under one beam), and any Humdrum file
+  with such a beam.
+
+### 349. A line of interpretations has as many voices as the notes after it (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC534, finding W502), on patch 181. Ours.
+
+- **The cause.** An octave line's or a pedal's line inside a bar had a field only for a voice it is held over. Where
+  a voice's note ended there, voices that still sound were joined, and the copy's rhythm did not add up.
+- **The standard.** Humdrum User's Guide, ch. 5: as many tokens as active spines.
+- **The fix.** The line has as many voices as the notes that follow it, as patch 181 has it for tempos.
+- **What it changes.** The copies of Liebestraum No. 3, Ballade No. 1 and La Campanella open again.
+
+### 348. A beam that a tuplet's bracket crosses is one beam (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC505, findings W463, W478). Ours.
+
+- **The cause.** In MEI a `<beam>` and a `<tuplet>` can only hold one another. Where one begins in the other and ends
+  after it, the MusicXML, Humdrum and ABC readers cut the beam or let it run on (upstream's TODO). And where a beam
+  goes on in the next line, it began before its first note there by half the mean distance of its notes, wherever
+  that was: in the key, in the clef, or left of the page (upstream the same). It also had a part in the line of its
+  start when none of its notes stood in that line.
+- **The standard.** MEI 5.1, `<beamSpan>`: the other way to write a beam, above all one that a `<beam>` cannot hold.
+  Its list names its notes, its start and end the first and the last of them. MusicXML's `<beam>` and `<tuplet>` know
+  nothing of each other. In LilyPond a beam goes on after what its line begins with (`lily/beam.cc`), as every other
+  mark does here.
+- **The fix.** It is a `<beamSpan>` of exactly its notes, as a beam over a barline is. Two rules of a `<beam>` hold
+  for it too: a grace note among its notes is no part of it, and a note stands in one beam. In every reader it takes
+  no id of the sequence and leaves those of the beams its parts were, so that each note after it keeps its own
+  (RC473). What goes on in the next line starts after its clef and key at the earliest. A beam has a part in the
+  lines of its notes and in no other, and no note before its start's bar or after its end's.
+- **What it changes.** Twinkle Variations (bar 281), three versions of Love Song, and Ballade No. 1 (bar 93: a grace
+  note has its own stem and flag). In Every Breath You Take, How Deep Is Your Love, If You Leave Me Now and Killing
+  Me Softly (all live), and in twenty of the 4,147 songs as MuseNote 3.2.0 saves them, a beam no longer runs into the
+  key, the meter or the clef. The app's editor and copies read such a beam since the same plan.
+
+### 347. A score's tuning is held once (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC507, finding W466), a port of upstream's 81b61cae5 and 0f719fd16 (6.4.0).
+
+- **The cause.** Each `ScoreDef` held a `CustomTuning`, which reads the twelve tones of equal temperament from their
+  text as it is made, and one is copied for every measure.
+- **The standard.** Upstream's rework: a pointer, NULL where the score has no tuning of its own.
+- **The fix.** The same shape, with a shared pointer in place of the bare one, which each place that copies has to
+  clear and nobody frees.
+- **What it changes.** The first page comes sooner: Fallin' in 32 % less time, Bohemian Rhapsody 41 %, Ballade No. 1
+  19 %. A score with a tuning of its own plays as before.
+
+### 346. A note under a clef with an 8 stands where the clef without it has it (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC496, finding W451). Ours.
+
+- **The cause.** The engine takes a note's @oct as the octave that sounds and moves its head by the clef's @dis. The
+  reader wrote the letter's octave there, so the head stood an octave from its place.
+- **The standard.** ABC 2.1, 4.6: the 8 is drawn, and what is played is an octave higher or lower.
+- **The fix.** The reader writes the octave that sounds, as the other readers do. The MEI reader mends a copy saved
+  before: a note with an @oct.ges under such a clef was read so. The app keeps a user's mark by its note's octave, so
+  it takes the letter's from the clef (`MeiNoteStructure.scan`, isAbcTune), and the marks on such a tune stay.
+- **What it changes.** No song; a user's ABC tune with such a clef, and the app's own ABC copies opened again.
+
+### 345. A two-note tremolo's own 2:1 is no tuplet (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC490, finding W444). Ours.
+
+- **The cause.** MusicXML times the two notes of a tremolo by a ratio of 2:1, and MEI's `<fTrem>` does so by itself.
+  The reader made a hidden tuplet of it inside the `<fTrem>`, which can hold none: the tremolo was silent, and what
+  followed came early.
+- **The standard.** MusicXML 4.0, `<tremolo>`: the notes of a double tremolo carry a time modification of 2 to 1,
+  multiplied by a tuplet's own ratio where they stand in one.
+- **The fix.** The 2:1 is left to the tremolo, and what the notes are timed by besides goes around the `<fTrem>`. The
+  MEI reader mends a copy saved before. What a value lasts with its dots is counted in one place now (`WithDots`),
+  not in four.
+- **What it changes.** No song has such a tremolo; a user's file sounds, in time.
+
+### 344. A time is the MIDI tick nearest to it (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC513, finding W417). Ours.
+
+- **The cause.** A MIDI file counts whole ticks. A time that is one (a triplet's third note, 280 ticks) comes out of
+  the doubles as 279.99999999999994, and was cut to 279.
+- **The standard.** Standard MIDI Files 1.0: a delta time is a whole number of ticks. Of two, the nearer one is the
+  note's own.
+- **The fix.** The nearest tick, everywhere. A repeated beat is found by ticks against ticks, and events of one
+  controller at one tick are sorted by their value.
+- **What it changes.** 4,022 notes in 516 files began a tick early, and none does now. A mark placed by such a time
+  finds its note (live: Agnus Dei, Oye Como Va v2, Radetzky-Marsch).
+
+### 343. The names of split spines stay short (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC489, finding W443). Ours.
+
+- **The cause.** Spines joined that are not the two halves of one split got their names one after the other, and each
+  later split wrote that name twice: it doubled with each join and split, until the memory was gone.
+- **The standard.** Humdrum User's Guide, ch. 5: any adjacent spines may join, and a joined one is one spine.
+- **The fix.** A joined spine goes on under the first one's name, and a level of names at which nothing parts any
+  more is dropped: a name has at most as many levels as its track has spines, less one. The halves of a split get
+  their name back as before (the same names on 90,000 random lines).
+- **What it changes.** The copies of Clair de Lune and Liebestraum No. 3, which never came to an end, and of the
+  Moonlight, which took 3.2 GB, are made in at most 462 MB.
+
+### 342. A staff that gains several voices at once has a field for each voice it had (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC501, finding W458). Ours.
+
+- **The cause.** `HumGrid::manipulatorCheck` counted the fields of a line of manipulators right only where a staff
+  grows by one voice.
+- **The standard.** Humdrum User's Guide, ch. 5: each line has as many tokens as there are active spines.
+- **The fix.** The last voice splits into all the new ones, and those before it go on.
+- **What it changes.** The copies of the Toccata, Symphony No. 5, Ballade No. 1 and La Campanella have as many fields
+  as they need (with 349 and 350 they open again).
+
+### 341. A triangle in a chord symbol and an accidental among words are the music font's (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC510, findings W472, W473), on patch 340. Ours.
+
+- **The cause.** No text font of the app has a triangle, so each phone drew its own; and the flat among words was the
+  staff's, which hangs below the words' line.
+- **The standard.** SMuFL 1.4: U+E873 is the major seventh's triangle, and U+ED60 to ED64 are the accidentals that
+  stand on a text's line.
+- **The fix.** Only what is drawn and measured changes: the score's text, and so every copy, stays as it is typed.
+- **What it changes.** The triangle in 21 songs (128 places) and the flat among words in 4 files look the same on
+  every phone now. So does a double sharp or flat that a chord symbol gets in another key (A♭Maj7 a semitone up is
+  B𝄫Maj7): of 4,169 files 678 have one a semitone up, 91 three down.
+
+### 340. SMuFL's signs for chord symbols and for text are switched on (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC510, findings W472, W473). Ours.
+
+- **The cause.** The engine's list of signs (`fonts/supported.xml`) leaves out U+E870 to E874 and U+ED60 to ED64, so
+  no text could use them, though the music font has them.
+- **The standard.** SMuFL 1.4: the ranges for chord symbols (U+E870 to U+E87F) and for their accidentals (U+ED60 to
+  U+ED6F).
+- **The fix.** They are switched on as optional signs, which a default font need not have (Leipzig has none), and
+  `fonts/generate.py` makes `smufl.h` and the fonts' data anew. The CSS files for web pages need fontforge and stay
+  as they were.
+- **What it changes.** Nothing by itself: patch 341 draws them. Both apps carry the new font data.
+
+### 339. Chord symbols above the staff and below it are two rows (tb.83)
+
+MuseNote plan V3_3_0_19 (root cause RC500, finding W467). Ours.
+
+- **The cause.** All chord symbols of a staff were one group for their spacing (`preparedatafunctor.cpp`), so one
+  above and one below at the same time pushed each other aside.
+- **The standard.** MEI 5.1, `<harm>` place: above and below are two places; what stands in one takes no room in the
+  other.
+- **The fix.** A group for each side.
+- **What it changes.** No song has symbols on both sides of a staff; a user's file may.
+
+### 338. A chord symbol's steps and accidentals are printed as the file shows them (tb.83)
+
+MuseNote plan V3_3_0_19 (root causes RC499, RC514, findings W457, W477). Ours.
+
+- **The cause.** The reader took `root-step@text` but not `bass-step@text`, and printed an accidental the file hides
+  (`print-object="no"`).
+- **The standard.** MusicXML 4.0: the text of `<root-step>` and of `<bass-step>` is what the page shows for the step;
+  `<root-alter>` and `<bass-alter>` have print-object and location.
+- **The fix.** Both texts are read, a hidden accidental is left out, and each accidental stands on its own side of
+  its step.
+- **What it changes.** Two songs show "/D" where they showed "♭/D".
+
+### 337. Every note name of a chord symbol moves with the key (tb.83)
+
+MuseNote plan V3_3_0_19 (root causes RC498, RC499, findings W456, W457). Ours.
+
+- **The cause.** `harm.cpp` looked for the root at the text's first character alone, and cut off what follows the
+  bass. A chord in brackets ("(G/D)", the second of "G(Em)") kept its name in another key, and lost what stands after
+  its bass.
+- **The standard.** ABC 2.1, 4.18: a second chord may stand in brackets behind the first, and the bass may be any
+  letter, small or capital. MusicXML 4.0 lets an accidental stand before its letter (`<root-alter>` location).
+- **The fix.** The root (behind a bracket or a space too), the bass and those of a chord in brackets each move; all
+  other text stays as it is.
+- **What it changes.** 15 songs, 30 places, keep no chord of the old key any more. No page changes in a song's own
+  key.
+
+**Gate of tb.83** (tb.82 against tb.83, each with the app code and the font data it ships with; one run, 2026-12-25
+11:14 to 15:31, scratch `gates83`, 90 steps; then the sources it found at fault mended and tested again, see below).
+Native: the suite of the final sources, 1,194 cases, 328,497 assertions, all pass (sixteen older cases expect what this
+round changes on purpose); the same under ASan and UBSan with its asserts on (1,192 cases, two about addresses are not
+built there; in 96 parts, 328,464 assertions): no memory error, no wrong assert, and five number reports, each in a line
+tb.82 has (four of numbers that a case gives as impossible on purpose, and RC651). Parity, 12,774 MEIs of the inputs
+tb.82's gate had and more: 120 say something else, 71 pages and 6 time maps too, each on its patch's list; the MIDI of
+511 differs, of 499 by one tick alone (344). 4,518 inputs read back from their MEI as they were. No empty attribute in
+12,814 MEIs. Every corpus input under ASan and UBSan: no report, and no exit code other than the plain run's in 17,292.
+Every page, MIDI file and time map of 4,083 song and Catalog files (5,319 pages) is as the list of the round says
+(`expected.tsv`: 101 files, by cause): 150 pages in 90 files are drawn otherwise, 17 time maps are others. That step
+draws one width, with staff labels. After it all 4,169 files were compared in the seven views the app has of a score
+(without labels at 3000, 2100, 1400 and 1000, a semitone up, three down, and printed; 46,811 pages): beside the list,
+three more songs have a beam that goes on in the next line start after the clef at another width (348), and a double
+sharp or flat that a chord symbol gets in another key is the music font's (341: 678 files a semitone up, 91 three down).
+Nothing else differs. Thirteen guards read all 4,059 song files and the 25 Catalog pieces in other formats, 0 wrong;
+eight are new: `played_as_shown.py`, `heads_by_their_clef.py`, `marks_in_place.py`, `read_as_written.py`,
+`octave_lines.py`, `notes_on_their_tick.py`, `chord_symbols_move.py`, `humdrum_copies.py`. The export gate on the corpus
+(4,104 songs, the 1,979 live ones among them): no mark moved; it names one song more, Nobody's Perfect v1, a replaced
+file whose note says that it sounds flat and prints a sharp (MuseNote W706). Leaks: every song (3,692) and every Humdrum
+read-back (4,104), 0. The frozen readers' MEI: 194 ABC files the same, and 6 of 3,798 MusicXML files give a `<space>`
+its `@dur="2048"` too. MuseSync's 24 starters: 3 play one tick otherwise (344), none is drawn otherwise. The render
+history: 2 of 3,198 songs drawn otherwise, as listed (368); the reader's switch: 0 song-widths drawn otherwise than
+loaded; the taps: 0 broken of 2,556. The engine says 11,048 messages for tb.82's 11,058.
+
+**What the gate found in tb.83 itself, mended before the tag:** a `<beamSpan>` of the ABC reader took an id of the
+sequence (348); two octave lines at once over one staff were added up (375); words after a word's own `__` stood a bar
+late in a copy of MuseNote 3.1 or 3.2 (378); a rest of several bars that is no whole number of ticks was told a pickup
+(370); a Humdrum score with one numbered bar, its last, was refused by `myank` (385); the part of a beam that goes on in
+the next line began on the clef where notes of its first bar there have a beam of their own (348,
+`BeamSpanSegment::AppendSpanningCoordinates`; three copies that MuseNote 3.2.0 had saved showed it, and four live songs'
+beams stand clear of their key, meter or clef with it); and four assertions of a Debug build were wrong (358, 392, and
+two for 393). After it every song, every one of the app's own copies as tb.82 and tb.83 write them (32,826 files), the
+4,242 copies that MuseNote 3.2.0 saves of the songs and Catalog pieces, and 129,188 scores made by rule were compared
+whole, tb.82 against tb.83, by kind of difference: each of the kinds is one the patches name. An engine with its asserts
+on read, drew, played and saved the 4,144 files, those 32,826 copies, the 129,188 made scores and 69,191 more (every
+value the schemas allow, every reference): none of the asserts is wrong for a file of ours, and five are for made
+scores. tb.82 built with its asserts ends at the same five, and they are harmless in a release build (`iomusxml.cpp`, a
+TAB clef on a staff without `<staff-details>`; `iohumdrum.cpp`, a `**deg` with an approach sign; `metersiggrp.cpp`, a
+group without a known `@func`; `floatingobject.cpp`, a tie to a note that is not drawn; `alignfunctor.cpp`, neumes in
+two `<staff>`s of one number with a `<divLine>` each, when the score is saved).
+
+**What the last of these runs found** (2026-12-26, the 69,191 scores on the engine that checks its memory): a note has
+one beam since 348, so the start of a `<beamSpan>` that stands in a `<beam>` is none of its notes. Where a line breaks
+after it, the start's line kept a part of the beam without a note: that part was read one place before the list, and
+the next line's beam was drawn in it too. A beam's lines are those of its notes now (`CalcSpanningBeamSpansFunctor`,
+`BeamSpanSegment::SetSpanningType`), and none of its notes stands before its start's bar or after its end's, whatever
+its list names (`PrepareBeamSpanElementsFunctor`). None of the 4,144 files has such a beam. Of the 4,147 songs' copies
+seven have ten of them, and drawn at 22 widths they showed 48 parts without a note; tb.82 draws 34, in three copies.
+Now there is none. After it both suites, every page, MIDI file and time map of the 4,144 files, the 4,242 copies and
+the comparisons with tb.82 were run again on the final sources, and nothing else had changed. The 32,261 of those
+scores that hold a `<beamSpan>` were read once more by the engine that checks its memory: none shows it, and one is an
+old fault of a lute tablature without strings (MuseNote W731).
+
+**MuseNote's own half.** The app keeps a mark by its note's place and its description. A note under a clef with an 8 is
+described by the octave of its letter in an ABC tune, as before 346; a grace note is known by its earlier description
+too (357, 368), and so is a note that 375 puts under or beside an octave line. The gate's own place check reads the
+songs and not the Catalog's 40 MusicXML pieces, so it had passed over 84 such notes in three of these (La Campanella 75,
+the Toccata 7, Ballade No. 1 2). Asked after it of the app's own resolver, with a mark on every note: each of the
+743,788 on the 4,169 song and Catalog files, made on tb.82 or on tb.77 (MuseNote 3.2.0), is found on its note, and so is
+each of 750,161 on our ABC copies; of those that MuseNote 2.1 to 3.0.1 kept (an id and nothing else) 136 in 14 files are
+not, the same ones as on tb.82.
+
+**Copies saved before tb.83** (AGENTS.md, "Saved copies"). The MEI that tb.77, the engine of MuseNote 3.2.0, writes of
+4,147 inputs, and of 95 Catalog files (each piece as it stood before and after its corrections of 2026-12-24), was read
+by tb.82 and by tb.83. No copy reads worse, so none needs a repair. Of the 4,147, 3,603 are the same and 483 play within
+a tick (344); 29 draw the triangle in the music font (341), 25 a beam over a barline otherwise (348), and 7 hold a tied
+note to its end (371, 374). Of the 95, 31 are the same and 32 play within a tick. The other 32 have what the MEI reader,
+the layout and the player do for every score: five pieces play their repeats (354), a mark said twice is one and stands
+in its bar (355, 356), a tuplet holds what its ends say (366), a head stands by the clef drawn last (360, 361), and the
+stray ledger lines of Ballade No. 1 go (375). What another reader writes otherwise since (338, 348, 350, 352, 357 to
+359, 362 to 365, 367 to 370, 372, 373, 375, 377 to 380, 383 and 396) does not reach a copy saved before: it holds what
+the reader gave then. Two exceptions are mended where the copy is read: the 2:1 of a tremolo (345) and the octave of an
+ABC tune under a clef with an 8 (346; a copy of MuseNote 2.1 to 3.0.1 says too little for that).
+
 ### 336. An arpeggio goes from pitch to pitch (tb.82)
 
 MuseNote plan V3_3_0_18, found while patches 333 to 335 were checked over every song (root causes RC106, its second
