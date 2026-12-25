@@ -902,7 +902,7 @@ protected:
     std::vector<std::string> splitFBString(const std::string &content, const std::string &separator = " ");
     std::u32string getVisualFBAccidental(int accidental);
     std::u32string convertFBNumber(const std::string &input, hum::HTp token);
-    void checkForLineContinuations(hum::HTp token);
+    void checkForLineContinuations(hum::HTp token, int staffindex);
     std::u32string convertNumberToWstring(int number);
     void appendTextToRend(Rend *rend, const std::string &content);
     void parseMultiVerovioOptions(std::map<std::string, std::string> &parameters, const std::string &input);

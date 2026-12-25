@@ -563,14 +563,6 @@ HumdrumInput::HumdrumInput(Doc *doc) : Input(doc)
 {
 
 #ifndef NO_HUMDRUM_SUPPORT
-    m_placement.resize(1000);
-    std::fill(m_placement.begin(), m_placement.end(), 0);
-    m_reverse.resize(1000);
-    std::fill(m_reverse.begin(), m_reverse.end(), 0);
-    m_absolute.resize(1000);
-    std::fill(m_absolute.begin(), m_absolute.end(), 0);
-    m_slash.resize(1000);
-    std::fill(m_slash.begin(), m_slash.end(), 1);
 #endif /* NO_HUMDRUM_SUPPORT */
 }
 
@@ -860,13 +852,26 @@ bool HumdrumInput::convertHumdrum()
     m_fbstaff.resize(staffstarts.size());
     std::fill(m_fbstaff.begin(), m_fbstaff.end(), false);
 
+    // (one for each spine)
+    m_placement.assign(infile.getMaxTrack() + 1, 0);
+    m_reverse.assign(infile.getMaxTrack() + 1, 0);
+    m_absolute.assign(infile.getMaxTrack() + 1, 0);
+    m_slash.assign(infile.getMaxTrack() + 1, 1);
+
     std::vector<hum::HTp> spinestarts;
     infile.getSpineStartList(spinestarts);
-    int staffindex = -1;
+    // The staff's place in the list, -1 for one that is not in it, as it is hidden or rests: the figured bass beside it
+    // is not shown. (All were counted, past the end of the list: MuseNote RC622) One before the first staff is that
+    // staff's.
+    int staffindex = staffstarts.empty() ? -1 : 0;
+    const auto placeOf = [&staffstarts](hum::HTp start) {
+        const auto place = std::find(staffstarts.begin(), staffstarts.end(), start);
+        return (place == staffstarts.end()) ? -1 : (int)std::distance(staffstarts.begin(), place);
+    };
     for (auto it : spinestarts) {
         std::string datatype = it->getDataType();
         if (datatype.find("kern") != std::string::npos) {
-            staffindex++;
+            staffindex = placeOf(it);
         }
         else if (it->isDataType("**harm")) {
             analyzeHarmInterpretations(it);
@@ -886,7 +891,7 @@ bool HumdrumInput::convertHumdrum()
             m_string = true;
         }
         else if (it->isMensLike()) {
-            staffindex++;
+            staffindex = placeOf(it);
             m_mens = true;
         }
         else if (it->isDataType("**text")) {
@@ -956,6 +961,9 @@ bool HumdrumInput::convertHumdrum()
     // Reverse the order, since top part is last spine.
     if (needSpineReverse) {
         reverse(staffstarts.begin(), staffstarts.end());
+        // (what is told of a staff keeps to it)
+        std::reverse(m_fbstates.begin(), m_fbstates.end());
+        std::reverse(m_fbstaff.begin(), m_fbstaff.end());
     }
     calculateReverseKernIndex();
 
@@ -10282,10 +10290,8 @@ void HumdrumInput::storeStaffLayerTokensForMeasure(int startline, int endline)
             }
             staffindex = rkern[track];
             if (staffindex < 0) {
-                std::stringstream warning;
-                warning << "In HumdrumInput::storeStaffLayerTokensForMeasure:";
-                warning << "Staff inex problem for track " << track;
-                LogWarning("%s", warning.str().c_str());
+                // (a staff that rests is not on the page, and has no layers: MuseNote RC622)
+                continue;
             }
             if ((int)lt[staffindex].size() < layerindex + 1) {
                 lt[staffindex].resize(lt[staffindex].size() + 1);
@@ -10467,7 +10473,7 @@ bool HumdrumInput::convertMeasureStaves(int startline, int endline)
 //      underscores.
 //
 
-void HumdrumInput::checkForLineContinuations(hum::HTp token)
+void HumdrumInput::checkForLineContinuations(hum::HTp token, int staffindex)
 {
     if (!token->isNull()) {
         return;
@@ -10521,20 +10527,7 @@ void HumdrumInput::checkForLineContinuations(hum::HTp token)
         }
     }
 
-    int kerntrack = -1;
-    hum::HTp current = token;
-    while (current) {
-        if (current->isKernLike()) {
-            kerntrack = current->getTrack();
-        }
-        current = current->getPreviousFieldToken();
-    }
-
     addChildMeasureOrSection(harm);
-    int staffindex = 0;
-    if (kerntrack >= 0) {
-        staffindex = m_rkern[kerntrack];
-    }
     hum::HumNum tstamp = getMeasureTstamp(token, staffindex);
     harm->SetTstamp(tstamp.getFloat());
     setStaff(harm, staffindex + 1);
@@ -10572,19 +10565,21 @@ void HumdrumInput::addFiguredBassForMeasure(int startline, int endline)
     }
     hum::HumdrumFile &infile = m_infiles[0];
 
+    // A figured bass is the staff's before it, one before the first staff is that staff's. The staff is looked up by
+    // its spine: its fields were counted here, a hidden one and each part of a split one too (MuseNote RC622)
+    const auto first = std::find_if(m_rkern.begin(), m_rkern.end(), [](int index) { return index >= 0; });
+    const int firststaff = (first == m_rkern.end()) ? -1 : *first;
+    const auto isOfNotes = [](hum::HTp token) {
+        return (token->getDataType().find("kern") != std::string::npos) || token->isMensLike();
+    };
+
     for (int i = startline; i < endline; ++i) {
         if (infile[i].isInterpretation()) {
-            int staffindex = 0;
+            int staffindex = firststaff;
             for (int j = 0; j < infile[i].getFieldCount(); ++j) {
-                if (j >= 999) {
-                    break;
-                }
                 hum::HTp token = infile.token(i, j);
-                if (token->isKernLike()) {
-                    staffindex++;
-                }
-                else if (token->isMensLike()) {
-                    staffindex++;
+                if (isOfNotes(token)) {
+                    staffindex = m_rkern.at(token->getTrack());
                 }
                 if (!(token->isDataType("**fb") || token->isDataType("**fba") || token->isDataType("**Bnum"))) {
                     continue;
@@ -10592,21 +10587,15 @@ void HumdrumInput::addFiguredBassForMeasure(int startline, int endline)
                 int track = token->getTrack();
                 if (token->compare("*above") == 0) {
                     m_placement[track] = +1;
-                    int index = staffindex - 1;
-                    index = index < 0 ? 0 : index;
-                    m_fbstates.at(index) = +1;
+                    if (staffindex >= 0) m_fbstates.at(staffindex) = +1;
                 }
                 else if (token->compare("*below") == 0) {
                     m_placement[track] = -1;
-                    int index = staffindex - 1;
-                    index = index < 0 ? 0 : index;
-                    m_fbstates.at(index) = -1;
+                    if (staffindex >= 0) m_fbstates.at(staffindex) = -1;
                 }
                 else if (token->compare("*auto") == 0) {
                     m_placement[track] = 0;
-                    int index = staffindex - 1;
-                    index = index < 0 ? 0 : index;
-                    m_fbstates.at(index) = 0;
+                    if (staffindex >= 0) m_fbstates.at(staffindex) = 0;
                 }
                 else if (token->compare("*reverse") == 0) {
                     m_reverse[track] = +1;
@@ -10633,28 +10622,23 @@ void HumdrumInput::addFiguredBassForMeasure(int startline, int endline)
         if (!infile[i].isData()) {
             continue;
         }
-        int kerntrack = 0;
+        int staffindex = firststaff;
         int spinetrack = 0;
-        int active = true;
 
         for (int j = 0; j < infile[i].getFieldCount(); ++j) {
             hum::HTp token = infile.token(i, j);
-            std::string exinterp = token->getDataType();
-            if ((exinterp != "**kern") && (exinterp.find("kern") != std::string::npos)) {
-                active = false;
+            if (isOfNotes(token)) {
+                staffindex = m_rkern.at(token->getTrack());
             }
-            if (token->isDataType("**kern")) {
-                kerntrack = token->getTrack();
-                active = true;
-            }
-            if (!active) {
+            // (a staff that is not on the page shows no figures)
+            if (staffindex < 0) {
                 continue;
             }
             if (!(token->isDataType("**fb") || token->isDataType("**fba") || token->isDataType("**Bnum"))) {
                 continue;
             }
             if (token->isNull()) {
-                checkForLineContinuations(token);
+                checkForLineContinuations(token, staffindex);
                 continue;
             }
             if (token->compare("_") == 0) {
@@ -10727,7 +10711,6 @@ void HumdrumInput::addFiguredBassForMeasure(int startline, int endline)
             }
 
             addChildMeasureOrSection(harm);
-            int staffindex = m_rkern[kerntrack];
             if (m_placement.at(spinetrack)) {
                 m_fbstates.at(staffindex) = m_placement.at(spinetrack);
             }
@@ -23837,9 +23820,8 @@ void HumdrumInput::insertTuplet(std::vector<std::string> &elements, std::vector<
     int staffindex = m_rkern[token->getTrack()];
     int placement = 0;
 
-    int rstaffindex = (int)m_fbstaff.size() - staffindex - 1;
-    if (m_fbstaff[rstaffindex]) {
-        placement = -m_fbstates.at(rstaffindex);
+    if (m_fbstaff.at(staffindex)) {
+        placement = -m_fbstates.at(staffindex);
     }
 
     if (hasAboveParameter(layerdata[layerindex], "TUP")) {
