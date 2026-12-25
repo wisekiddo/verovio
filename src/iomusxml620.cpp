@@ -6,7 +6,7 @@
 /////////////////////////////////////////////////////////////////////////////
 // MuseNote (fork patch 129): upstream Verovio 6.2.0's iomusxml.cpp (43f806031), frozen. It differs from upstream's file
 // by its include guard or its include of the frozen header, the namespace vrv::v620 around its own definitions, and the
-// guards marked "MuseNote patch 129" (since then 142, 249, 382 and 390 too): each takes from a
+// guards marked "MuseNote patch 129" (since then 142, 249, 382, 390 and 397 too): each takes from a
 // later fork patch only what keeps an input from ending the process, reading out of bounds or never coming back. For a
 // file 6.2.0 read, none changes the objects the reader builds (the ledger, patch 129, says what each changes). Nothing
 // else in it is ever edited. MuseNote 2.1 to 3.0.1 shipped this reader: the marks they stored name notes by the ids its
@@ -5260,7 +5260,8 @@ std::pair<std::vector<int>, int> MusicXmlInput::GetMeterSigGrpValues(const pugi:
             meterCounts.insert(meterCounts.end(), currentCount.begin(), currentCount.end());
         }
         else if (maxUnit > currentUnit) {
-            int ratio = maxUnit / currentUnit;
+            // MuseNote patch 397: as in patch 142, a unit of 0 gives 0, as 6.2.0's division did on ARM
+            int ratio = (currentUnit != 0) ? maxUnit / currentUnit : 0;
             std::transform(currentCount.begin(), currentCount.end(), currentCount.begin(),
                 [&ratio](int elem) -> int { return elem * ratio; });
             meterCounts.insert(meterCounts.end(), currentCount.begin(), currentCount.end());

@@ -544,7 +544,9 @@ void Tie::UpdateTiePositioning(const FloatingCurvePositioner *curve, Point bezie
                 // have one BB and this action is done for outer ties only, we can safely take height of the BB to
                 // determine margin for adjustment calculation
                 const Chord *parentChord = vrv_cast<const Chord *>(durElement);
-                int offset = (object->GetSelfRight() - object->GetSelfLeft()) / parentChord->GetDots();
+                // (a chord that says it has none, dots="0", can hold a dotted note: MuseNote RC653)
+                const int dots = parentChord->GetDots();
+                int offset = dots ? (object->GetSelfRight() - object->GetSelfLeft()) / dots : 0;
                 if ((drawingCurveDir == curvature_CURVEDIR_above) && (startNote != parentChord->GetTopNote())) {
                     margin = object->GetSelfBottom() - object->GetSelfTop() + offset;
                 }

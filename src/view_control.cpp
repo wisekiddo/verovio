@@ -822,15 +822,18 @@ void View::DrawHairpin(
     }
     else {
         if (niente) {
+            // (how far it is open at the edge of its circle; one with no length on the page is not, and was divided by
+            // it: MuseNote RC653)
+            const int length = x2 - x1;
             dc->SetBrush(0.0);
             if (startY == 0) {
                 dc->DrawCircle(this->ToDeviceContextX(x1), this->ToDeviceContextY(y1), unit / 2);
-                startY = unit * endY / (x2 - x1) / 2;
+                startY = length ? unit * endY / length / 2 : 0;
                 x1 += unit / 2;
             }
             else if (endY == 0) {
                 dc->DrawCircle(this->ToDeviceContextX(x2), this->ToDeviceContextY(y2), unit / 2);
-                endY = unit * startY / (x2 - x1) / 2;
+                endY = length ? unit * startY / length / 2 : 0;
                 x2 -= unit / 2;
             }
             dc->ResetBrush();

@@ -17999,6 +17999,11 @@ double HumNum::getFloat(void) const {
 //
 
 int HumNum::getInteger(double round) const {
+	// MuseNote patch 397 (RC653): an infinite value has no integral part (it
+	// was divided by its zero denominator)
+	if (bot == 0) {
+		return 0;
+	}
 	if (top < 0) {
 		return -(int(-top/bot + round));
 	} else {
@@ -18716,7 +18721,7 @@ ostream& HumNum::printTwoPart(ostream& out, const string& spacer) const {
       sign = -sign;
    }
 
-   if (tnum < tden) {
+   if ((tden == 0) || (tnum < tden)) { // (MuseNote patch 397, RC653: an infinite value has no two parts)
       out << *this;
       return out;
    }
@@ -85411,7 +85416,8 @@ void Tool_esac2hum::Score::calculateTimeSignatures(void) {
 
 
 	HumRegex hre;
-	if (hre.search(ts, "^(\\d+)/(\\d+)$")) {
+	// (MuseNote patch 397, RC653: a meter over 0 has no length, and was divided by)
+	if (hre.search(ts, "^(\\d+)/(\\d+)$") && (hre.getMatchInt(2) != 0)) {
 		m_timesig = "*M" + ts;
 		int top = hre.getMatchInt(1);
 		int bot = hre.getMatchInt(2);
@@ -85467,6 +85473,9 @@ void Tool_esac2hum::Score::prepareMultipleTimeSignatures(const string& ts) {
 		}
 		int top = hre.getMatchInt(1);
 		int bot = hre.getMatchInt(2);
+		if (bot == 0) { // (MuseNote patch 397, RC653)
+			continue;
+		}
 		double ticks = top * m_minrhy / bot;
 		tsticks[i] = ticks;
 	}

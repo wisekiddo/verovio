@@ -72,7 +72,12 @@ void MeterSigGrp::AddAlternatingMeasureToVector(const Measure *measure)
 MeterSig *MeterSigGrp::GetSimplifiedMeterSig() const
 {
     MeterSig *newMeterSig = NULL;
-    const ListOfConstObjects &childList = this->GetList();
+    ListOfConstObjects childList = this->GetList();
+    // (a meter over 0, "4/0", has no length, and nothing is counted by it. It was divided by: MuseNote RC653)
+    std::erase_if(childList, [](const Object *object) {
+        const MeterSig *meterSig = vrv_cast<const MeterSig *>(object);
+        return meterSig->HasUnit() && (meterSig->GetUnit() <= 0);
+    });
     // (a group with no meter in it gives none: its first, or its next, was taken all the same. MuseNote RC615)
     if (childList.empty()) return NULL;
     switch (this->GetFunc()) {

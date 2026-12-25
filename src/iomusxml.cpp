@@ -7746,6 +7746,8 @@ std::pair<std::vector<int>, int> MusicXmlInput::GetMeterSigGrpValues(const pugi:
         int currentUnit = iter2->node().text().as_int();
         meterSig->SetUnit(currentUnit);
         parent->AddChild(meterSig);
+        // (one over 0 has no length: nothing is counted by it. It was divided by: MuseNote RC653)
+        if (currentUnit <= 0) continue;
         std::vector<int> currentCount;
         std::tie(currentCount, std::ignore) = meterSig->GetCount();
         // Process meterCount and meterUnit based on current/previous beats
