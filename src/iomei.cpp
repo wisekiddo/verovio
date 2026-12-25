@@ -4145,6 +4145,41 @@ bool MEIInput::IsAllowed(std::string element, Object *filterParent)
     }
 }
 
+namespace {
+
+    // Put each mark that names its start (@startid) into the measure it starts in. That is where MEI recommends it, but
+    // it may stand in the measure it ends in or in the last one too, and here a mark is drawn, timed and exported from
+    // the measure it stands in (MuseNote RC554)
+    void PutMarksInTheirMeasure(Doc *doc)
+    {
+        const ListOfObjects measures = doc->FindAllDescendantsByType(MEASURE, false);
+        std::multimap<std::string, Object *> strays; // by the id of what they start at
+        for (Object *measure : measures) {
+            for (Object *mark : measure->GetChildren()) {
+                const TimePointInterface *point = mark->GetTimePointInterface();
+                if (!point || !point->HasStartid()) continue;
+                const std::string id = ExtractIDFragment(point->GetStartid());
+                if (!measure->FindDescendantByID(id)) strays.insert({ id, mark });
+            }
+        }
+        if (strays.empty()) return;
+        for (Object *measure : measures) {
+            ListOfConstObjects content;
+            measure->FillFlatList(content);
+            for (const Object *object : content) {
+                const auto [first, last] = strays.equal_range(object->GetID());
+                for (auto stray = first; stray != last; ++stray) {
+                    Object *mark = stray->second;
+                    mark->GetParent()->DetachChild(mark->GetIdx());
+                    measure->AddChild(mark);
+                }
+                strays.erase(first, last);
+            }
+        }
+    }
+
+} // namespace
+
 bool MEIInput::ReadDoc(pugi::xml_node root)
 {
     pugi::xml_node current;
@@ -4300,6 +4335,7 @@ bool MEIInput::ReadDoc(pugi::xml_node root)
         success = this->ReadMdivChildren(m_doc, body, allMdivVisible);
 
         if (success) {
+            PutMarksInTheirMeasure(m_doc);
             m_doc->ExpandExpansions();
         }
 
