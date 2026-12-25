@@ -1601,6 +1601,9 @@ FunctorCode PrepareLayerElementPartsFunctor::VisitNote(Note *note)
     }
     currentDots = this->ProcessDots(currentDots, note, shouldHaveDots);
 
+    // (Before mensural notes are left: a beam and a tremolo ask every note in them for its stem. MuseNote RC619)
+    if (currentStem && !chord) note->SetDrawingStem(currentStem);
+
     // We don't care about flags in mensural notes
     if (note->IsMensuralDur()) return FUNCTOR_CONTINUE;
 
@@ -1608,8 +1611,6 @@ FunctorCode PrepareLayerElementPartsFunctor::VisitNote(Note *note)
         const bool shouldHaveFlag = ((note->GetActualDur() > DURATION_4) && !note->IsInBeam()
             && !note->GetAncestorFTrem() && !note->IsChordTone() && !note->IsTabGrpNote());
         currentFlag = this->ProcessFlag(currentFlag, currentStem, shouldHaveFlag);
-
-        if (!chord) note->SetDrawingStem(currentStem);
     }
 
     /************ Prepare the drawing cue size ************/

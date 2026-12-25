@@ -519,9 +519,10 @@ Point Note::GetStemUpSE(const Doc *doc, int staffSize, bool isCueSize) const
 
     // This is never called for now because mensural notes do not have stem/flag children
     // For changing this, change CalcStemFunctor::VisitNote and PrepareLayerElementPartsFunctor::VisitNote
-    if (this->IsMensuralDur()) {
+    // (It is, for the notes of a chord and in a beam; a value longer than a semibreve has no code: MuseNote RC619)
+    if (const char32_t mensuralCode = this->IsMensuralDur() ? this->GetMensuralNoteheadGlyph() : 0) {
         // For mensural notation, get the code and adjust the default stem position
-        code = this->GetMensuralNoteheadGlyph();
+        code = mensuralCode;
         p.y = doc->GetGlyphHeight(code, staffSize, isCueSize) / 2;
         p.x = doc->GetGlyphWidth(code, staffSize, isCueSize);
     }
@@ -550,10 +551,10 @@ Point Note::GetStemDownNW(const Doc *doc, int staffSize, bool isCueSize) const
     char32_t code = this->GetNoteheadGlyph(this->GetDrawingDur(), doc->GetResources());
 
     // This is never called for now because mensural notes do not have stem/flag children
-    // See comment above
-    if (this->IsMensuralDur()) {
+    // See comments above
+    if (const char32_t mensuralCode = this->IsMensuralDur() ? this->GetMensuralNoteheadGlyph() : 0) {
         // For mensural notation, get the code and adjust the default stem position
-        code = this->GetMensuralNoteheadGlyph();
+        code = mensuralCode;
         p.y = -doc->GetGlyphHeight(code, staffSize, isCueSize) / 2;
         p.x = doc->GetGlyphWidth(code, staffSize, isCueSize);
     }
@@ -747,7 +748,9 @@ char32_t Note::GetNoteheadGlyph(const data_DURATION duration, const Resources &r
             }
         }
         else if (hs->GetType() == HEADSHAPE_hexnum) {
-            return (this->GetHeadShape().GetHexnum());
+            // Where the font has it, as every sign given by its number: the plain head below, not none (MuseNote RC619)
+            const char32_t code = this->GetHeadShape().GetHexnum();
+            if (resources.GetGlyph(code)) return code;
         }
     }
 

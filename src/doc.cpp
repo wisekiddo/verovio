@@ -2153,7 +2153,7 @@ int Doc::GetGlyphLeft(char32_t code, int staffSize, bool graceSize) const
     int x, y, w, h;
     const Resources &resources = this->GetResources();
     const Glyph *glyph = resources.GetGlyph(code);
-    assert(glyph);
+    if (!glyph) return 0;
     glyph->GetBoundingBox(x, y, w, h);
     x = x * m_drawingSmuflFontSize / glyph->GetUnitsPerEm();
     if (graceSize) x = x * m_options->m_graceFactor.GetValue();
@@ -2171,7 +2171,7 @@ int Doc::GetGlyphBottom(char32_t code, int staffSize, bool graceSize) const
     int x, y, w, h;
     const Resources &resources = this->GetResources();
     const Glyph *glyph = resources.GetGlyph(code);
-    assert(glyph);
+    if (!glyph) return 0;
     glyph->GetBoundingBox(x, y, w, h);
     y = y * m_drawingSmuflFontSize / glyph->GetUnitsPerEm();
     if (graceSize) y = y * m_options->m_graceFactor.GetValue();
