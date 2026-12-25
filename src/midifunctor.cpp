@@ -472,15 +472,23 @@ FunctorCode InitTimemapAdjustNotesFunctor::VisitArpeg(Arpeg *arpeg)
     });
 
     // Defer the notes in playing order, from pitch to pitch: one that two voices hold is one key, struck once (each
-    // note took a step, and of two on one pitch memory decided which came first: MuseNote patch 336, RC106)
-    Fraction shift = 0;
-    Fraction startTime = sortedNotes.front()->GetScoreTimeOnset();
-    const Fraction increment = UNACC_GRACENOTE_FRACTION * (int)this->TempoAt(startTime);
+    // note took a step, and of two on one pitch memory decided which came first: MuseNote patch 336, RC106). The step
+    // is no longer than lets each key sound for one before it is let go: with one step for every chord the last keys of
+    // a short one were struck after their end (MuseNote RC586)
+    const Fraction startTime = sortedNotes.front()->GetScoreTimeOnset();
+    Fraction step = UNACC_GRACENOTE_FRACTION * (int)this->TempoAt(startTime);
+    std::vector<int> places; // how many steps each note waits
     int pitch = sortedNotes.front()->GetMIDIPitch();
-    for (Note *note : sortedNotes) {
-        if (note->GetMIDIPitch() != pitch) shift = shift + increment;
+    for (const Note *note : sortedNotes) {
+        places.push_back(places.empty() ? 0 : places.back() + ((note->GetMIDIPitch() != pitch) ? 1 : 0));
         pitch = note->GetMIDIPitch();
-        if (shift != 0) this->SetNoteStartStop(note, startTime + shift);
+        const Fraction held = note->GetScoreTimeTiedDuration();
+        if (held < 0) continue; // (a tie holds it from before: it is not struck)
+        step = std::min(step, (note->GetScoreTimeOffset() + held - startTime) / (places.back() + 1));
+    }
+    if (step <= 0) return FUNCTOR_CONTINUE; // (a note that is over when the first is struck)
+    for (size_t i = 0; i < sortedNotes.size(); ++i) {
+        if (places[i] > 0) this->SetNoteStartStop(sortedNotes[i], startTime + step * places[i]);
     }
 
     return FUNCTOR_CONTINUE;
