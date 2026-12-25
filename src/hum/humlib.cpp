@@ -102006,6 +102006,13 @@ bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
 
 	bool status = true; // for keeping track of problems in conversion process.
 
+	// A score in the header (an incipit) is none of the music: it is taken
+	// out of this copy.  (It was read as the music's beginning: the count
+	// of staves was its own.  MuseNote RC522.)
+	for (pugi::xpath_node found : doc.select_nodes("/mei/meiHead//score[not(ancestor::score)]")) {
+		found.node().parent().remove_child(found.node());
+	}
+
 	linkMarksByBeat(doc);
 	buildIdLinkMap(doc);
 	prepareBeamSpans(doc);
@@ -103023,8 +103030,14 @@ HumNum Tool_mei2hum::parseScore(xml_node score, HumNum starttime) {
 		string nodename = item.name();
 		if (nodename == "scoreDef") {
 			parseScoreDef(item, starttime);
-		} else if (nodename == "section") {
+		} else if ((nodename == "section") || (nodename == "ending")) {
+			// (an ending or a break may stand in the score, as in a
+			// section, and its bars were lost.  MuseNote RC522.)
 			starttime = parseSection(item, starttime);
+		} else if (nodename == "sb") {
+			parseSb(item, starttime);
+		} else if (nodename == "pb") {
+			parsePb(item, starttime);
 		} else {
 			cerr << DKHTP << score.name() << "/" << nodename << CURRLOC << endl;
 		}
@@ -104068,7 +104081,7 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 		} else if (nodename == "sb") {   // system break
 			parseSb(children[i], starttime);
 		} else if (nodename == "pb") {   // page break;
-			parseSb(children[i], starttime);
+			parsePb(children[i], starttime);
 		} else if (nodename == "scoreDef") {   // usually page size information
 			parseScoreDef(children[i], starttime);
 		} else if (nodename == "staffDef") {   // will this have any useful info?
@@ -104277,8 +104290,7 @@ void Tool_mei2hum::parseSectionScoreDef(xml_node scoreDef, HumNum starttime) {
 
 //////////////////////////////
 //
-// Tool_mei2hum::parsePb -- Page break in the music.  Currently treating the same
-//   as <sb>.
+// Tool_mei2hum::parsePb -- Page break in the music.
 //
 
 void Tool_mei2hum::parsePb(xml_node pb, HumNum starttime) {
@@ -104291,7 +104303,12 @@ void Tool_mei2hum::parsePb(xml_node pb, HumNum starttime) {
 		cerr << DKHTP << pb.name() << "/" << nodename << CURRLOC << endl;
 	}
 
-	m_outdata.back()->appendGlobalLayout("!!LO:LB", starttime QUARTER_CONVERT);
+	// (its own code, not the line break's, and in the group that readers
+	// of breaks look for: with none named it was no break.  MuseNote RC522.)
+	if (m_outdata.empty()) {
+		m_outdata.addMeasureToBack(); // (it stands before the first)
+	}
+	m_outdata.back()->appendGlobalLayout("!!LO:PB:g=original", starttime QUARTER_CONVERT);
 }
 
 
@@ -104311,7 +104328,10 @@ void Tool_mei2hum::parseSb(xml_node sb, HumNum starttime) {
 		cerr << DKHTP << sb.name() << "/" << nodename << CURRLOC << endl;
 	}
 
-	m_outdata.back()->appendGlobalLayout("!!LO:LB", starttime QUARTER_CONVERT);
+	if (m_outdata.empty()) {
+		m_outdata.addMeasureToBack(); // (it stands before the first)
+	}
+	m_outdata.back()->appendGlobalLayout("!!LO:LB:g=original", starttime QUARTER_CONVERT);
 }
 
 
