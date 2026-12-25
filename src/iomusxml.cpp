@@ -4222,6 +4222,10 @@ void MusicXmlInput::ReadMusicXmlDirection(
         text->SetText(UTF8to32(textStr));
         rend->AddChild(text);
         reh->AddChild(rend);
+        // One inside its bar stands at its time (MuseNote RC572); one at the bar's start has none, and the page sets it
+        // at the barline
+        drawStart(reh, rehearsal);
+        if ((timeStamp > 1.0) || reh->HasTo()) reh->SetTstamp(timeStamp);
         m_controlElements.push_back({ measure, reh });
     }
 

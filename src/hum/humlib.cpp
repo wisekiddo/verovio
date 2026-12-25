@@ -104557,6 +104557,8 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 				parsePedal(mark);
 			} else if (name == "tempo") {
 				parseTempo(mark, starttime);
+			} else if (name == "reh") {
+				parseReh(mark, starttime);
 			} else {
 				parseDir(mark, starttime);
 			}
@@ -104643,7 +104645,7 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 		} else if ((nodename == "dir") || (nodename == "repeatMark")) {
 			marks.push_back(children[i]);
 		} else if (nodename == "reh") {
-			parseReh(children[i], starttime);
+			marks.push_back(children[i]);
 		} else if (nodename == "mNum") {
 			// its barline's number: above
 		} else {
@@ -104800,7 +104802,8 @@ void Tool_mei2hum::parseHairpin(xml_node hairpin, HumNum starttime) {
 
 //////////////////////////////
 //
-// Tool_mei2hum::parseReh -- A rehearsal mark, at the start of its measure.
+// Tool_mei2hum::parseReh -- A rehearsal mark, before the barline that opens
+//    its measure, with its time in the measure.
 //
 
 void Tool_mei2hum::parseReh(xml_node reh, HumNum starttime) {
@@ -104849,10 +104852,27 @@ void Tool_mei2hum::parseReh(xml_node reh, HumNum starttime) {
 	if (text.empty()) {
 		return;
 	}
+	// Its time, as the quarter notes from the barline that a reader adds to
+	// the barline's (qo=): by its beat, or by the note it starts on.  One at
+	// the start of the measure, or with no time, says none.  (Each was
+	// written at the start, with a warning.  MuseNote RC572.)
+	GridMeasure* gm = m_outdata.back();
+	HumNum offset = 0;
 	double beat = 0.0;
-	if ((readNumber(reh.attribute("tstamp").value(), beat) && (beat > 1.0)) || reh.attribute("startid")) {
-		cerr << "Warning: a rehearsal mark inside its measure is written at the measure's start: " << text
-		     << CURRLOC << endl;
+	int staffnum = reh.attribute("staff").as_int(1);
+	if ((staffnum < 1) || (staffnum > m_staffcount)) {
+		staffnum = 1;
+	}
+	if (readNumber(reh.attribute("tstamp").value(), beat)) {
+		offset = timeOfBeat(gm, beat, m_currentMeterUnit.at(staffnum - 1));
+	} else if (reh.attribute("startid")) {
+		GridSlice* anchor = startOf(reh, gm, staffnum);
+		if (anchor == NULL) {
+			cerr << "Warning: a rehearsal mark inside its measure is written at the measure's start: " << text
+			     << CURRLOC << endl;
+		} else {
+			offset = anchor->getTimestamp() - gm->getTimestamp();
+		}
 	}
 
 	string line = "!!LO:REH:";
@@ -104869,6 +104889,12 @@ void Tool_mei2hum::parseReh(xml_node reh, HumNum starttime) {
 		line += "enc=" + frame + ":";
 	}
 	line += "fs=" + (fontsize.empty() ? string("100%") : fontsize) + ":";
+	if (offset > 0) {
+		stringstream quarters;
+		quarters.precision(15);
+		quarters << offset.getFloat();
+		line += "qo=" + quarters.str() + ":";
+	}
 	line += "t=" + text;
 	m_outdata.back()->addBarlineComment(line);
 }
