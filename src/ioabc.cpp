@@ -366,8 +366,14 @@ namespace abc {
         {
             return (m_overlay < 0) ? m_bars.back().m_events : m_bars.back().m_overlays.at(m_overlay);
         }
+        /** The event a sign after it is for: a slur's end, a tie */
         Event *Last()
         {
+            // inside the braces of grace notes, the one before it there (MuseNote RC578)
+            std::vector<Event> &here = this->Events();
+            if (m_inGrace && !here.empty() && here.back().m_grace && (here.back().m_graceGroup == m_graceGroup)) {
+                return &here.back();
+            }
             // the last event that is no grace note, in this bar or the one before
             for (auto bar = m_bars.rbegin(); bar != m_bars.rend(); ++bar) {
                 std::vector<Event> &events
@@ -1667,10 +1673,14 @@ namespace abc {
             ++times;
             ++i;
         }
+        // Grace notes between the two are passed over ("transparent", ABC 2.1, 4.12); two of them are no such pair, as
+        // they have no time of their own (MuseNote RC578)
         std::vector<Event> &events = voice.Events();
-        if (events.empty() || events.back().m_grace) return;
+        const auto last
+            = std::find_if(events.rbegin(), events.rend(), [](const Event &event) { return !event.m_grace; });
+        if (voice.m_inGrace || (last == events.rend())) return;
         times = std::min(times, 3);
-        Event &event = events.back();
+        Event &event = *last;
         const Len dotted((2LL << times) - 1, 1LL << times);
         const Len shortened(1, 1LL << times);
         event.m_length = event.m_length * ((sign == '>') ? dotted : shortened);
@@ -3645,15 +3655,19 @@ namespace {
             const abc::Event &event = *at.m_event;
             if (!at.m_first) continue;
             // ties: to the next note of that pitch, when the next event that is no grace note holds one. The same pitch
-            // is the same letter, octave and sound (4.11: "two notes of the same pitch"): D flat tied to D natural is no
-            // tie, and both are played. (By letter and octave alone, the second note was swallowed by the first)
+            // is the same letter, octave and sound (4.11: "two notes of the same pitch"): D flat tied to D natural is
+            // no tie, and both are played. (By letter and octave alone, the second note was swallowed by the first)
+            // From a grace note: to the next one of its group, or the main note after them, that holds it (MuseNote
+            // RC578)
             for (size_t head = 0; head < event.m_heads.size(); ++head) {
-                if (!event.m_heads[head].m_tie || event.m_grace || (head >= at.m_lastNotes.size())) continue;
+                if (!event.m_heads[head].m_tie || (head >= at.m_lastNotes.size())) continue;
                 for (size_t j = i + 1; j < placed.size(); ++j) {
                     // (a bar's end is no event)
                     if (placed[j].m_bar) continue;
                     const abc::Event &after = *placed[j].m_event;
-                    if (after.m_grace) continue;
+                    const bool isOfGroup = event.m_grace && after.m_grace && (after.m_graceGroup == event.m_graceGroup);
+                    if (after.m_grace && !isOfGroup) continue;
+                    bool isTied = false;
                     for (size_t other = 0; other < after.m_heads.size(); ++other) {
                         if ((after.m_heads[other].m_step != event.m_heads[head].m_step)
                             || (after.m_heads[other].m_oct != event.m_heads[head].m_oct)
@@ -3666,9 +3680,10 @@ namespace {
                         tie->SetEndid("#" + placed[j].m_firstNotes[other]->GetID());
                         if (event.m_heads[head].m_tieDotted) tie->SetLform(LINEFORM_dotted);
                         at.m_measure->AddChild(tie);
+                        isTied = true;
                         break;
                     }
-                    break;
+                    if (isTied || !isOfGroup) break;
                 }
             }
             // slurs: one that ends here is the last that started on another event
