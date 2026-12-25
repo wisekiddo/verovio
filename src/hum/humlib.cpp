@@ -107348,8 +107348,37 @@ void Tool_mei2hum::parseTupletSpanStop(string& output, xml_node node,
 //    (ignores @endid).
 //
 
+// Whether the notes of [arpeg] stand in more than one staff of its measure.
+static bool crossesStaves(xml_node arpeg) {
+	set<string> ids;
+	for (const char* name : { "plist", "startid", "endid" }) {
+		stringstream list(arpeg.attribute(name).value());
+		for (string id; list >> id; ) {
+			ids.insert((id[0] == '#') ? id.substr(1) : id);
+		}
+	}
+	ids.erase("");
+	int staves = 0;
+	for (xml_node staff : arpeg.parent().children("staff")) {
+		if (staff.find_node([&ids](xml_node item) { return ids.count(item.attribute("xml:id").value()) > 0; })) {
+			staves++;
+		}
+	}
+	return staves > 1;
+}
+
 void Tool_mei2hum::parseArpeg(string& output, xml_node node, xml_node arpeg) {
 	NODE_VERIFY(arpeg, )
+
+	// A bracket that says not to roll the chord has no sign here.  (It
+	// was written as a roll.)
+	if (strcmp(arpeg.attribute("order").value(), "nonarp") == 0) {
+		return;
+	}
+	// A roll that crosses staves is "::", as Verovio's Humdrum reader
+	// has it: it takes ":" for a roll of its own on each staff.
+	// (MuseNote RC539.)
+	const string sign = crossesStaves(arpeg) ? "::" : ":";
 
 	if (strcmp(arpeg.attribute("endid").value(), "") != 0) {
 		cerr << "Warning: multi-note arpeggios are not yet handled in the converter." << endl;
@@ -107357,18 +107386,18 @@ void Tool_mei2hum::parseArpeg(string& output, xml_node node, xml_node arpeg) {
 
 	string nodename = node.name();
 	if (nodename == "note") {
-		output += ':';
+		output += sign;
 	} else if (nodename == "chord") {
 		string temp = output;
 		output.clear();
 		for (int i=0; i<(int)temp.size(); i++) {
 			if (temp[i] == ' ') {
-				output += ": ";
+				output += sign + " ";
 			} else {
 				output += temp[i];
 			}
 		}
-		output += ':';
+		output += sign;
 	} else {
 		cerr << DKHTP << "an arpeggio attached to a "
 		     << nodename << " element" << endl;

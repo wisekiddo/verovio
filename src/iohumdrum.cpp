@@ -29415,27 +29415,12 @@ std::vector<hum::HTp> HumdrumInput::getStaffArpeggioTokens(hum::HTp token)
 
 bool HumdrumInput::isLeftmostStaffArpeggio(hum::HTp token)
 {
-    int track = token->getTrack();
-    token = token->getPreviousFieldToken();
-    int ntrack = 0;
-    if (token) {
-        ntrack = token->getTrack();
-    }
-    while (token != NULL) {
-        if (track != ntrack) {
-            break;
-        }
-        if (!token->isKernLike()) {
-            token = token->getPreviousFieldToken();
-            if (token) {
-                ntrack = token->getTrack();
-            }
-            continue;
-        }
-        if (token->find(":") != std::string::npos) {
-            return false;
-        }
-        token = token->getPreviousFieldToken();
+    // (each token's own track is looked at: the first one's was kept, and a roll in a staff's second voice was dropped
+    // where the staff on its left had one too. MuseNote RC539)
+    const int track = token->getTrack();
+    while ((token = token->getPreviousFieldToken()) && (token->getTrack() == track)) {
+        if (!token->isKernLike()) continue;
+        if ((token->find(":") != std::string::npos) && (token->find("::") == std::string::npos)) return false;
     }
     return true;
 }
