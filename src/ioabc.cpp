@@ -197,6 +197,7 @@ namespace abc {
         bool m_tie = false;
         bool m_tieDotted = false;
         Len m_length; // as written in a chord, in unit lengths
+        std::vector<std::string> m_marks; // the decorations before it in a chord (MuseNote RC570)
     };
 
     struct Clef {
@@ -1590,6 +1591,10 @@ namespace abc {
         // character closes before a bar line ends there, and that is said. (It ran to the end of the line, and the bar
         // lines it met were lost: two bars became one)
         bool isClosed = false;
+        // A decoration inside a chord is the note's that follows it, one before the brackets the chord's
+        // (ABC 2.1, 4.17)
+        const std::vector<std::string> marksOfChord = std::move(voice.m_marks);
+        voice.m_marks.clear();
         while (i < code.size()) {
             if (code[i] == closing) {
                 isClosed = true;
@@ -1598,6 +1603,8 @@ namespace abc {
             if (code[i] == '|') break;
             Head head;
             if (this->ReadHead(tune, voice, code, i, head)) {
+                head.m_marks = std::move(voice.m_marks);
+                voice.m_marks.clear();
                 bool isZero = false;
                 head.m_length = this->ReadLength(code, i, isZero);
                 if ((i < code.size()) && (code[i] == '-')) {
@@ -1608,7 +1615,7 @@ namespace abc {
                 if (event.m_heads.size() < 64) event.m_heads.push_back(head);
             }
             else if ((code[i] == tune.m_decoration) || (code[i] == '"')) {
-                // a decoration or a text inside the chord is the chord's
+                // a decoration, which waits for its note, or a text, which is the chord's
                 const size_t end = code.find(code[i], i + 1);
                 if (end == std::string::npos) {
                     i = code.size();
@@ -1622,6 +1629,14 @@ namespace abc {
                 }
                 i = end + 1;
             }
+            else if (code[i] == '.') {
+                this->Mark(tune, voice, "staccato");
+                ++i;
+            }
+            else if (tune.m_symbols.contains(code[i])) {
+                this->Symbol(tune, voice, tune.m_symbols.at(code[i]));
+                ++i;
+            }
             else {
                 if (!IsSpace(code[i])) {
                     this->NotRead(tune, StringFormat("the character '%c' in a chord", code[i]));
@@ -1629,6 +1644,8 @@ namespace abc {
                 ++i;
             }
         }
+        // (one after its last note has none of its own)
+        voice.m_marks.insert(voice.m_marks.begin(), marksOfChord.begin(), marksOfChord.end());
         if (!isClosed) this->NotRead(tune, "a chord that nothing closes before its bar line ends: it ends there");
         if (isClosed) ++i;
         bool isZero = false;
@@ -2532,7 +2549,7 @@ namespace {
             Measure *measure, bool isFirstOfStaff, std::vector<Placed> &placed);
         void Nest(Layer *layer, Measure *measure, std::vector<Atom> &atoms);
         void Hang(abc::Tune &tune, std::vector<Placed> &placed);
-        void Decorate(abc::Tune &tune, const Placed &at, const std::string &name);
+        void Decorate(abc::Tune &tune, const Placed &at, const std::string &name, const Note *noteOfChord = NULL);
         void Say(const Placed &at, const abc::TextMark &said);
         void Anchor(Object *element, const Placed &at);
         void EndAt(Object *line, const Placed &at);
@@ -3433,11 +3450,12 @@ namespace {
      * A decoration at an event, by its name (ABC 2.1, 4.14); or at a bar's end, by its time, where only what a bar line
      * can hold comes (Reader::MarksAtBarEnd; MuseNote RC230)
      */
-    void Writer::Decorate(abc::Tune &tune, const Placed &at, const std::string &name)
+    void Writer::Decorate(abc::Tune &tune, const Placed &at, const std::string &name, const Note *noteOfChord)
     {
         if (!at.m_first && !at.m_bar) return;
         assert(at.m_first || abc::IsBarLineMark(name));
-        const std::string ref = at.m_first ? "#" + at.m_first->GetID() : "";
+        // (a finger or an ornament of one note of a chord stands on it: MuseNote RC570)
+        const std::string ref = noteOfChord ? "#" + noteOfChord->GetID() : at.m_first ? "#" + at.m_first->GetID() : "";
         const bool isNote = at.m_first && at.m_first->Is({ NOTE, CHORD });
         const auto artic = [&](data_ARTICULATION articulation) {
             if (!isNote) return;
@@ -3447,6 +3465,8 @@ namespace {
                 at.m_first->AddChild(element);
             }
             data_ARTICULATION_List list = element->GetArtic();
+            // (a dot on each note of a chord is one dot)
+            if (std::find(list.begin(), list.end(), articulation) != list.end()) return;
             list.push_back(articulation);
             element->SetArtic(list);
         };
@@ -3528,7 +3548,7 @@ namespace {
         }
         else if (name == "arpeggio") {
             Arpeg *arpeg = new Arpeg();
-            arpeg->GetPlistInterface()->AddRef(ref);
+            arpeg->GetPlistInterface()->AddRef("#" + at.m_first->GetID()); // (a roll is a chord's)
             control(arpeg);
         }
         else if ((name == "fermata") || (name == "invertedfermata")) {
@@ -3668,6 +3688,11 @@ namespace {
                 slurs.push_back(slur);
             }
             for (const std::string &name : event.m_marks) this->Decorate(tune, at, name);
+            for (size_t head = 0; head < std::min(event.m_heads.size(), at.m_firstNotes.size()); ++head) {
+                for (const std::string &name : event.m_heads[head].m_marks) {
+                    this->Decorate(tune, at, name, at.m_firstNotes[head]);
+                }
+            }
             // the name of a part, above its start
             if (!event.m_partLabel.empty()) {
                 Reh *reh = new Reh();
