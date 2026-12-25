@@ -293,6 +293,51 @@ namespace musicxml {
         std::string m_label;
         int m_place = 0;
     };
+
+    /**
+     * Where something stands in its part: its bar, the voice of the bar it was read in (a <backup> begins another), its
+     * place in what was read, and its time in the bar. A file writes the voices of a bar one after the other, so what
+     * stands together on the page may stand far apart in the file (MuseNote RC582)
+     */
+    struct PlaceInPart {
+        /** Whether its time comes before that of [other], as far as the file's divisions tell */
+        bool IsBefore(const PlaceInPart &other) const
+        {
+            return (m_bar != other.m_bar) ? (m_bar < other.m_bar) : (m_time + 1 <= other.m_time);
+        }
+        /** Whether it stands after the sign at [sign]: as the file has them within a voice, else by their time */
+        bool IsAfter(const PlaceInPart &sign) const
+        {
+            const bool isOneVoice = (m_bar == sign.m_bar) && (m_voice == sign.m_voice);
+            return isOneVoice ? (m_order > sign.m_order) : !this->IsBefore(sign);
+        }
+
+        int m_bar = 0;
+        int m_voice = 0;
+        int m_order = 0;
+        Fraction m_time;
+    };
+
+    /** A note or a rest of the part being read, for the octave lines over it (MuseNote RC582) */
+    struct NoteInPart {
+        Note *m_note = NULL; // none for a rest, and for a note with no octave
+        std::string m_id;
+        int m_staffN = 0; // the staff it is drawn on
+        int m_layerStaffN = 0; // the staff of its voice
+        const Measure *m_measure = NULL;
+        PlaceInPart m_place;
+    };
+
+    /** An <octave-shift> of the part being read: the start of a line, or a stop, which has none (MuseNote RC582) */
+    struct OctaveShift {
+        Octave *m_octave = NULL;
+        std::string m_number;
+        int m_staffN = 0;
+        int m_octaves = 0; // how many its notes are written below where they sound
+        PlaceInPart m_place;
+        const OctaveShift *m_next = NULL; // the next one that the file has for its staff and number
+        const OctaveShift *m_stop = NULL; // the line's, once it is found
+    };
 } // namespace musicxml
 
 #endif // NO_MUSICXML_SUPPORT
@@ -716,6 +761,11 @@ private:
     void SetPlace(const Fraction &place);
     void MoveCursor(const Fraction &ticks);
     ///@}
+    /** The place in the part of what is read now in [measure], and the part's octave lines, once it is read */
+    ///@{
+    musicxml::PlaceInPart PlaceInPart(Measure *measure) const;
+    void PlaceOctaveLines();
+    ///@}
     /** A rest that says no value: the value its [ticks] make where it stands (MuseNote RC56) */
     void WriteItsTicks(Rest *rest, Layer *layer, int ticks);
     bool FillsItsBarOtherwise(const pugi::xml_node &node, Layer *layer, const std::string &typeStr, int dots, int ticks);
@@ -863,8 +913,6 @@ private:
 public:
     //
 private:
-    /* octave offset */
-    std::vector<int> m_octDis;
     /* measure repeats */
     bool m_mRpt = false;
     /* measure repeats */
@@ -914,8 +962,11 @@ private:
     std::map<std::string, std::map<std::string, int>> m_unpitchedKeys;
     /* LastElementID */
     std::string m_ID;
-    /* The same for each staff: an octave line ends on the last note of its own staff */
-    std::map<int, std::string> m_lastIDOnStaff;
+    /* What PlaceOctaveLines brings together at the end of the part being read: its notes and rests, its octave shifts;
+     * and how many <backup>s the bar being read has had, for their places */
+    std::vector<musicxml::NoteInPart> m_notesInPart;
+    std::vector<musicxml::OctaveShift> m_octaveShifts;
+    int m_backupCount = 0;
     /* A map of stacks for piling open LayerElements (beams, tuplets, chords, btrem, ftrem) separately per layer */
     std::map<Layer *, std::vector<LayerElement *>> m_elementStackMap;
     /* A maps of time stamps (score time) to indicate write pointer of a given layer */
@@ -1011,7 +1062,6 @@ private:
     std::vector<Gliss *> m_glissStack;
     // Figured bass waiting for the note it stands under, whose staff it takes (a chord symbol is its own staff's)
     std::vector<Harm *> m_harmStack;
-    std::vector<Octave *> m_octaveStack;
     std::vector<Pedal *> m_pedalStack;
     // The function of each pedal held down in the part ("" for the damper), by its MusicXML number: its stop and
     // its change lift that pedal (MuseNote RC369)

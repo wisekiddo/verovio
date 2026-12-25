@@ -1992,7 +1992,6 @@ bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
     m_staffGrpStack.push_back(staffGrp);
 
     short int staffOffset = 0;
-    m_octDis.push_back(0);
 
     pugi::xpath_node scoreMidiBpm = root.select_node("/score-partwise/part[1]/measure[1]/sound[@tempo][1]");
     if (scoreMidiBpm) {
@@ -2569,8 +2568,6 @@ short int MusicXmlInput::ReadMusicXmlPartAttributesAsStaffDef(
                 m_instrdef = NULL;
             }
             staffGrp->AddChild(staffDef);
-            // set initial octave shift
-            m_octDis.push_back(0);
         }
         return staffDef;
     };
@@ -2901,34 +2898,156 @@ bool MusicXmlInput::ReadMusicXmlPart(pugi::xml_node node, Section *section, shor
     while (!m_tieStack.empty()) this->EndOpenTie(m_tieStack.begin(), "the last");
     m_tieStopStack.clear();
     m_tieEnds.clear();
-    // An octave line still waiting for its first note has none in this part. Left on the stack, the first note of
-    // the next part was taken for its start
-    for (Octave *octave : m_octaveStack) {
-        std::erase_if(m_controlElements, [octave](const auto &element) { return element.second == octave; });
-        delete octave;
-    }
-    m_octaveStack.clear();
-    // One that was started and never stopped runs to the last note of its staff. Without an end it is not drawn,
-    // while its notes are written an octave from where they sound. (Not to m_ID: what was read last need not be
-    // a note, nor be in the score at all)
-    for (const auto &element : m_controlElements) {
-        if (!element.second->Is(OCTAVE)) continue;
-        Octave *octave = vrv_cast<Octave *>(element.second);
-        if (!octave->HasStartid() || octave->HasEndid()) continue;
-        const std::vector<int> own = octave->GetStaff();
-        if (own.empty()) continue;
-        AttNIntegerComparison isOwnStaff(STAFF, own.front());
-        const ArrayOfObjects &measures = section->GetChildren();
-        for (auto measure = measures.rbegin(); measure != measures.rend(); ++measure) {
-            Object *ownStaff = (*measure)->FindDescendantByComparison(&isOwnStaff, 1);
-            Object *last = ownStaff ? ownStaff->FindDescendantByType(NOTE, UNLIMITED_DEPTH, BACKWARD) : NULL;
-            if (!last) continue;
-            octave->SetEndid("#" + last->GetID());
-            break;
-        }
-    }
+    this->PlaceOctaveLines();
 
     return false;
+}
+
+musicxml::PlaceInPart MusicXmlInput::PlaceInPart(Measure *measure) const
+{
+    const int order = static_cast<int>(m_notesInPart.size() + m_octaveShifts.size());
+    return { m_measureCounts.at(measure), m_backupCount, order, m_place };
+}
+
+void MusicXmlInput::PlaceOctaveLines()
+{
+    using musicxml::NoteInPart, musicxml::OctaveShift;
+
+    // The notes and rests from the start of [line] to [stop] (none: to the part's end), on any staff
+    const auto notesUpTo = [this](const OctaveShift &line, const OctaveShift *stop) {
+        std::vector<const NoteInPart *> notes;
+        auto note = std::lower_bound(m_notesInPart.begin(), m_notesInPart.end(), line.m_place.m_bar,
+            [](const NoteInPart &note, int bar) { return note.m_place.m_bar < bar; });
+        for (; note != m_notesInPart.end(); ++note) {
+            if (stop && (note->m_place.m_bar > stop->m_place.m_bar)) break;
+            if (!note->m_place.IsAfter(line.m_place) || (stop && note->m_place.IsAfter(stop->m_place))) continue;
+            notes.push_back(&*note);
+        }
+        return notes;
+    };
+
+    // The lines and their stops, in the order of the score: "start" and "stop" are said in that, and a stop may be
+    // written before its start, in a voice before it (MusicXML 4.0, start-stop-continue)
+    std::stable_sort(m_octaveShifts.begin(), m_octaveShifts.end(), [](const OctaveShift &a, const OctaveShift &b) {
+        return std::tie(a.m_place.m_bar, a.m_place.m_time) < std::tie(b.m_place.m_bar, b.m_place.m_time);
+    });
+    // The same in the order of the file. Two lines of one number do not overlap there, though they may in the score:
+    // one for each voice of a staff (MusicXML 4.0, number-level)
+    std::vector<OctaveShift *> inFile;
+    for (OctaveShift &shift : m_octaveShifts) inFile.push_back(&shift);
+    std::sort(inFile.begin(), inFile.end(),
+        [](const OctaveShift *a, const OctaveShift *b) { return a->m_place.m_order < b->m_place.m_order; });
+    std::map<std::pair<int, std::string>, OctaveShift *> latest;
+    for (OctaveShift *shift : inFile) {
+        OctaveShift *&before = latest[{ shift->m_staffN, shift->m_number }];
+        if (before) before->m_next = shift;
+        before = shift;
+    }
+    std::vector<OctaveShift *> lines;
+    for (OctaveShift &shift : m_octaveShifts) {
+        if (shift.m_octave) {
+            lines.push_back(&shift);
+            continue;
+        }
+        std::vector<OctaveShift *> open = lines;
+        std::erase_if(open, [](const OctaveShift *line) { return line->m_stop != NULL; });
+        // (where another voice starts one at the stop's own place, that goes on from there, and one before it ends)
+        const auto startsHere = [&shift](const OctaveShift *line) { return line->m_place.IsAfter(shift.m_place); };
+        if (!std::all_of(open.begin(), open.end(), startsHere)) std::erase_if(open, startsHere);
+        const auto isNamed = [&shift](const OctaveShift *line) { return line->m_number == shift.m_number; };
+        const auto isOwn = [&shift](const OctaveShift *line) { return line->m_staffN == shift.m_staffN; };
+        // A stop whose number one open line has, and only one, is for that line whatever staff the stop is written on.
+        // (Numbers that say nothing, the same on every line or none at all, leave it to the staff)
+        if (!shift.m_number.empty() && (std::count_if(open.begin(), open.end(), isNamed) == 1)) {
+            std::erase_if(open, std::not_fn(isNamed));
+        }
+        // Otherwise a stop is first of all for the lines of its own staff. Only when that staff has none open is it
+        // taken for one of another staff with the same number (it closed both, and the other staff's notes stayed an
+        // octave off with no line over them)
+        else if (std::any_of(open.begin(), open.end(), isOwn)) {
+            std::erase_if(open, std::not_fn(isOwn));
+            // (of more than one, one whose own stop is still to come waits for that)
+            if (open.size() > 1) {
+                std::erase_if(open, [&shift](const OctaveShift *line) {
+                    return line->m_next && !line->m_next->m_octave && (line->m_next > &shift);
+                });
+            }
+        }
+        else {
+            std::erase_if(open, [&](const OctaveShift *line) {
+                if (!isNamed(line)) {
+                    LogWarning("MusicXML import: octave for '%s' could not be closed", line->m_octave->GetID().c_str());
+                    return true;
+                }
+                // (one that has no note yet is not this stop's: in a piano part the left hand's line is written before
+                // the right hand's is stopped)
+                const std::vector<const NoteInPart *> notes = notesUpTo(*line, &shift);
+                return std::none_of(notes.begin(), notes.end(),
+                    [line](const NoteInPart *note) { return note->m_staffN == line->m_staffN; });
+            });
+        }
+        for (OctaveShift *line : open) line->m_stop = &shift;
+    }
+
+    std::map<const NoteInPart *, std::pair<int, int>> moved; // the voice whose lines move a note, and how many octaves
+    for (const OctaveShift *line : inFile) {
+        if (!line->m_octave) continue;
+        // (one that its voice starts again before it is stopped ends there)
+        const OctaveShift *next = line->m_next;
+        const bool isStartedAgain = next && next->m_octave && (next->m_place.m_voice == line->m_place.m_voice)
+            && (!line->m_stop || next->m_place.IsBefore(line->m_stop->m_place));
+        const OctaveShift *stop = isStartedAgain ? next : line->m_stop;
+        const NoteInPart *first = NULL;
+        const NoteInPart *last = NULL;
+        for (const NoteInPart *note : notesUpTo(*line, stop)) {
+            // Its notes are those drawn on its staff: written off by its octaves, each says where it sounds. (So does
+            // one of its staff's voices that is drawn on another: it is not moved. MuseNote RC125)
+            const bool isUnder = (note->m_staffN == line->m_staffN);
+            if (!isUnder && (note->m_layerStaffN != line->m_staffN)) continue;
+            if (note->m_note) {
+                if (!note->m_note->HasOctGes()) note->m_note->SetOctGes(note->m_note->GetOct());
+                if (isUnder) {
+                    // Where two voices have a line each, it is under its own voice's (which the file starts before
+                    // it), or the last the file starts before it; and under each line of that voice, where one is
+                    // inside another
+                    const int own = note->m_place.m_voice;
+                    const int voice = line->m_place.m_voice;
+                    auto &[above, octaves] = moved.try_emplace(note, voice, 0).first->second;
+                    if ((above != voice) && (above != own) && (line->m_place.m_order < note->m_place.m_order)) {
+                        above = voice;
+                        octaves = 0;
+                    }
+                    if (above == voice) octaves += line->m_octaves;
+                }
+            }
+            if (!isUnder) continue;
+            // It starts on the first of them to begin, and of those that begin together on the first written after its
+            // sign; and it ends on the last, of those that begin together on the last written before its stop
+            const bool isFirstAfterIt = first && (first->m_place.m_order < line->m_place.m_order)
+                && (note->m_place.m_order > line->m_place.m_order) && !first->m_place.IsBefore(note->m_place);
+            if (!first || note->m_place.IsBefore(first->m_place) || isFirstAfterIt) first = note;
+            // (one that is never stopped runs to the last note of its staff, not to a rest after it)
+            if (!stop && !note->m_note) continue;
+            const bool isLastBeforeIt = last && (!stop || (note->m_place.m_order < stop->m_place.m_order))
+                && !note->m_place.IsBefore(last->m_place);
+            if (!last || last->m_place.IsBefore(note->m_place) || isLastBeforeIt) last = note;
+        }
+        const auto entry = std::find_if(m_controlElements.begin(), m_controlElements.end(),
+            [line](const auto &element) { return element.second == line->m_octave; });
+        assert(entry != m_controlElements.end());
+        if (!last) {
+            // it stands over nothing
+            m_controlElements.erase(entry);
+            delete line->m_octave;
+            continue;
+        }
+        entry->first = first->m_measure;
+        line->m_octave->SetStartid("#" + first->m_id);
+        line->m_octave->SetEndid("#" + last->m_id);
+    }
+    for (const auto &[note, line] : moved) note->m_note->SetOct(note->m_note->GetOct() - line.second);
+    m_octaveShifts.clear();
+    m_notesInPart.clear();
 }
 
 bool MusicXmlInput::ReadMusicXmlMeasure(
@@ -2987,6 +3106,7 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
 
     // reset measure time
     this->SetPlace(0);
+    m_backupCount = 0;
     m_count = 0;
     m_places = { { 0, Fraction(0) } };
     m_lastOnsetOfBar = -1;
@@ -3364,6 +3484,7 @@ void MusicXmlInput::ReadMusicXmlBackup(pugi::xml_node node, Measure *measure, co
     assert(measure);
 
     this->MoveCursor(Fraction(0) - node.child("duration").text().as_int());
+    ++m_backupCount;
 
     m_isLayerInitialized = false;
 }
@@ -4010,84 +4131,13 @@ void MusicXmlInput::ReadMusicXmlDirection(
         // The first staff of this part when the direction names none, as for every other direction (it was staff 1
         // of the score: in any part but the first the notes under the line were left where they sound)
         const short int staffNum = (staffNode ? staffNode.text().as_int() : 1) + staffOffset;
-        // A staff the score does not have (a direction that names staff 2 in a part of one): m_octDis has no
-        // place for it, and was written out of bounds
-        if ((staffNum < 0) || (staffNum >= (short int)m_octDis.size())) {
+        // A staff the score does not have: a direction that names staff 2 in a part of one
+        if ((staffNum <= staffOffset) || (staffNum > staffOffset + measure->GetStaffCount())) {
             LogWarning("MusicXML import: octave-shift on staff %d, which the score does not have", staffNum);
         }
         else if (HasAttributeWithValue(xmlShift, "type", "stop")) {
-            const auto isOpen = [](const Object *element) {
-                return element->Is(OCTAVE) && !vrv_cast<const Octave *>(element)->HasEndid();
-            };
-            // A stop whose number one open line has, and only one, is for that line whatever staff the stop is
-            // written on. (Numbers that say nothing, the same on every line or none at all, leave it to the staff)
             const std::string number = xmlShift.attribute("number").as_string();
-            Octave *named = NULL;
-            int withNumber = 0;
-            for (const auto &element : m_controlElements) {
-                if (number.empty() || !isOpen(element.second)) continue;
-                Octave *octave = vrv_cast<Octave *>(element.second);
-                if (octave->GetN() != number) continue;
-                named = octave;
-                ++withNumber;
-            }
-            if (withNumber != 1) named = NULL;
-            if (!named) m_octDis[staffNum] = 0;
-            // Otherwise a stop is first of all for the lines of its own staff. Only when that staff has none open
-            // is it taken for one of another staff with the same number (it closed both, and the other staff's
-            // notes stayed an octave off with no line over them)
-            const auto isOn = [](const Octave *octave, int n) {
-                const std::vector<int> staves = octave->GetStaff();
-                return (std::find(staves.begin(), staves.end(), n) != staves.end());
-            };
-            const bool ownStaffHasOne = std::any_of(
-                m_controlElements.begin(), m_controlElements.end(), [&](const auto &element) {
-                    return isOpen(element.second) && isOn(vrv_cast<Octave *>(element.second), staffNum);
-                });
-            for (auto iter = m_controlElements.begin(); iter != m_controlElements.end();) {
-                Octave *octave = isOpen(iter->second) ? vrv_cast<Octave *>(iter->second) : NULL;
-                if (!octave || (named && (octave != named))) {
-                    ++iter;
-                    continue;
-                }
-                const bool own = (octave == named) || isOn(octave, staffNum);
-                if (!own && ownStaffHasOne) {
-                    ++iter;
-                    continue;
-                }
-                if (!own && (number != octave->GetN())) {
-                    LogWarning("MusicXML import: octave for '%s' could not be closed", octave->GetID().c_str());
-                    ++iter;
-                    continue;
-                }
-                const auto waiting = std::find(m_octaveStack.begin(), m_octaveStack.end(), octave);
-                // A line that waits for its first note on another staff is not this stop's (a piano part: the left
-                // hand's line is written before the right hand's is stopped)
-                if ((waiting != m_octaveStack.end()) && !own) {
-                    ++iter;
-                    continue;
-                }
-                // The line is over: so is the octave its staff's notes are moved by. (Only the stop's own staff
-                // was set back: a line closed from another staff left its notes moved to the end of the part)
-                const std::vector<int> lineStaves = octave->GetStaff();
-                for (const int n : lineStaves) {
-                    if ((n >= 0) && (n < (int)m_octDis.size())) m_octDis[n] = 0;
-                }
-                if (waiting == m_octaveStack.end()) {
-                    // It ends on the last note of its own staff. (On the note read last, whatever its staff: with
-                    // the other hand's notes read in between, the line ran on over a note that is not under it,
-                    // and that note was played an octave off)
-                    const auto ownLast = m_lastIDOnStaff.find(lineStaves.empty() ? staffNum : lineStaves.front());
-                    octave->SetEndid((ownLast != m_lastIDOnStaff.end()) ? ownLast->second : m_ID);
-                    ++iter;
-                    continue;
-                }
-                // Stopped before a note came: there is no note for it to stand over. Left waiting, it was given the
-                // next note for its start and the note before for its end
-                m_octaveStack.erase(waiting);
-                iter = m_controlElements.erase(iter);
-                delete octave;
-            }
+            m_octaveShifts.push_back({ NULL, number, staffNum, 0, this->PlaceInPart(measure) });
         }
         else if (HasAttributeWithValue(xmlShift, "type", "continue")) {
             // The line that is open goes on. (It was read as the start of a second line, which took the next
@@ -4100,18 +4150,18 @@ void MusicXmlInput::ReadMusicXmlDirection(
             octave->SetN(xmlShift.attribute("number").as_string());
             const short int octDisNum = xmlShift.attribute("size") ? xmlShift.attribute("size").as_int() : 8;
             octave->SetDis(octave->AttOctaveDisplacement::StrToOctaveDis(std::to_string(octDisNum)));
-            m_octDis[staffNum] = (octDisNum + 2) / 8;
+            int octaves = (octDisNum + 2) / 8;
             if (HasAttributeWithValue(xmlShift, "type", "up")) {
                 octave->SetDisPlace(STAFFREL_basic_below);
-                m_octDis[staffNum] *= -1;
+                octaves *= -1;
             }
             else {
                 octave->SetDisPlace(STAFFREL_basic_above);
             }
-            // The staff it is written for, while it waits for its first note
             octave->SetStaff(octave->AttStaffIdent::StrToXsdPositiveIntegerList(std::to_string(staffNum)));
             m_controlElements.push_back({ measure, octave });
-            m_octaveStack.push_back(octave);
+            // (its notes and its two ends are told at the part's end: PlaceOctaveLines)
+            m_octaveShifts.push_back({ octave, octave->GetN(), staffNum, octaves, this->PlaceInPart(measure) });
         }
     }
 
@@ -4566,9 +4616,9 @@ void MusicXmlInput::ReadMusicXmlNote(
     }
     const int noteStaffNum = node.child("staff").text().as_int();
     // Staff the note is actually on (cross-staff aware), for control events anchored to this note.
-    // (Only a staff the score has: a <staff> it does not have leaves the note drawn on its layer's staff, and
-    // m_octDis has no place for it, which was read out of bounds. MuseNote RC125)
-    const int notationStaffN = ((noteStaffNum > 0) && (noteStaffNum < (int)m_octDis.size() - staffOffset))
+    // (Only a staff the score has: a <staff> it does not have leaves the note drawn on its layer's staff. MuseNote
+    // RC125)
+    const int notationStaffN = ((noteStaffNum > 0) && (noteStaffNum <= measure->GetStaffCount()))
         ? noteStaffNum + staffOffset
         : staff->GetN();
     const pugi::xml_node rest = node.child("rest");
@@ -4765,16 +4815,8 @@ void MusicXmlInput::ReadMusicXmlNote(
             const std::string stepStr = pitch.child("step").text().as_string();
             const int octaveNum = pitch.child("octave").text().as_int();
             if (!stepStr.empty()) note->SetPname(ConvertStepToPitchName(stepStr));
-            // The written octave follows the octave shift of the staff the note is drawn on. The sounding octave
-            // is also made explicit when the staff of the layer is shifted, since a cross-staff note is not
-            // affected by it.
-            if ((m_octDis[notationStaffN] != 0) || (m_octDis[staff->GetN()] != 0)) {
-                note->SetOct(octaveNum - m_octDis[notationStaffN]);
-                note->SetOctGes(octaveNum);
-            }
-            else {
-                note->SetOct(octaveNum);
-            }
+            // (as it sounds: PlaceOctaveLines writes one under an octave line where the page has it)
+            note->SetOct(octaveNum);
 
             // adjust accidental (including glyph) based on carried-over accidentals
             // or update the carried-over accidentals with current accidental value.
@@ -5316,7 +5358,8 @@ void MusicXmlInput::ReadMusicXmlNote(
     }
 
     m_ID = "#" + element->GetID();
-    m_lastIDOnStaff[staff->GetN()] = m_ID;
+    m_notesInPart.push_back({ (note && note->HasOct()) ? note : NULL, element->GetID(), notationStaffN, staff->GetN(),
+        measure, this->PlaceInPart(measure) });
 
     // breath marks
     pugi::xpath_node xmlBreath = notations.node().select_node("articulations/breath-mark");
@@ -5711,15 +5754,6 @@ void MusicXmlInput::ReadMusicXmlNote(
         }
         m_harmStack.clear();
     }
-    // A waiting octave line starts on the first note of the staff it is written for: that staff's notes are the
-    // ones moved an octave (m_octDis). It took the next note read, whatever its staff
-    std::erase_if(m_octaveStack, [&](Octave *oct) {
-        const std::vector<int> own = oct->GetStaff();
-        if (!own.empty() && (own.front() != staff->GetN())) return false;
-        oct->SetStaff(staff->AttNInteger::StrToXsdPositiveIntegerList(std::to_string(staff->GetN())));
-        oct->SetStartid(m_ID);
-        return true;
-    });
     if (!m_pedalStack.empty()) {
         for (Pedal *ped : m_pedalStack) {
             if (!ped->HasStaff()) {

@@ -25,6 +25,7 @@ namespace vrv {
 class Octave : public ControlElement,
                public TimeSpanningInterface,
                public AttExtender,
+               public AttLayerIdent,
                public AttLineRend,
                public AttLineRendBase,
                public AttNNumberLike,

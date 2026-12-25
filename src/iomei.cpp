@@ -2252,6 +2252,7 @@ void MEIOutput::WriteOctave(pugi::xml_node currentNode, Octave *octave)
     this->WriteControlElement(currentNode, octave);
     this->WriteTimeSpanningInterface(currentNode, octave);
     octave->WriteExtender(currentNode);
+    octave->WriteLayerIdent(currentNode);
     octave->WriteLineRend(currentNode);
     octave->WriteLineRendBase(currentNode);
     octave->WriteNNumberLike(currentNode);
@@ -6339,6 +6340,9 @@ bool MEIInput::ReadOctave(Object *parent, pugi::xml_node octave)
 
     this->ReadTimeSpanningInterface(octave, vrvOctave);
     vrvOctave->ReadExtender(octave);
+    // (a list of layers is more than its class holds: it stays as it is written, and the line is its whole staff's)
+    const std::string layers = octave.attribute("layer").value();
+    if (layers.find(' ') == std::string::npos) vrvOctave->ReadLayerIdent(octave);
     vrvOctave->ReadLineRend(octave);
     vrvOctave->ReadLineRendBase(octave);
     vrvOctave->ReadNNumberLike(octave);

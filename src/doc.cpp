@@ -499,6 +499,7 @@ void Doc::ExportMIDI(smf::MidiFile *midiFile, std::map<std::string, int> *notePi
     InitMIDIFunctor initMIDI;
     initMIDI.SetCurrentTempo(tempo);
     this->Process(initMIDI);
+    const std::list<OctaveInfo> octaves = initMIDI.GetOctaves();
 
     // We need to populate processing lists for processing the document by Layer (by Verse will not be used)
     InitProcessingListsFunctor initProcessingLists;
@@ -619,7 +620,7 @@ void Doc::ExportMIDI(smf::MidiFile *midiFile, std::map<std::string, int> *notePi
             generateMIDI.SetTempoEvents(tempoEvents);
             generateMIDI.SetTransSemi(transSemi);
             generateMIDI.SetCurrentTempo(tempo);
-            generateMIDI.SetOctaves(initMIDI.GetOctaves());
+            generateMIDI.SetOctaves(octaves);
             generateMIDI.SetNoCue(this->GetOptions()->m_midiNoCue.GetValue());
             generateMIDI.SetControlEvents(controlEvents);
             generateMIDI.SetInstrDef(instrDef);

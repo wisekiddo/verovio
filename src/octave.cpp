@@ -30,6 +30,7 @@ Octave::Octave()
     : ControlElement(OCTAVE)
     , TimeSpanningInterface()
     , AttExtender()
+    , AttLayerIdent()
     , AttLineRend()
     , AttLineRendBase()
     , AttNNumberLike()
@@ -37,6 +38,7 @@ Octave::Octave()
 {
     this->RegisterInterface(TimeSpanningInterface::GetAttClasses(), TimeSpanningInterface::IsInterface());
     this->RegisterAttClass(ATT_EXTENDER);
+    this->RegisterAttClass(ATT_LAYERIDENT);
     this->RegisterAttClass(ATT_LINEREND);
     this->RegisterAttClass(ATT_LINERENDBASE);
     this->RegisterAttClass(ATT_NNUMBERLIKE);
@@ -52,6 +54,7 @@ void Octave::Reset()
     ControlElement::Reset();
     TimeSpanningInterface::Reset();
     this->ResetExtender();
+    this->ResetLayerIdent();
     this->ResetLineRend();
     this->ResetLineRendBase();
     this->ResetNNumberLike();

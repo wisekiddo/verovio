@@ -708,6 +708,29 @@ void InitTimemapAdjustNotesFunctor::SetNoteStartStop(Note *note, const Fraction 
 }
 
 //----------------------------------------------------------------------------
+// OctaveInfo
+//----------------------------------------------------------------------------
+
+std::optional<OctaveInfo::Place> OctaveInfo::PlaceOf(const LayerElement *element)
+{
+    const Alignment *alignment = element->GetAlignment();
+    if (!alignment) return std::nullopt;
+    const Measure *measure = vrv_cast<const Measure *>(alignment->GetFirstAncestor(MEASURE));
+    assert(measure);
+    return Place(measure->GetIndex(), alignment->GetTime(), !element->IsGraceNote());
+}
+
+bool OctaveInfo::IsOver(const Note *note, int noteStaffN, int noteLayerN) const
+{
+    const Layer *crossLayer = NULL;
+    const Staff *crossStaff = note->GetCrossStaff(crossLayer);
+    if ((crossStaff ? crossStaff->GetN() : noteStaffN) != staffN) return false;
+    if ((layerN != 0) && (noteLayerN != layerN)) return false;
+    const std::optional<Place> place = PlaceOf(note);
+    return place && (start <= *place) && (*place <= end);
+}
+
+//----------------------------------------------------------------------------
 // InitMIDIFunctor
 //----------------------------------------------------------------------------
 
@@ -723,17 +746,39 @@ FunctorCode InitMIDIFunctor::VisitMeasure(const Measure *measure)
     return FUNCTOR_CONTINUE;
 }
 
+std::list<OctaveInfo> InitMIDIFunctor::GetOctaves() const
+{
+    std::list<OctaveInfo> octaves = m_octaves;
+    octaves.remove_if([this](const OctaveInfo &octave) {
+        return std::any_of(m_movedNotes.begin(), m_movedNotes.end(), [&octave](const Note *note) {
+            const Layer *layer = vrv_cast<const Layer *>(note->GetFirstAncestor(LAYER));
+            return octave.IsOver(note, note->GetAncestorStaff()->GetN(), layer->GetN());
+        });
+    });
+    return octaves;
+}
+
+FunctorCode InitMIDIFunctor::VisitNote(const Note *note)
+{
+    if (note->HasOctGes() && (note->GetOctGes() != note->GetOct())) m_movedNotes.push_back(note);
+
+    return FUNCTOR_CONTINUE;
+}
+
 FunctorCode InitMIDIFunctor::VisitOctave(const Octave *octave)
 {
-    // An octave line without both of its ends is not drawn (View::HasValidTimeSpanningOrder), and
-    // GenerateMIDIFunctor::HandleOctave reads the alignment of both: leave it out
+    // An octave line without both of its ends is not drawn (View::HasValidTimeSpanningOrder): leave it out. (Its notes
+    // are those from its play start to its play end: where its line is drawn elsewhere, @startto and @endto, they are
+    // those of its @tstamp and @tstamp2, MuseNote RC385)
     if (!octave->GetStart() || !octave->GetEnd()) return FUNCTOR_CONTINUE;
+    const std::optional<OctaveInfo::Place> start = OctaveInfo::PlaceOf(octave->GetPlayStart());
+    const std::optional<OctaveInfo::Place> end = OctaveInfo::PlaceOf(octave->GetPlayEnd());
+    if (!start || !end) return FUNCTOR_CONTINUE;
 
     const Measure *measure = vrv_cast<const Measure *>(octave->GetFirstAncestor(MEASURE));
     assert(measure);
     std::vector<const Staff *> staffList = octave->GetTstampStaves(measure, octave);
     if (staffList.size() != 1) return FUNCTOR_CONTINUE;
-    const Staff *staff = staffList[0];
 
     const bool raisePitch = (octave->GetDisPlace() != STAFFREL_basic_below);
     int shift = 0;
@@ -744,11 +789,10 @@ FunctorCode InitMIDIFunctor::VisitOctave(const Octave *octave)
         default: break;
     }
 
-    const Layer *layer = vrv_cast<const Layer *>(raisePitch ? staff->GetFirst(LAYER) : staff->GetLast(LAYER));
-    // A staff with no layer in the octave's measure: there is no note there for it to move
-    if (!layer) return FUNCTOR_CONTINUE;
-
-    m_octaves.push_back({ octave, staff->GetN(), layer->GetN(), (raisePitch ? shift : -shift), false });
+    // (it is its staff's, and a layer's where it names one: MEI 5.1, octave. It moved the first layer's notes, or the
+    // last one's where it stands below: MuseNote RC582)
+    const int layerN = octave->HasLayer() ? octave->GetLayer() : 0;
+    m_octaves.push_back({ staffList[0]->GetN(), layerN, (raisePitch ? shift : -shift), *start, *end });
 
     return FUNCTOR_CONTINUE;
 }
@@ -764,8 +808,8 @@ GenerateMIDIFunctor::GenerateMIDIFunctor(smf::MidiFile *midiFile) : ConstFunctor
     m_midiChannel = 0;
     m_totalTime = 0.0;
     m_staffN = 0;
+    m_layerN = 0;
     m_transSemi = 0;
-    m_octaveShift = 0;
     m_currentTempo = MIDI_TEMPO;
     m_lastNote = NULL;
     m_noCue = false;
@@ -863,15 +907,11 @@ FunctorCode GenerateMIDIFunctor::VisitBTrem(const BTrem *bTrem)
 
 FunctorCode GenerateMIDIFunctor::VisitChord(const Chord *chord)
 {
-    this->HandleOctave(chord);
-
     return FUNCTOR_CONTINUE;
 }
 
 FunctorCode GenerateMIDIFunctor::VisitFTrem(const FTrem *fTrem)
 {
-    this->HandleOctave(fTrem);
-
     if (fTrem->HasUnitdur()) {
         LogWarning("FTrem produces incorrect MIDI output");
     }
@@ -904,8 +944,6 @@ FunctorCode GenerateMIDIFunctor::VisitLayerEnd(const Layer *layer)
 FunctorCode GenerateMIDIFunctor::VisitLayerElement(const LayerElement *layerElement)
 {
     if (layerElement->IsScoreDefElement()) return FUNCTOR_SIBLINGS;
-
-    this->HandleOctave(layerElement);
 
     // Only resolve simple sameas links to avoid infinite recursion
     const LayerElement *sameas = dynamic_cast<const LayerElement *>(layerElement->GetSameasLink());
@@ -954,8 +992,6 @@ FunctorCode GenerateMIDIFunctor::VisitMRpt(const MRpt *mRpt)
 
 FunctorCode GenerateMIDIFunctor::VisitNote(const Note *note)
 {
-    this->HandleOctave(note);
-
     // Record the pitch the note is played at, also for the notes skipped below (e.g. secondary tied notes)
     if (m_notePitches) {
         const auto expanded = m_expandedNotes.find(note);
@@ -1268,53 +1304,18 @@ void GenerateMIDIFunctor::DeferMIDINote(const Note *refNote, double shift, bool 
     }
 }
 
-void GenerateMIDIFunctor::HandleOctave(const LayerElement *layerElement)
-{
-    if (!layerElement->GetAlignment()) return;
-
-    const auto isBefore = [](const LayerElement *element, const LayerElement *other) {
-        const Alignment &alignment = *element->GetAlignment();
-        const Alignment &otherAlignment = *other->GetAlignment();
-        if (alignment == otherAlignment) return element->IsGraceNote() && !other->IsGraceNote();
-        return alignment < otherAlignment;
-    };
-
-    // Handle octave end (its notes are those from its play start to its play end: where its line is drawn elsewhere,
-    // @startto and @endto, they are those of its @tstamp and @tstamp2, MuseNote RC385)
-    for (auto octaveIter = m_octaves.begin(); octaveIter != m_octaves.end();) {
-        if (octaveIter->isActive && (octaveIter->staffN == m_staffN) && (octaveIter->layerN == m_layerN)) {
-            const LayerElement *end = octaveIter->octave->GetPlayEnd();
-            if (end->GetAlignment() && isBefore(end, layerElement)) {
-                m_octaveShift -= octaveIter->octaveShift;
-                octaveIter = m_octaves.erase(octaveIter);
-                continue;
-            }
-        }
-        ++octaveIter;
-    }
-
-    // Handle octave begin
-    for (OctaveInfo &octave : m_octaves) {
-        if (!octave.isActive && (octave.staffN == m_staffN) && (octave.layerN == m_layerN)) {
-            const LayerElement *start = octave.octave->GetPlayStart();
-            const LayerElement *end = octave.octave->GetPlayEnd();
-            if (start->GetAlignment() && end->GetAlignment() && !isBefore(layerElement, start)
-                && !isBefore(end, layerElement)) {
-                m_octaveShift += octave.octaveShift;
-                octave.isActive = true;
-            }
-        }
-    }
-}
-
 int GenerateMIDIFunctor::GetMIDIPitch(const Note *note)
 {
     // The MIDI key of unpitched notes is neither transposed nor tuned
     if (note->HasPnum() && note->HasLoc() && !note->HasPname()) return note->GetPnum();
-    if (m_customTuning && m_customTuning->IsValid()) {
-        return m_customTuning->GetMIDIPitch(note, m_transSemi, m_octaveShift);
+    int octaveShift = 0;
+    for (const OctaveInfo &octave : m_octaves) {
+        if (octave.IsOver(note, m_staffN, m_layerN)) octaveShift += octave.octaveShift;
     }
-    return note->GetMIDIPitch(m_transSemi, m_octaveShift);
+    if (m_customTuning && m_customTuning->IsValid()) {
+        return m_customTuning->GetMIDIPitch(note, m_transSemi, octaveShift);
+    }
+    return note->GetMIDIPitch(m_transSemi, octaveShift);
 }
 
 //----------------------------------------------------------------------------

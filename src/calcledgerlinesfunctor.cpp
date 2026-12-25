@@ -43,7 +43,8 @@ FunctorCode CalcLedgerLinesFunctor::VisitNote(Note *note)
         return FUNCTOR_SIBLINGS;
     }
 
-    if (!note->IsVisible()) {
+    // (ledger lines say where a head stands: a head that is not drawn has none, MuseNote RC606)
+    if (!note->IsVisible() || (note->GetHeadVisible() == BOOLEAN_false)) {
         return FUNCTOR_SIBLINGS;
     }
 

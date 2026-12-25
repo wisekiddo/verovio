@@ -295,14 +295,23 @@ private:
 //----------------------------------------------------------------------------
 
 /**
- * Helper struct to store octave data
+ * Helper struct to store octave data: an octave line, by the staff and the layer it is for (0: every layer of it), how
+ * many octaves it moves its notes, and the first and the last place of what it stands over (MuseNote RC582)
  */
 struct OctaveInfo {
-    const Octave *octave;
+    // Where an element is played: its bar, its time in the bar, and whether that is its own (a grace note's is that of
+    // the note it comes before)
+    using Place = std::tuple<int, Fraction, bool>;
+    static std::optional<Place> PlaceOf(const LayerElement *element);
+
+    /** Whether it stands over a note of a layer: by the staff it is drawn on, and by its time */
+    bool IsOver(const Note *note, int noteStaffN, int noteLayerN) const;
+
     int staffN;
     int layerN;
     int octaveShift;
-    bool isActive;
+    Place start;
+    Place end;
 };
 
 /**
@@ -330,7 +339,9 @@ public:
      */
     ///@{
     void SetCurrentTempo(double tempo) { m_currentTempo = tempo; }
-    const std::list<OctaveInfo> &GetOctaves() const { return m_octaves; }
+    // The octave lines that move their notes: those under which no note says itself that it sounds in another octave
+    // than it is written in (@oct.ges)
+    std::list<OctaveInfo> GetOctaves() const;
     ///@}
 
     /*
@@ -338,6 +349,7 @@ public:
      */
     ///@{
     FunctorCode VisitMeasure(const Measure *measure) override;
+    FunctorCode VisitNote(const Note *note) override;
     FunctorCode VisitOctave(const Octave *octave) override;
     ///@}
 
@@ -350,8 +362,9 @@ public:
 private:
     // The current tempo
     double m_currentTempo;
-    // Octave info which is collected
+    // Octave info which is collected, and the notes that say they sound in another octave than they are written in
     std::list<OctaveInfo> m_octaves;
+    std::vector<const Note *> m_movedNotes;
 };
 
 //----------------------------------------------------------------------------
@@ -452,11 +465,6 @@ private:
     void DeferMIDINote(const Note *refNote, double shift, bool includeChordSiblings);
 
     /**
-     * Change the octave shift at the begin/end of octaves
-     */
-    void HandleOctave(const LayerElement *layerElement);
-
-    /**
      * Convenience helper
      */
     int GetMIDIPitch(const Note *note);
@@ -478,8 +486,6 @@ private:
     int m_layerN;
     // The semi tone transposition for the current track
     int m_transSemi;
-    // The octave shift for the current track
-    int m_octaveShift;
     // The current tempo
     double m_currentTempo;
     // Tempo events are always added on track 0

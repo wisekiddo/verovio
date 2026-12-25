@@ -110139,12 +110139,14 @@ static string movedByOctaves(const string& subtoken, int octaves) {
 //    by the line, and takes the line's ends from the lines next to them
 //    (the start before the layout and comment lines of its line:
 //    beforeLineOf()).  **kern holds the pitch that
-//    sounds: a note the engine plays moved by the line (of the first layer
-//    of the line's staff in the line's measure for a line above, of its last
-//    for one below, from the time of the line's start to the time of its
-//    end) and that names no octave it sounds in (@oct.ges, which the
+//    sounds: a note the engine plays moved by the line (drawn on the line's
+//    staff, in the layer the line names or in any, from the time of the
+//    line's start to the time of its end: OctaveInfo::IsOver(), MuseNote
+//    RC582) and that names no octave it sounds in (@oct.ges, which the
 //    MusicXML reader writes and MuseNote's editor does not) is written in
-//    the octave it sounds in.  A line of another distance, or on several
+//    the octave it sounds in; and none is where one of them says that it
+//    sounds in another octave than it is written in: such a line's notes
+//    say it themselves.  A line of another distance, or on several
 //    staves, or with an end that was not written, is said.  (No octave line
 //    was written, and such a note was written in the octave it is drawn in.
 //    MuseNote RC316.)
@@ -110196,59 +110198,88 @@ void Tool_mei2hum::writeOctaves(xml_node score) {
 			continue;
 		}
 
-		// the notes it moves, written in the octave they sound in
-		int voice = -1;
-		int number = 0;
-		string staffnum = to_string(staff + 1);
-		for (xml_node layer : measure.find_child_by_attribute("staff", "n", staffnum.c_str()).children("layer")) {
-			// (a layer's voice, as parseLayer() numbers it)
-			number = layer.attribute("n") ? layer.attribute("n").as_int() : number + 1;
-			if ((voice < 0) || below) {
-				voice = number - 1;
-			}
-		}
-		if ((voice >= 0) && (shift > 0)) {
-			bool active = false;
-			bool done = false;
-			for (GridMeasure* gm : m_outdata) {
-				for (GridSlice* slice : *gm) {
-					active = active || (slice == start.slice);
-					if (active && slice->isDataSlice() && (voice < (int)slice->at(staff)->at(0)->size())) {
-						GridVoice* gv = slice->at(staff)->at(0)->at(voice);
-						HTp token = gv ? gv->getToken() : NULL;
-						if (token && !token->isNull()) {
-							vector<string> subtokens = token->getSubtokens();
-							bool moved = false;
-							for (int k=0; k<(int)subtokens.size(); k++) {
-								// (a chord's notes by their places in it, a note by its own id: keepId())
-								string id = token->getValue("auto", "noteid" + to_string(k));
-								if (id.empty() && (k == 0)) {
-									id = token->getValue("auto", "xmlid");
-								}
-								auto note = notes.find(id);
-								if ((note != notes.end()) && !note->second.attribute("oct.ges")) {
-									subtokens[k] = movedByOctaves(subtokens[k], below ? -shift : shift);
-									moved = true;
-								}
-							}
-							if (moved) {
-								string text;
-								for (int k=0; k<(int)subtokens.size(); k++) {
-									text += (k ? " " : "") + subtokens[k];
-								}
-								token->setText(text);
-							}
-						}
-					}
-					if (slice == end.slice) {
-						done = true;
-						break;
-					}
-				}
-				if (done) {
+		// the notes under it, each with its token and its place there
+		struct NoteToken {
+			HTp token;
+			int subtoken;
+			xml_node note;
+		};
+		vector<NoteToken> under;
+		// (a layer's number, as parseLayer() counts them)
+		auto numberOfLayer = [](xml_node layer) {
+			int number = 0;
+			for (xml_node other : layer.parent().children("layer")) {
+				number = other.attribute("n") ? other.attribute("n").as_int() : number + 1;
+				if (other == layer) {
 					break;
 				}
 			}
+			return number;
+		};
+		// (a list of layers is taken for every one, as MEIInput::ReadOctave() does)
+		string layers = octave.attribute("layer").value();
+		int layer = (layers.find(' ') == string::npos) ? octave.attribute("layer").as_int() : 0;
+		bool active = false;
+		bool done = false;
+		for (auto gm = m_outdata.begin(); (gm != m_outdata.end()) && !done; gm++) {
+			for (auto line = (*gm)->begin(); (line != (*gm)->end()) && !done; line++) {
+				GridSlice* slice = *line;
+				active = active || (slice == start.slice);
+				done = (slice == end.slice);
+				if (!active || !slice->isDataSlice()) {
+					continue;
+				}
+				for (int p=0; p<(int)slice->size(); p++) {
+					for (GridVoice* gv : *slice->at(p)->at(0)) {
+						HTp token = gv ? gv->getToken() : NULL;
+						if (!token || token->isNull()) {
+							continue;
+						}
+						for (int k=0; k<token->getSubtokenCount(); k++) {
+							// (a chord's notes by their places in it, a note by its own id: keepId())
+							string id = token->getValue("auto", "noteid" + to_string(k));
+							if (id.empty() && (k == 0)) {
+								id = token->getValue("auto", "xmlid");
+							}
+							auto entry = notes.find(id);
+							if (entry == notes.end()) {
+								continue;
+							}
+							// the staff it is drawn on, which its chord or its beam may say, and its layer
+							int drawn = -1;
+							xml_node above = entry->second;
+							for (; above && (strcmp(above.name(), "layer") != 0); above = above.parent()) {
+								if ((drawn < 0) && above.attribute("staff")) {
+									drawn = above.attribute("staff").as_int() - 1;
+								}
+							}
+							if (((drawn < 0) ? p : drawn) != staff) {
+								continue;
+							}
+							if ((layer == 0) || (layer == numberOfLayer(above))) {
+								under.push_back({token, k, entry->second});
+							}
+						}
+					}
+				}
+			}
+		}
+		bool told = std::any_of(under.begin(), under.end(), [](const NoteToken& it) {
+			return it.note.attribute("oct.ges")
+				&& (it.note.attribute("oct.ges").as_int() != it.note.attribute("oct").as_int());
+		});
+		for (const NoteToken& it : under) {
+			// those it moves, written in the octave they sound in
+			if (told || (shift == 0) || it.note.attribute("oct.ges")) {
+				continue;
+			}
+			vector<string> subtokens = it.token->getSubtokens();
+			subtokens[it.subtoken] = movedByOctaves(subtokens[it.subtoken], below ? -shift : shift);
+			string text;
+			for (int k=0; k<(int)subtokens.size(); k++) {
+				text += (k ? " " : "") + subtokens[k];
+			}
+			it.token->setText(text);
 		}
 
 		if (name.empty()) {
