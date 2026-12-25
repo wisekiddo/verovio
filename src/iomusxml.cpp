@@ -4744,6 +4744,7 @@ void MusicXmlInput::ReadMusicXmlNote(
                     tabGrp->AddChild(new Rest());
                 }
                 this->AddLayerElement(layer, tabGrp, duration, length);
+                this->KeepUnbracketedRatio(node, layer, tabGrp);
             }
             else {
                 Rest *rest = new Rest();
@@ -4942,6 +4943,7 @@ void MusicXmlInput::ReadMusicXmlNote(
                 if (dots > 0) tabGrp->SetDots(dots);
                 if (stemText != "none") tabGrp->AddChild(new TabDurSym());
                 this->AddLayerElement(layer, tabGrp, duration, length);
+                this->KeepUnbracketedRatio(node, layer, tabGrp);
                 m_elementStackMap.at(layer).push_back(tabGrp);
                 element = tabGrp;
             }
@@ -5349,8 +5351,10 @@ void MusicXmlInput::ReadMusicXmlNote(
 
         // add the note to the layer or to the current container
         this->AddLayerElement(layer, note, duration, length);
-        // a note of a chord is timed by its chord, kept when it was made
-        if (!note->GetFirstAncestor(CHORD)) this->KeepUnbracketedRatio(node, layer, note);
+        // a note of a chord is timed by its chord, kept when it was made, a tablature's by its group (MuseNote RC597)
+        if (!note->GetFirstAncestor(CHORD) && !note->GetFirstAncestor(TABGRP)) {
+            this->KeepUnbracketedRatio(node, layer, note);
+        }
 
         // if we are ending a chord or tabGrp remove it from the stack
         if (!nextIsChord) {
