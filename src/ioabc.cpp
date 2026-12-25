@@ -281,6 +281,7 @@ namespace abc {
         bool m_barsSaid = false; // by a number ("Z1")
         std::vector<Change> m_changes; // before it
         std::map<int, Syllable> m_syllables; // by verse
+        std::set<int> m_holds; // the verses whose syllable before it is held for it ("_")
         std::string m_partLabel; // a part (P:) starts here: its name
     };
 
@@ -351,14 +352,9 @@ namespace abc {
         int m_lineOf = -1; // the line of the file that line is on
         bool m_lineDone = false; // words were set under that line
         size_t m_lyricAt = 0;
-        int m_lyricBar = -1; // the bar the last syllable set stands in
+        int m_lyricBar = -1; // the bar of the last note the words passed
         int m_verse = 0;
-        // Where the verse's words are, for a line of them carried on by "+:": the note of the last syllable set, which
-        // a "_" holds, and the note after a held syllable's last "_", where its hold ends. Places in m_lineEvents, -1
-        // for none (MuseNote RC295)
-        int m_lyricLast = -1;
         std::set<int> m_openWords; // the verses whose last syllable ended in a hyphen: their word goes on
-        int m_holdEnd = -1;
         bool m_lastWasLyrics = false;
 
         Bar &Current() { return m_bars.back(); }
@@ -974,7 +970,7 @@ namespace abc {
         void CloseBar(Voice &voice, data_BARRENDITION sign);
         void Symbol(Tune &tune, Voice &voice, const std::string &definition);
         void Lyrics(Tune &tune, const std::string &text, bool isContinued);
-        void EndHold(Voice &voice);
+        void HoldSyllables(Voice &voice);
         void SymbolLine(Tune &tune, const std::string &text);
         Event *EventAt(Voice &voice, const EventRef &ref);
         void NotRead(Tune &tune, const std::string &what);
@@ -1122,8 +1118,7 @@ namespace abc {
             for (Voice &voice : tune.m_voices) {
                 voice.m_overlay = -1;
                 if (!voice.m_bars.empty()) this->MarksAtBarEnd(voice);
-                // a hold the voice's last words left open ends (MuseNote RC295)
-                this->EndHold(voice);
+                this->HoldSyllables(voice);
             }
         }
         return tunes;
@@ -1925,8 +1920,6 @@ namespace abc {
     void Reader::BeginLine(Voice &voice, int line)
     {
         if (voice.m_lineOf == line) return;
-        // the words under the line before are done: a hold they left open ends (MuseNote RC295)
-        this->EndHold(voice);
         voice.m_lineOf = line;
         voice.m_lineEvents.clear();
         voice.m_lineBar = static_cast<int>(voice.m_bars.size()) - 1;
@@ -2238,41 +2231,77 @@ namespace abc {
     }
 
     /**
-     * The hold of a held syllable's line is over: the note after its last "_" is given an empty syllable, MEI's end of
-     * a line, unless words came to it. The writer builds it after the file's tunes (MuseNote RC295)
+     * The syllables of [voice] that a "_" holds: each for the notes that say so, one after the other, over bars and
+     * lines of music and of words (it was held to the end of its bar and of its line of words: MuseNote RC589). One
+     * that ends its word draws a line, which ends with its last "_": the note after it is given an empty syllable,
+     * MEI's end of a line, unless words come to it. The writer builds it after the file's tunes (MuseNote RC295)
      */
-    void Reader::EndHold(Voice &voice)
+    void Reader::HoldSyllables(Voice &voice)
     {
-        const int at = voice.m_holdEnd;
-        voice.m_holdEnd = -1;
-        if ((at < 0) || (static_cast<size_t>(at) >= voice.m_lineEvents.size())) return;
-        Event *event = this->EventAt(voice, voice.m_lineEvents[at]);
-        if (!event) return;
-        auto [syllable, isAdded] = event->m_syllables.try_emplace(voice.m_verse);
-        if (isAdded) syllable->second.m_end = true;
+        int overlays = 0;
+        for (const Bar &bar : voice.m_bars) overlays = std::max(overlays, static_cast<int>(bar.m_overlays.size()));
+        // (what is written over the voice with "&" has words of its own)
+        for (int overlay = -1; overlay < overlays; ++overlay) {
+            std::map<int, Syllable *> last; // the syllable that a "_" would hold, by verse
+            for (Bar &bar : voice.m_bars) {
+                if (overlay >= static_cast<int>(bar.m_overlays.size())) continue;
+                for (Event &event : (overlay < 0) ? bar.m_events : bar.m_overlays[overlay]) {
+                    if (event.m_grace || ((event.m_kind != EventKind::Note) && (event.m_kind != EventKind::Chord))) {
+                        continue;
+                    }
+                    std::erase_if(last, [&event](const auto &before) {
+                        const auto &[verse, syllable] = before;
+                        if (event.m_syllables.contains(verse)) return true;
+                        if (event.m_holds.contains(verse)) {
+                            syllable->m_held = true;
+                            return false;
+                        }
+                        // (a word's hyphen goes on to its next syllable)
+                        if (syllable->m_held && !syllable->m_dash) event.m_syllables[verse].m_end = true;
+                        return true;
+                    });
+                    for (auto &[verse, syllable] : event.m_syllables) {
+                        if (!syllable.m_end) last[verse] = &syllable;
+                    }
+                }
+            }
+        }
     }
 
     /**
      * w: the words under the voice's last line of music, a syllable a note: "-" divides a word, "_" holds the
-     * syllable before for one more note, "*" passes a note over (a blank syllable: a "_" after it holds nothing),
-     * "~" is a space inside a syllable, "\-" a hyphen in one, and "|" goes on to the next bar. A held syllable that
-     * ends its word draws a line, which ends with its last "_": the note after it is given an empty syllable, MEI's
-     * end of a line, unless words come to it. A second line of words under the same music is a second verse; one
-     * carried on by "+:" goes on where the line before stopped, with its hold.
+     * syllable before for one more note (HoldSyllables), "*" passes a note over (a blank syllable: a "_" after it holds
+     * nothing), "~" is a space inside a syllable, "\-" a hyphen in one, and "|" goes on to the next bar. A second line
+     * of words under the same music is a second verse; one carried on by "+:" goes on where the line before stopped.
      */
     void Reader::Lyrics(Tune &tune, const std::string &raw, bool isContinued)
     {
         Voice &voice = this->Current(tune);
         if (!isContinued) {
-            // the verse before is done: a hold it left open ends (MuseNote RC295)
-            this->EndHold(voice);
             ++voice.m_verse;
             voice.m_lyricAt = 0;
             voice.m_lyricBar = -1;
-            voice.m_lyricLast = -1;
         }
         const std::string text = WithoutComment(raw);
+        // Words that have a bar for each bar of their music keep to it: a "_" or a "*" past the end of its bar is not
+        // sung in the next, and "|" does not go on from it. (It did from a word's own "__", in a copy of MuseNote 3.1
+        // or 3.2: the next words came a bar late.) A last "|" closes such words, or begins a bar that has no note
+        const int bars = static_cast<int>(voice.m_bars.size()) - voice.m_lineBar - voice.Current().m_events.empty();
+        const int lines = static_cast<int>(std::count(text.begin(), text.end(), '|'));
+        const bool isClosed = Trimmed(text).ends_with('|');
+        const bool isLastSung
+            = !voice.m_lineEvents.empty() && (voice.m_lineEvents.back().m_bar == voice.m_lineBar + bars - 1);
+        const bool isBarByBar = (lines + 1 == bars) ? !(isClosed && isLastSung) : (isClosed && (lines == bars));
         std::string syllable;
+        Syllable *sung = NULL; // the last syllable set, which a "_" holds
+        // The next note of the line of music; NULL after its last
+        const auto next = [&](bool isSyllable) -> Event * {
+            if (voice.m_lyricAt >= voice.m_lineEvents.size()) return NULL;
+            const EventRef &ref = voice.m_lineEvents[voice.m_lyricAt++];
+            if (isBarByBar && !isSyllable && (ref.m_bar > std::max(voice.m_lyricBar, voice.m_lineBar))) return NULL;
+            voice.m_lyricBar = ref.m_bar;
+            return this->EventAt(voice, ref);
+        };
         const auto place = [&](bool hasDash) {
             // Whether the word began with a syllable before this one, on this line or on the line of words before
             const bool isInWord = voice.m_openWords.contains(voice.m_verse);
@@ -2282,20 +2311,14 @@ namespace abc {
             else {
                 voice.m_openWords.erase(voice.m_verse);
             }
-            if (voice.m_lyricAt >= voice.m_lineEvents.size()) {
-                syllable.clear();
-                return;
-            }
-            Event *event = this->EventAt(voice, voice.m_lineEvents[voice.m_lyricAt]);
-            voice.m_lyricBar = voice.m_lineEvents[voice.m_lyricAt].m_bar;
-            ++voice.m_lyricAt;
+            Event *event = next(true);
+            sung = NULL;
             if (event && !syllable.empty()) {
                 Syllable said;
                 said.m_text = Decoded(syllable);
                 said.m_dash = hasDash;
                 said.m_inWord = isInWord;
-                event->m_syllables[voice.m_verse] = said;
-                voice.m_lyricLast = static_cast<int>(voice.m_lyricAt) - 1;
+                sung = &(event->m_syllables[voice.m_verse] = said);
             }
             syllable.clear();
         };
@@ -2320,8 +2343,7 @@ namespace abc {
             else if (c == '-') {
                 // (a hyphen with no syllable before it stands for a note of its own)
                 if (syllable.empty()) {
-                    this->EndHold(voice);
-                    if (voice.m_lyricAt < voice.m_lineEvents.size()) ++voice.m_lyricAt;
+                    next(false);
                 }
                 else {
                     place(true);
@@ -2329,43 +2351,35 @@ namespace abc {
             }
             else if (c == '_') {
                 if (!syllable.empty()) place(false);
-                Syllable *held = NULL;
-                if ((voice.m_lyricLast >= 0) && (static_cast<size_t>(voice.m_lyricLast) < voice.m_lineEvents.size())) {
-                    Event *last = this->EventAt(voice, voice.m_lineEvents[voice.m_lyricLast]);
-                    if (last && last->m_syllables.contains(voice.m_verse)) held = &last->m_syllables.at(voice.m_verse);
+                if (Event *event = next(false)) {
+                    event->m_holds.insert(voice.m_verse);
                 }
-                if (held) held->m_held = true;
-                if (voice.m_lyricAt < voice.m_lineEvents.size()) ++voice.m_lyricAt;
-                // A held syllable that ends its word draws a line: it ends with this "_", at the note after it. (It
-                // ran on over the notes after it to its verse's next words: MuseNote RC295.) A word's hyphen goes on
-                // to its next syllable
-                if (held && !held->m_dash) {
-                    voice.m_holdEnd
-                        = (voice.m_lyricAt < voice.m_lineEvents.size()) ? static_cast<int>(voice.m_lyricAt) : -1;
+                else if (sung) {
+                    // no note is left to hold it for, in its bar or in its line of music: its line is drawn to there
+                    sung->m_held = true;
                 }
             }
             else if (c == '*') {
                 if (!syllable.empty()) place(false);
-                // A blank syllable (ABC 2.1, 4.15): a hold before it is over, and a "_" after it holds nothing
-                // (MuseNote RC295)
-                this->EndHold(voice);
-                voice.m_lyricLast = -1;
-                if (voice.m_lyricAt < voice.m_lineEvents.size()) ++voice.m_lyricAt;
+                next(false);
+                sung = NULL;
             }
             else if (c == '|') {
                 if (!syllable.empty()) place(false);
-                this->EndHold(voice);
-                // On to the first note of the bar after the one the last syllable stands in, or, before any, after
-                // the bar the line of music began in (a syllable held past its bar's end does not carry the words
-                // into the next bar but one). (Before any syllable, the bar of the line's first note was counted
-                // from: under a line that begins with bars of rests, the words came a bar or more late: RC233)
+                // On to the first note of the bar after that of the last note passed (by a "_" or a "*" too, which
+                // are syllables as any: MuseNote RC589), or, before any, after the bar the line of music began in.
+                // (The bar of the line's first note was counted from: under a line that begins with bars of rests, the
+                // words came a bar or more late: RC233)
                 if (!voice.m_lineEvents.empty()) {
                     const int bar = (voice.m_lyricBar >= 0) ? voice.m_lyricBar : voice.m_lineBar;
+                    const size_t left = voice.m_lyricAt;
                     voice.m_lyricAt = 0;
                     while ((voice.m_lyricAt < voice.m_lineEvents.size())
                         && (voice.m_lineEvents[voice.m_lyricAt].m_bar <= bar)) {
                         ++voice.m_lyricAt;
                     }
+                    // (nothing is held on over notes with no word)
+                    if (voice.m_lyricAt > left) sung = NULL;
                     voice.m_lyricBar = bar + 1;
                 }
             }
