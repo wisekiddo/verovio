@@ -3205,7 +3205,7 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
         }
         // for now only check first part
         else if (IsElement(child, "print") && node.select_node("parent::part[not(preceding-sibling::part)]")) {
-            this->ReadMusicXmlPrint(child, section);
+            this->ReadMusicXmlPrint(child, section, measure);
         }
     }
 
@@ -3440,7 +3440,7 @@ void MusicXmlInput::ReadMusicXmlAttributes(
     const bool firstOfBar = !node.select_node("preceding-sibling::attributes/key");
     if ((key || time || divisionChange) && node.select_node("ancestor::part[not(preceding-sibling::part)]")
         && firstOfBar) {
-        ScoreDef *scoreDef = GetOrCreateLastScoreDef(section);
+        ScoreDef *scoreDef = GetOrCreateLastScoreDef(section, measure);
         assert(scoreDef);
         musicxml::ScoreWideChange scoreWide;
         scoreWide.m_scoreDef = scoreDef;
@@ -5820,24 +5820,35 @@ void MusicXmlInput::AddAccidental(pugi::xml_node accidental, Note *note)
     note->AddChild(accid);
 }
 
-void MusicXmlInput::ReadMusicXmlPrint(pugi::xml_node node, Section *section)
+// Adds [element] to [section] before [bar], or last where there is none
+static void AddBefore(Section *section, Object *bar, Object *element)
+{
+    if (bar) {
+        section->InsertBefore(bar, element);
+    }
+    else {
+        section->AddChild(element);
+    }
+}
+
+void MusicXmlInput::ReadMusicXmlPrint(pugi::xml_node node, Section *section, Measure *measure)
 {
     assert(node);
     assert(section);
+    assert(measure);
+
+    // (a break stands before its own bar, whichever part made that: MuseNote RC614)
+    Object *bar = this->BarReadFor(section, measure);
 
     if (node.attribute("new-page").as_bool()) {
         // (a positive integer, and no more than a score can have: MuseNote RC613)
         const int pageBreaks = std::clamp(node.attribute("blank-page").as_int(), 0, COUNT_LIMIT) + 1;
         for (int i = 0; i < pageBreaks; ++i) {
-            Pb *pb = new Pb();
-            section->AddChild(pb);
+            AddBefore(section, bar, new Pb());
         }
     }
 
-    if (node.attribute("new-system").as_bool()) {
-        Sb *sb = new Sb();
-        section->AddChild(sb);
-    }
+    if (node.attribute("new-system").as_bool()) AddBefore(section, bar, new Sb());
 
     if (std::string(node.child("measure-numbering").text().as_string()) == "none") {
         m_doc->GetFirstScoreDef()->SetMnumVisible(BOOLEAN_false);
@@ -5868,7 +5879,7 @@ void MusicXmlInput::ReadMusicXmlSound(pugi::xml_node node, Measure *measure, Sec
             temperament = TEMPERAMENT_pythagorean;
         else
             LogWarning("MusicXML import: Invalid MEI temperament '%s'", value.c_str());
-        ScoreDef *scoreDef = GetOrCreateLastScoreDef(section);
+        ScoreDef *scoreDef = GetOrCreateLastScoreDef(section, measure);
         assert(scoreDef);
         scoreDef->SetTuneTemper(temperament);
     }
@@ -5880,7 +5891,7 @@ void MusicXmlInput::ReadMusicXmlSound(pugi::xml_node node, Measure *measure, Sec
             = std::regex_replace(abletonTuning.node().text().as_string(), std::regex("(^\\s+|\\s+$)"), "");
         CustomTuning tuning(tuningDef, m_doc, true);
         if (tuning.IsValid()) {
-            ScoreDef *scoreDef = GetOrCreateLastScoreDef(section);
+            ScoreDef *scoreDef = GetOrCreateLastScoreDef(section, measure);
             assert(scoreDef);
             scoreDef->SetCustomTuning(tuning);
         }
@@ -6683,18 +6694,46 @@ KeySig *MusicXmlInput::ConvertKey(const pugi::xml_node &key)
     return keySig;
 }
 
-ScoreDef *MusicXmlInput::GetOrCreateLastScoreDef(Section *section)
+Object *MusicXmlInput::BarReadFor(Section *section, Measure *measure) const
 {
     assert(section);
 
-    // return the ScoreDef that's after last measure in the section
-    // if not found, create it
-    ScoreDef *scoreDef = vrv_cast<ScoreDef *>(section->GetLast(SCOREDEF));
-    Measure *measure = vrv_cast<Measure *>(section->GetLast(MEASURE));
-    if (!measure || !scoreDef || scoreDef->GetIdx() < measure->GetIdx()) {
-        scoreDef = new ScoreDef();
-        section->AddChild(scoreDef);
+    // The parts are read in the order of the <part-list>. The first one read makes the score's bars, each after the
+    // last; a later one's go into them (AddMeasure), and what it says before a bar's music stands before that bar
+    const int index = m_measureCounts.at(measure);
+    const ArrayOfObjects &children = section->GetChildren();
+    for (auto child = children.rbegin(); child != children.rend(); ++child) {
+        if (!(*child)->Is(MEASURE)) continue;
+        const int count = m_measureCounts.at(vrv_cast<Measure *>(*child));
+        if (count <= index) return (count == index) ? *child : NULL;
     }
+    return NULL;
+}
+
+ScoreDef *MusicXmlInput::GetOrCreateLastScoreDef(Section *section, Measure *measure)
+{
+    assert(section);
+    assert(measure);
+
+    // (6.2.0 kept one ScoreDef after the last bar for all that is read before the next is added. That one takes an id
+    // of the sequence, as it did; any other is made beside it, so no later note has another id: MuseNote RC473)
+    const int bars = section->GetChildCount(MEASURE);
+    const bool takesId = (bars == 0) || (bars != m_barsOfLastScoreDef);
+    m_barsOfLastScoreDef = bars;
+
+    // return the ScoreDef that stands before the bar (none stands there yet: after the last measure in the section)
+    // if not found, create it. (All that a part changes in bars another part had made stood in one ScoreDef after the
+    // last of them, the meter signs of several bars in it, and handing those to their staves ended the process:
+    // MuseNote RC614)
+    Object *bar = this->BarReadFor(section, measure);
+    Object *before = bar ? section->GetPrevious(bar) : section->GetLast();
+    for (; (bars > 0) && before && !before->Is(MEASURE); before = section->GetPrevious(before)) {
+        if (!before->Is(SCOREDEF)) continue;
+        if (takesId) Object::GenerateHashID();
+        return vrv_cast<ScoreDef *>(before);
+    }
+    ScoreDef *scoreDef = takesId ? new ScoreDef() : NewBesideSequence<ScoreDef>(measure, "scoreDef");
+    AddBefore(section, bar, scoreDef);
     return scoreDef;
 }
 
@@ -6812,7 +6851,7 @@ void MusicXmlInput::ResolveStaffChanges(Section *section, int staffCount)
         const auto scoreWide = m_scoreWideChanges.find(index);
         const musicxml::ScoreWideChange *first = (scoreWide != m_scoreWideChanges.end()) ? &scoreWide->second : NULL;
         for (const bool isKey : { true, false }) {
-            // Every staff's change, all alike: score-wide, as it was read
+            // Every staff's change, all alike: score-wide, as it was read from the file's first <part>
             bool any = false;
             bool everyStaffAlike = true;
             pugi::xml_node shared;
@@ -6825,7 +6864,7 @@ void MusicXmlInput::ResolveStaffChanges(Section *section, int staffCount)
                 if (!change || (shared && !alike(shared, change))) everyStaffAlike = false;
                 if (!shared) shared = change;
             }
-            if (!any || everyStaffAlike) continue;
+            if (!any || (everyStaffAlike && first)) continue;
 
             // Else each staff's own, in a staffDef of the bar's scoreDef. The first part's score-wide object goes
             // to the first of its staves it was read for (a copy to the others), so a staff that does not change
@@ -6833,6 +6872,17 @@ void MusicXmlInput::ResolveStaffChanges(Section *section, int staffCount)
             ScoreDef *scoreDef = scoreDefBefore(index, first);
             if (!scoreDef) {
                 LogWarning("MusicXML import: a key or meter change in bar %d, which no part has", index + 1);
+                continue;
+            }
+            // (That <part> is not read where it has no id or is not listed: the change is every staff's all the same.
+            // It was lost: MuseNote RC614)
+            if (everyStaffAlike) {
+                if (isKey) {
+                    scoreDef->AddChild(this->ConvertKey(shared));
+                }
+                else {
+                    this->ReadMusicXMLMeterSig(shared, scoreDef);
+                }
                 continue;
             }
             Object *firstObject = first ? (isKey ? static_cast<Object *>(first->m_keySig) : first->m_meter) : NULL;

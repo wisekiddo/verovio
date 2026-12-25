@@ -411,7 +411,7 @@ private:
         const short int staffOffset);
     void ReadMusicXmlNote(
         pugi::xml_node, Measure *measure, const std::string &measureNum, const short int staffOffset, Section *section);
-    void ReadMusicXmlPrint(pugi::xml_node, Section *section);
+    void ReadMusicXmlPrint(pugi::xml_node, Section *section, Measure *measure);
     void ReadMusicXmlSound(pugi::xml_node, Measure *measure, Section *section);
     /**
      * The tempo in effect at bar [measureCount], @tstamp [tstamp]: the last of the tempos made at or before that place
@@ -853,10 +853,12 @@ private:
     ///@}
 
     /**
-     * @name Find or create a ScoreDef before the given measure
+     * @name Find or create a ScoreDef before the given measure: before the bar of the score that it is read for, where
+     * a part read before made that (BarReadFor), or last (MuseNote RC614)
      */
     ///@{
-    ScoreDef *GetOrCreateLastScoreDef(Section *section);
+    ScoreDef *GetOrCreateLastScoreDef(Section *section, Measure *measure);
+    Object *BarReadFor(Section *section, Measure *measure) const;
     ///@}
 
     /**
@@ -1106,6 +1108,8 @@ private:
     std::map<int, std::map<int, musicxml::StaffChange>> m_staffChanges;
     /* the first part's change of each bar, as it was written score-wide (MuseNote RC127) */
     std::map<int, musicxml::ScoreWideChange> m_scoreWideChanges;
+    /* how many bars the score had when GetOrCreateLastScoreDef was asked last (MuseNote RC614) */
+    int m_barsOfLastScoreDef = 0;
     /* measure rests */
     std::map<int, int> m_multiRests;
     /* a map of current accidental for each pitch class */
