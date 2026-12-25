@@ -1634,6 +1634,12 @@ void MusicXmlInput::TextRendition(const pugi::xpath_node_set words, ControlEleme
             textParent->AddChild(text);
             firstLine = false;
         }
+        // One at the text's end is layout where the mark ends, and divides it from what follows it in its
+        // <direction-type> (it was lost, and both stood on one line: MuseNote RC595)
+        if (textStr.ends_with('\n') && textNode.select_node("following-sibling::*[normalize-space()]")) {
+            textParent->AddChild(
+                NewBesideSequence<Lb>(textParent, "break" + std::to_string(textParent->GetChildCount() + 1)));
+        }
     }
 }
 
