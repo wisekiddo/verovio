@@ -65,8 +65,12 @@ namespace {
     {
         const Measure *measure1 = vrv_cast<const Measure *>(note1->GetFirstAncestor(MEASURE));
         const Measure *measure2 = vrv_cast<const Measure *>(note2->GetFirstAncestor(MEASURE));
-        const Fraction end = note2->GetScoreTimeOffset();
-        const Fraction time = end - note1->GetScoreTimeOffset();
+        // (a grace note has no time of its own yet: it ends where it stands, MuseNote RC581)
+        const auto endOf = [](const Note *note) {
+            return note->IsGraceNote() ? note->GetScoreTimeOnset() : note->GetScoreTimeOffset();
+        };
+        const Fraction end = endOf(note2);
+        const Fraction time = end - endOf(note1);
         if (measure1 == measure2) return time;
         // (no tie of music goes over a whole bar: one that a file has wrong, into a bar far on, adds the length of its
         // other note alone, as it did. Beethoven's quartet, MEI, ties bar 55 to bar 155)
@@ -517,20 +521,16 @@ FunctorCode InitTimemapAdjustNotesFunctor::VisitGraceGrpEnd(GraceGrp *graceGrp)
         Fraction startTime = m_lastNote->GetScoreTimeOffset();
         const Fraction graceNoteDur = UNACC_GRACENOTE_FRACTION * (int)this->TempoAt(startTime);
         const Fraction totalDur = graceNoteDur * (int)m_graces.size();
-        startTime = startTime - totalDur;
-        startTime = (startTime < 0) ? 0 : startTime;
-
-        for (const auto &grace : m_graces) {
-            const Fraction stopTime = startTime + graceNoteDur;
-            for (const auto &note : grace.notes) {
-                // Set the start (onset) and end (offset) of the grace note
-                this->SetNoteStartStop(note, startTime, stopTime);
-            }
-            startTime = stopTime;
-        }
-
-        m_graces.clear();
+        this->PlaceGraceNotes((startTime < totalDur) ? 0 : startTime - totalDur, graceNoteDur, startTime);
     }
+
+    return FUNCTOR_CONTINUE;
+}
+
+FunctorCode InitTimemapAdjustNotesFunctor::VisitLayer(Layer *layer)
+{
+    // (the last note is one of this layer: another voice's gave its time to grace notes with none before them)
+    m_lastNote = NULL;
 
     return FUNCTOR_CONTINUE;
 }
@@ -540,26 +540,14 @@ FunctorCode InitTimemapAdjustNotesFunctor::VisitLayerEnd(Layer *layer)
     // Process grace notes at the end of the layer - always treat them as "unacc"
     if (!m_graces.empty() && !m_graces.front().notes.empty()) {
         Fraction startTime = m_graces.front().notes.front()->GetScoreTimeOnset();
+        const Fraction mainTime = startTime;
         Fraction graceNoteDur = UNACC_GRACENOTE_FRACTION * (int)this->TempoAt(startTime);
         const Fraction totalDur = graceNoteDur * (int)m_graces.size();
         startTime = startTime - totalDur;
         startTime = (startTime < 0) ? 0 : startTime;
 
-        // If we have a previous note ending after the start, correct its duration
-        if (m_lastNote && (m_lastNote->GetScoreTimeOffset() > startTime)
-            && m_lastNote->GetScoreTimeOnset() < startTime) {
-            this->SetNoteOrChordStartStop(m_lastNote, m_lastNote->GetScoreTimeOnset(), startTime);
-        }
-
-        for (const auto &grace : m_graces) {
-            const Fraction stopTime = startTime + graceNoteDur;
-            for (const auto &note : grace.notes) {
-                // Set the start (onset) and end (offset) of the grace note
-                this->SetNoteStartStop(note, startTime, stopTime);
-            }
-            startTime = stopTime;
-        }
-        m_graces.clear();
+        this->EndLastNoteAt(startTime);
+        this->PlaceGraceNotes(startTime, graceNoteDur, mainTime);
     }
 
     return FUNCTOR_CONTINUE;
@@ -592,10 +580,8 @@ FunctorCode InitTimemapAdjustNotesFunctor::VisitNote(Note *note)
         return FUNCTOR_SIBLINGS;
     }
 
-    // If the note is a secondary tied note, then ignore it
-    if (note->GetScoreTimeTiedDuration() < 0) {
-        return FUNCTOR_SIBLINGS;
-    }
+    // A grace note that a tie holds is not struck again
+    if (note->IsGraceNote() && (note->GetScoreTimeTiedDuration() < 0)) return FUNCTOR_SIBLINGS;
 
     // Handle grace notes
     if (note->IsGraceNote()) {
@@ -616,10 +602,10 @@ FunctorCode InitTimemapAdjustNotesFunctor::VisitNote(Note *note)
         return FUNCTOR_SIBLINGS;
     }
 
-    // Check if some grace notes must be performed
+    // Check if some grace notes must be performed: before the note they stand before, struck or held. (Before a held
+    // one they waited for the next that is struck, and a grace note tied to its main note was heard there: RC581)
     if (!m_graces.empty()) {
         this->SetGraceNotesFor(note);
-        m_graces.clear();
     }
 
     // Store reference, i.e. for Nachschlag
@@ -631,6 +617,11 @@ FunctorCode InitTimemapAdjustNotesFunctor::VisitNote(Note *note)
 void InitTimemapAdjustNotesFunctor::SetGraceNotesFor(Note *refNote)
 {
     Fraction startTime = refNote->GetScoreTimeOnset();
+    const Fraction mainTime = startTime;
+    const bool isOneHeld = std::any_of(m_graces.begin(), m_graces.end(), [](const Grace &grace) {
+        return std::any_of(grace.notes.begin(), grace.notes.end(),
+            [](const Note *note) { return note->GetScoreTimeTiedDuration() > 0; });
+    });
 
     Fraction graceNoteDur = 0;
     if (m_accentedGraceNote && !m_graces.empty()) {
@@ -648,6 +639,8 @@ void InitTimemapAdjustNotesFunctor::SetGraceNotesFor(Note *refNote)
         const Fraction totalDur = graceNoteDur * (int)m_graces.size();
         if (startTime >= totalDur) {
             startTime = startTime - totalDur;
+            // (a grace note that is held would be let go with the note before it, where the two are one key)
+            if (isOneHeld) this->EndLastNoteAt(startTime);
         }
         else {
             // Adjust the start of the main note or chord
@@ -655,13 +648,31 @@ void InitTimemapAdjustNotesFunctor::SetGraceNotesFor(Note *refNote)
         }
     }
 
+    this->PlaceGraceNotes(startTime, graceNoteDur, mainTime);
+}
+
+void InitTimemapAdjustNotesFunctor::PlaceGraceNotes(
+    Fraction startTime, const Fraction &noteDur, const Fraction &mainTime)
+{
     for (const auto &grace : m_graces) {
-        const Fraction stopTime = startTime + graceNoteDur;
+        const Fraction stopTime = startTime + noteDur;
         for (const auto &note : grace.notes) {
             // Set the start (onset) and end (offset) of the grace note
             this->SetNoteStartStop(note, startTime, stopTime);
+            // One held into the main note sounds to that one's end
+            const Fraction held = note->GetScoreTimeTiedDuration();
+            if (held > 0) note->SetScoreTimeTiedDuration(mainTime + held - stopTime);
         }
         startTime = stopTime;
+    }
+    m_graces.clear();
+}
+
+void InitTimemapAdjustNotesFunctor::EndLastNoteAt(const Fraction &time)
+{
+    if (!m_lastNote || (m_lastNote->GetScoreTimeTiedDuration() < 0)) return;
+    if ((m_lastNote->GetScoreTimeOffset() > time) && (m_lastNote->GetScoreTimeOnset() < time)) {
+        this->SetNoteOrChordStartStop(m_lastNote, m_lastNote->GetScoreTimeOnset(), time);
     }
 }
 

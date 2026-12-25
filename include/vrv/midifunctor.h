@@ -228,6 +228,7 @@ public:
     FunctorCode VisitArpeg(Arpeg *arpeg) override;
     FunctorCode VisitChord(Chord *chord) override;
     FunctorCode VisitGraceGrpEnd(GraceGrp *graceGrp) override;
+    FunctorCode VisitLayer(Layer *layer) override;
     FunctorCode VisitLayerEnd(Layer *layer) override;
     FunctorCode VisitMeasure(Measure *measure) override;
     FunctorCode VisitNote(Note *note) override;
@@ -249,6 +250,18 @@ private:
      * Set the grace note onset and offset times for the reference note
      */
     void SetGraceNotesFor(Note *refNote);
+
+    /**
+     * Place the grace notes one after the other from startTime, each noteDur long; there are none waiting then. One
+     * that a tie holds into its main note, written at mainTime, sounds until that ends (MuseNote RC581)
+     */
+    void PlaceGraceNotes(Fraction startTime, const Fraction &noteDur, const Fraction &mainTime);
+
+    /**
+     * End the last note where the grace notes after it begin, which take their time from it. One that a tie holds
+     * sounds on
+     */
+    void EndLastNoteAt(const Fraction &time);
 
     /**
      * Set the start (and stop) time for a note (score and real times)
