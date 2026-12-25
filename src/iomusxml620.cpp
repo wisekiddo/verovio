@@ -6,7 +6,7 @@
 /////////////////////////////////////////////////////////////////////////////
 // MuseNote (fork patch 129): upstream Verovio 6.2.0's iomusxml.cpp (43f806031), frozen. It differs from upstream's file
 // by its include guard or its include of the frozen header, the namespace vrv::v620 around its own definitions, and the
-// guards marked "MuseNote patch 129" (since then 142, 249 and 382 too): each takes from a
+// guards marked "MuseNote patch 129" (since then 142, 249, 382 and 390 too): each takes from a
 // later fork patch only what keeps an input from ending the process, reading out of bounds or never coming back. For a
 // file 6.2.0 read, none changes the objects the reader builds (the ledger, patch 129, says what each changes). Nothing
 // else in it is ever edited. MuseNote 2.1 to 3.0.1 shipped this reader: the marks they stored name notes by the ids its
@@ -939,7 +939,8 @@ bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
     bool multiMetric = root.select_node("/score-partwise/part/measure[@non-controlling='yes']");
     if (multiMetric) {
         LogError("MusicXML import: Multimetric music detected. Import cancelled.");
-        exit(1);
+        // MuseNote patch 390: the file is not read, the process goes on
+        return false;
     }
 
     this->ReadMusicXmlTitle(root);
