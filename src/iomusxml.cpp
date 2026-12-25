@@ -4099,17 +4099,23 @@ void MusicXmlInput::ReadMusicXmlHarmony(pugi::xml_node node, Measure *measure, c
 
     int durOffset = 0;
 
-    // root-step@text, when present, replaces the step in the displayed text. An empty value hides the root,
-    // which is how the "none" kind (no chord) is expected to be encoded.
-    pugi::xml_node rootStep = node.child("root").child("root-step");
-    std::string harmText = rootStep.attribute("text") ? rootStep.attribute("text").as_string() : GetContent(rootStep);
-    pugi::xpath_node alter = node.select_node("root/root-alter");
-    if (!rootStep) {
-        pugi::xml_node numeral = node.select_node("numeral/numeral-root").node();
-        harmText = numeral.attribute("text") ? numeral.attribute("text").as_string() : numeral.text().as_string();
-        alter = node.select_node("numeral/numeral-alter");
-    }
-    if (alter) harmText += ConvertAlterToSymbol(GetContent(alter.node()));
+    // root-step@text, when present, replaces the step in the displayed text, and bass-step@text and numeral-root@text
+    // theirs. An empty value hides the root, which is how the "none" kind (no chord) is expected to be encoded.
+    // Its accidental is not printed where the file hides it ("the text for the root-step element may include root-alter
+    // information. In that case, the print-object attribute of the root-alter element can be set to no"), and stands to
+    // the right of the step, or to the left of a numeral, where @location does not place it (MusicXML 4.0,
+    // <root-alter>, <bass-alter>, <numeral-alter>; MuseNote RC499, RC514)
+    const auto nameOf = [](const pugi::xml_node &step, const pugi::xml_node &alter, const char *side) {
+        const std::string name = step.attribute("text") ? step.attribute("text").as_string() : step.text().as_string();
+        if (std::string(alter.attribute("print-object").as_string()) == "no") return name;
+        const std::string accid = ConvertAlterToSymbol(alter.text().as_string());
+        return (std::string(alter.attribute("location").as_string(side)) == "left") ? (accid + name) : (name + accid);
+    };
+    const pugi::xml_node root = node.child("root");
+    const pugi::xml_node numeral = node.child("numeral");
+    std::string harmText = root.child("root-step")
+        ? nameOf(root.child("root-step"), root.child("root-alter"), "right")
+        : nameOf(numeral.child("numeral-root"), numeral.child("numeral-alter"), "left");
     pugi::xml_node kind = node.child("kind");
     if (kind) {
         if (HasAttributeWithValue(kind, "use-symbols", "yes")) {
@@ -4125,9 +4131,7 @@ void MusicXmlInput::ReadMusicXmlHarmony(pugi::xml_node node, Measure *measure, c
     harmText += ConvertDegreeToText(node);
     pugi::xml_node bass = node.child("bass");
     if (bass) {
-        harmText += "/";
-        harmText += bass.child("bass-step").text().as_string()
-            + ConvertAlterToSymbol(bass.child("bass-alter").text().as_string());
+        harmText += "/" + nameOf(bass.child("bass-step"), bass.child("bass-alter"), "right");
     }
     Harm *harm = new Harm();
     Text *text = new Text();
