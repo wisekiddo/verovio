@@ -8,6 +8,10 @@
 #ifndef __VRV_SCOREDEF_H__
 #define __VRV_SCOREDEF_H__
 
+#include <memory>
+
+//----------------------------------------------------------------------------
+
 #include "atts_gestural.h"
 #include "atts_mei.h"
 #include "atts_shared.h"
@@ -255,12 +259,16 @@ public:
     ///@}
 
     /**
-     * @name Set and get the custom tuning
+     * @name Set and get the custom tuning, NULL for a score without one.
+     * The copies of a scoreDef, one for every measure, share it (MuseNote RC507).
      */
     ///@{
-    CustomTuning &GetCustomTuning() { return m_customTuning; }
-    const CustomTuning &GetCustomTuning() const { return m_customTuning; }
-    void SetCustomTuning(const CustomTuning &customTuning) { m_customTuning = customTuning; }
+    bool HasCustomTuning() const { return (m_customTuning && m_customTuning->IsValid()); }
+    const CustomTuning *GetCustomTuning() const { return m_customTuning.get(); }
+    void SetCustomTuning(const CustomTuning &customTuning)
+    {
+        m_customTuning = std::make_shared<const CustomTuning>(customTuning);
+    }
     ///@}
 
     /**
@@ -314,7 +322,7 @@ private:
     /** The cached labels width for caching the horizontal layout */
     int m_cachedLabelsWidth;
     /** Custom tuning */
-    CustomTuning m_customTuning;
+    std::shared_ptr<const CustomTuning> m_customTuning;
 };
 
 } // namespace vrv

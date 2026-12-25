@@ -246,6 +246,7 @@ void ScoreDef::Reset()
     m_drawingLabelsWidth = 0;
     m_insertScoreDef = false;
     m_setAsDrawing = false;
+    m_customTuning.reset();
 
     this->ResetCachedLayout();
 }

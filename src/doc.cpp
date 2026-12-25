@@ -623,7 +623,7 @@ void Doc::ExportMIDI(smf::MidiFile *midiFile, std::map<std::string, int> *notePi
             generateMIDI.SetNoCue(this->GetOptions()->m_midiNoCue.GetValue());
             generateMIDI.SetControlEvents(controlEvents);
             generateMIDI.SetInstrDef(instrDef);
-            generateMIDI.SetCustomTuning(&scoreDef->GetCustomTuning());
+            generateMIDI.SetCustomTuning(scoreDef->GetCustomTuning());
             generateMIDI.SetNotePitches(notePitches);
 
             // LogDebug("Exporting track %d ----------------", midiTrack);
