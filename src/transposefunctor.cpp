@@ -33,18 +33,7 @@ TransposeFunctor::TransposeFunctor(Doc *doc, Transposer *transposer) : DocFuncto
 
 FunctorCode TransposeFunctor::VisitHarm(Harm *harm)
 {
-    unsigned int position = 0;
-    TransPitch pitch;
-    if (harm->GetRootPitch(pitch, position)) {
-        m_transposer->Transpose(pitch);
-        harm->SetRootPitch(pitch, position);
-    }
-
-    // Transpose bass notes (the "/F#" in "G#m7/F#")
-    if (harm->GetBassPitch(pitch)) {
-        m_transposer->Transpose(pitch);
-        harm->SetBassPitch(pitch);
-    }
+    harm->TransposeNames(*m_transposer);
 
     return FUNCTOR_SIBLINGS;
 }

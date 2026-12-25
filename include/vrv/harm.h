@@ -68,12 +68,10 @@ public:
     bool IsSupportedChild(ClassId classId) override;
 
     /**
-     * Transposition related. The int tracks where we have iterated through the string.
+     * Transpose the symbol's note names: its root, its bass, and those of a chord in brackets beside it. All its other
+     * text stays as it is (MuseNote RC498, RC499)
      */
-    bool GetRootPitch(TransPitch &pitch, unsigned int &pos) const;
-    void SetRootPitch(const TransPitch &pitch, unsigned int endPos);
-    bool GetBassPitch(TransPitch &pitch) const;
-    void SetBassPitch(const TransPitch &pitch);
+    void TransposeNames(Transposer &transposer);
 
     /**
      * @name Get and set the X drawing relative position: how far right of its start the harm is drawn, after another
