@@ -17341,7 +17341,37 @@ void HumdrumInput::addSpace(std::vector<std::string> &elements, std::vector<void
         visible = true;
     }
 
-    while (duration > 0) {
+    // What is written for a time inside open tuplets is that time by their ratios. And where its denominator has an odd
+    // part r, it is r in the time of the largest power of two below r, in a tuplet that shows nothing. (No value was
+    // written for such a length, and a space that says none lasts a quarter: MuseNote RC593)
+    for (size_t i = 0; i < elements.size(); ++i) {
+        if (elements.at(i) != "tuplet") continue;
+        const Tuplet *open = (const Tuplet *)pointers.at(i);
+        duration *= hum::HumNum(std::max(1, open->GetNum()), std::max(1, open->GetNumbase()));
+    }
+    if (duration > GAP_LIMIT) {
+        LogWarning(
+            "Humdrum import: a gap of %.0f quarter notes is longer than any bar, and is left out", duration.getFloat());
+        return;
+    }
+    int num = duration.getDenominator();
+    while (num % 2 == 0) num /= 2;
+    if (num > 1) {
+        int numbase = 1;
+        while (numbase <= num / 2) numbase *= 2;
+        Tuplet *tuplet = new Tuplet();
+        tuplet->SetNum(num);
+        tuplet->SetNumbase(numbase);
+        tuplet->SetBracketVisible(BOOLEAN_false);
+        tuplet->SetNumVisible(BOOLEAN_false);
+        appendElement(elements, pointers, tuplet);
+        elements.push_back("tuplet");
+        pointers.push_back((void *)tuplet);
+        duration *= hum::HumNum(num, numbase);
+    }
+
+    const hum::HumNum shortest(1, 512); // (a 2048th: what is shorter cannot be written)
+    while (duration >= shortest) {
         if (visible) {
             Rest *rest = new Rest();
             // setLocationId(rest, layerdata[i]);
@@ -17371,6 +17401,11 @@ void HumdrumInput::addSpace(std::vector<std::string> &elements, std::vector<void
                 space->SetType(typestring);
             }
         }
+    }
+
+    if (num > 1) {
+        elements.pop_back();
+        pointers.pop_back();
     }
 }
 
@@ -30719,6 +30754,15 @@ template <class ELEMENT> hum::HumNum HumdrumInput::setDuration(ELEMENT element, 
     if (duration >= 1) {
         element->SetDur(DURATION_4);
         return 1;
+    }
+    // The longest written value that fits (MuseNote RC593)
+    hum::HumNum quarters(1, 2);
+    for (int value = DURATION_8; value <= DURATION_2048; ++value) {
+        if (quarters <= duration) {
+            element->SetDur(static_cast<data_DURATION>(value));
+            return quarters;
+        }
+        quarters /= 2;
     }
     // Don't know what to do, so return duration
     // There will be an error in the data.

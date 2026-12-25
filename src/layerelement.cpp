@@ -693,10 +693,9 @@ Fraction LayerElement::GetAlignmentDuration(
 
         const Tuplet *tuplet = vrv_cast<const Tuplet *>(this->GetFirstAncestor(TUPLET, MAX_TUPLET_DEPTH));
         if (tuplet) {
-            ListOfConstObjects objects;
+            // (the first is enough to know: all of them were listed for each, MuseNote RC532)
             ClassIdsComparison ids({ CHORD, NOTE, REST, SPACE });
-            tuplet->FindAllDescendantsByComparison(&objects, &ids);
-            if (objects.size() > 0) {
+            if (tuplet->FindDescendantByComparison(&ids)) {
                 // The ratios of every tuplet around the element multiply, as MEI has it: a triplet inside a triplet
                 // is 9 in the time of 4 (the innermost alone timed it 3 in 2). One tuplet gives its ratio as before.
                 // The product is a Fraction, reduced as it is taken and fitted to an int (Fraction::Fit): its terms

@@ -743,6 +743,10 @@ enum MensuralCastOffType { MENSURAL_CAST_OFF_INIT = 0, MENSURAL_CAST_OFF_UNSET, 
 
 #define OCTAVE_OFFSET 4
 
+// The longest gap that a reader fills with spaces, in quarter notes: longer than any bar of music. A longer one is a
+// number gone wrong in the file, and would fill the memory (MuseNote RC544)
+#define GAP_LIMIT 10000
+
 // in half staff spaces (but should be 6 in two-voice notation)
 #define STANDARD_STEMLENGTH 7
 #define STANDARD_STEMLENGTH_TAB 3

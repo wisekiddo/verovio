@@ -239,6 +239,7 @@ std::string Att::DurationToStr(data_DURATION data) const
         case DURATION_256: value = "256"; break;
         case DURATION_512: value = "512"; break;
         case DURATION_1024: value = "1024"; break;
+        case DURATION_2048: value = "2048"; break; // (here and below: MuseNote RC532)
         default:
             LogWarning("Unknown dur '%d'", data);
             value = "4";
@@ -270,6 +271,7 @@ data_DURATION Att::StrToDuration(const std::string &value, bool) const
     if (value == "256") return DURATION_256;
     if (value == "512") return DURATION_512;
     if (value == "1024") return DURATION_1024;
+    if (value == "2048") return DURATION_2048;
     if ((value.length() > 0) && (value[value.length() - 1] == 'p')) {
         // if (logWarning)
         // LogWarning("PPQ duration dur_s are not supported"); // remove it for now

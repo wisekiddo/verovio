@@ -129,14 +129,15 @@ namespace musicxml {
 
     // A clef change, by the bar it was read in (MuseNote RC54)
     struct ClefChange {
-        ClefChange(const Measure *measure, Staff *staff, Layer *layer, Clef *clef, const int &scoreOnset, int ppq,
-            bool afterBarline)
+        ClefChange(const Measure *measure, Staff *staff, Layer *layer, Clef *clef, const int &scoreOnset, int count,
+            int ppq, bool afterBarline)
         {
             m_measure = measure;
             m_staff = staff;
             m_layer = layer;
             m_clef = clef;
             m_scoreOnset = scoreOnset;
+            m_count = count;
             m_ppq = ppq;
             m_afterBarline = afterBarline;
         }
@@ -146,6 +147,7 @@ namespace musicxml {
         Layer *m_layer;
         Clef *m_clef;
         int m_scoreOnset; // the score position of clef change
+        int m_count; // the same by the file's count (MuseNote RC532)
         int m_ppq; // the divisions of a quarter it is counted in (MuseNote RC504)
         bool m_afterBarline = false; // musicXML attribute
     };
@@ -234,9 +236,19 @@ namespace musicxml {
      */
     struct InexactGap {
         std::vector<LayerElement *> m_spaces;
-        int m_ticks;
+        Fraction m_ticks;
         int m_ppq;
         Fraction m_scale;
+    };
+
+    /**
+     * Where a layer ends in its measure (MuseNote RC532): by the file's count, and where the cursor stood after its
+     * last element, in ticks both; and how much time it holds, as that is written (its next element begins there).
+     */
+    struct LayerEnd {
+        int m_count = 0;
+        int m_time = 0;
+        Fraction m_held;
     };
 
     /**
@@ -533,7 +545,8 @@ private:
     /*
      * Add a Layer element to the layer or to the LayerElement at the top of m_elementStack.
      */
-    void AddLayerElement(Layer *layer, LayerElement *element, int duration = 0);
+    void AddLayerElement(
+        Layer *layer, LayerElement *element, int duration = 0, const std::optional<Fraction> &length = std::nullopt);
 
     /*
      * Add an accidental to a note.
@@ -682,6 +695,13 @@ private:
      */
     /** Whether [ticks] are its bar's time by the meter (MuseNote RC56) */
     bool TicksFillTheBar(int ticks) const;
+    /** How long a note or rest of [ticks] is, in ticks: as its value says, where the file's divisions rounded that */
+    Fraction LengthOf(const pugi::xml_node &node, Layer *layer, const std::string &typeStr, int dots, int ticks);
+    /** Set the cursor to [place], and move it as a <backup> (less than nothing) or a <forward> says */
+    ///@{
+    void SetPlace(const Fraction &place);
+    void MoveCursor(const Fraction &ticks);
+    ///@}
     /** A rest that says no value: the value its [ticks] make where it stands (MuseNote RC56) */
     void WriteItsTicks(Rest *rest, Layer *layer, int ticks);
     bool FillsItsBarOtherwise(const pugi::xml_node &node, Layer *layer, const std::string &typeStr, int dots, int ticks);
@@ -706,7 +726,7 @@ private:
      * @name Helper methods for filling in space elements
      */
     ///@{
-    void FillSpace(Layer *layer, int dur, bool withClefs = false, int processed = 0);
+    void FillSpace(Layer *layer, const Fraction &place, int count, bool withClefs = false);
     ///@}
 
     /*
@@ -845,14 +865,25 @@ private:
     bool m_isChordSmall = false;
     /* MIDI ticks */
     int m_ppq = -1;
-    /* measure time */
+    /**
+     * The cursor in the measure (MuseNote RC532). The file's divisions round a length that is no whole number of them
+     * (a septuplet's note is 68 4/7 of 480 a quarter), and what the file counts is not where the music is:
+     * m_place is, m_durTotal is the tick nearest to it, and m_count is the file's own count. m_places is where the
+     * measure's notes begin and end, by that count.
+     */
+    ///@{
     int m_durTotal = 0;
+    Fraction m_place;
+    int m_count = 0;
+    std::map<int, Fraction> m_places;
+    ///@}
     /* where the last note or rest of the measure being read that takes time starts (a grace note takes none, and a
      * rest not drawn is a gap): -1 while it has none (NoteJumpWordsOfBar: MuseNote W379) */
     int m_lastOnsetOfBar = -1;
     // The furthest the cursor reaches in the measure by a <forward>, the forward that took it there and the layer
     // current then (MuseNote RC3)
     int m_forwardReach = 0;
+    Fraction m_forwardReachPlace;
     pugi::xml_node m_forwardReachNode;
     Layer *m_forwardReachLayer = NULL;
     /* measure time */
@@ -874,7 +905,7 @@ private:
     /* A map of stacks for piling open LayerElements (beams, tuplets, chords, btrem, ftrem) separately per layer */
     std::map<Layer *, std::vector<LayerElement *>> m_elementStackMap;
     /* A maps of time stamps (score time) to indicate write pointer of a given layer */
-    std::map<Layer *, int> m_layerEndTimes;
+    std::map<Layer *, musicxml::LayerEnd> m_layerEndTimes;
     std::map<Layer *, std::multimap<int, LayerElement *>> m_layerTimes;
     /** The gaps and the ratios the import could not write exactly, for WriteExactTime */
     std::vector<musicxml::InexactGap> m_inexactGaps;

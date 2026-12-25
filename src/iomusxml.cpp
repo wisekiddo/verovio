@@ -261,7 +261,7 @@ void MusicXmlInput::ProcessClefChangeQueue(Section *section)
                 // step than the last meter read, the piece's, holds: in a longer bar the clef stood before its last
                 // notes. MuseNote patch 335, RC504.) No bar, since it doesn't matter
                 musicxml::ClefChange previousClefChange(NULL, previousStaff, previousLayer, clefChange.m_clef,
-                    std::numeric_limits<int>::max(), m_ppq, false);
+                    std::numeric_limits<int>::max(), 0, m_ppq, false);
                 this->AddClefs(previousMeasure, previousClefChange);
             }
         }
@@ -295,7 +295,7 @@ void MusicXmlInput::AddClefs(Measure *measure, const musicxml::ClefChange &clefC
                 if (mSpace && parentLayer) {
                     parentLayer->DeleteChild(mSpace);
                     m_elementStackMap[parentLayer] = {};
-                    this->FillSpace(parentLayer, clefChange.m_scoreOnset);
+                    this->FillSpace(parentLayer, clefChange.m_scoreOnset, clefChange.m_scoreOnset);
                     parentLayer->AddChild(clefChange.m_clef);
                 }
             }
@@ -696,16 +696,87 @@ void MusicXmlInput::AddMeasure(Section *section, Measure *measure, int i)
     m_fineInfo.reset();
 }
 
-void MusicXmlInput::AddLayerElement(Layer *layer, LayerElement *element, int duration)
+namespace {
+    /**
+     * An element this reader builds where 6.2.0's built none: its id is [owner]'s with [name], and it takes no place in
+     * the sequence the other ids come from. MuseNote's marks and takes name notes by the ids of that sequence, and one
+     * element more would give every later note another's id (MuseNote RC473). One that is built no more leaves its id
+     * untaken (Object::GenerateHashID), for the same reason.
+     */
+    template <class T> T *NewBesideSequence(const Object *owner, const std::string &name)
+    {
+        const uint32_t counter = Object::GetIDCounter();
+        T *element = new T();
+        Object::SetIDCounter(counter);
+        element->SetID(owner->GetID() + "-" + name);
+        return element;
+    }
+
+    int NearestTick(const Fraction &place)
+    {
+        return static_cast<int>(std::lround(place.ToDouble()));
+    }
+
+    // The ticks of a quarter as a file says them (<divisions>): above 0 (MusicXML 4.0), and so few that 64 quarters
+    // are counted in an int. 0 for any other number, as where it says none (MuseNote RC544)
+    int DivisionsOf(double ticks)
+    {
+        return ((ticks >= 1) && (ticks <= std::numeric_limits<int>::max() / 64)) ? static_cast<int>(ticks) : 0;
+    }
+
+    // Whether [quarters] is a sum of written values (its denominator is a power of two)
+    bool IsSumOfValues(const Fraction &quarters)
+    {
+        return (quarters.GetDenominator() & (quarters.GetDenominator() - 1)) == 0;
+    }
+
+    // Whether two places are one, as far as a file's divisions tell
+    bool IsWithinATick(const Fraction &a, const Fraction &b)
+    {
+        return (a < b + 1) && (b < a + 1);
+    }
+
+    // [ticks], [ppq] a quarter, or the step of [length]'s own values next to it (a septuplet's are sevenths of a beat),
+    // where it is a hair from one: a file's divisions round such a place
+    Fraction OnStepOf(const Fraction &ticks, const Fraction &length, int ppq)
+    {
+        const Fraction step = Fraction(ppq) / Fraction((length / Fraction(ppq)).GetDenominator());
+        const Fraction exact = Fraction(NearestTick(ticks / step)) * step;
+        return IsWithinATick(exact, ticks) ? exact : ticks;
+    }
+
+    // Whether a gap of [ticks], [ppq] a quarter, is longer than any bar of music: a number gone wrong in the file, its
+    // divisions' among them (by 0 of them, a gap was filled without end: MuseNote RC544)
+    bool IsNoGapOfMusic(const Fraction &ticks, int ppq)
+    {
+        return ticks.ToDouble() > (double)GAP_LIMIT * ppq;
+    }
+
+    // The values of the spaces that fill [ticks], [ppq] a quarter: the longest first, a half at most, each step cut to
+    // whole ticks (in quarters). None for a number gone wrong: they would fill the memory (MuseNote RC544)
+    std::vector<double> ValuesOfSpaces(int ticks, int ppq)
+    {
+        std::vector<double> values;
+        if (IsNoGapOfMusic(ticks, ppq)) return values;
+        while (ticks > 0) {
+            double quarters = (double)ticks / (double)ppq;
+            quarters = pow(2, floor(log(quarters) / log(2)));
+            // limit space for now
+            if (quarters > 2) quarters = 2;
+            values.push_back(quarters);
+            ticks -= ppq * quarters;
+        }
+        return values;
+    }
+} // namespace
+
+void MusicXmlInput::AddLayerElement(
+    Layer *layer, LayerElement *element, int duration, const std::optional<Fraction> &length)
 {
     assert(layer);
     assert(element);
 
-    int currTime = 0;
-    if (m_layerEndTimes.contains(layer)) currTime = m_layerEndTimes.at(layer);
-    if ((layer->GetChildren().size() == 0 && m_durTotal > 0) || currTime < m_durTotal) {
-        this->FillSpace(layer, m_durTotal - currTime, true);
-    }
+    this->FillSpace(layer, m_place, m_count, true);
 
     // (those of a gap before the beam this note begins: BeamIdTaken)
     for (Object *space : m_gapBeforeBeam) space->ResetID();
@@ -720,9 +791,14 @@ void MusicXmlInput::AddLayerElement(Layer *layer, LayerElement *element, int dur
     // Recheck if AddChild was successful
     if (!element->GetParent()) return;
 
-    m_layerEndTimes[layer] = m_durTotal + duration;
+    // (as long as it is written, where the file's ticks round that; a chord's notes last beside each other)
+    const Fraction time = length.value_or(Fraction(duration));
+    musicxml::LayerEnd &end = m_layerEndTimes[layer];
+    end.m_count = NearestTick(Fraction(m_count) + duration);
+    end.m_time = NearestTick(m_place + time);
+    if (!element->GetParent()->Is({ CHORD, TABGRP })) end.m_held = end.m_held + time;
     if (!element->Is({ BEAM, TUPLET })) {
-        m_layerTimes[layer].emplace(m_durTotal + duration, element);
+        m_layerTimes[layer].emplace(end.m_time, element);
     }
 }
 
@@ -1152,69 +1228,75 @@ void MusicXmlInput::NestBeamAndTupletByTheirEnds(const pugi::xml_node &node, con
     std::swap(stack.at(stack.size() - 1), stack.at(stack.size() - 2));
 }
 
-void MusicXmlInput::FillSpace(Layer *layer, int dur, bool withClefs, int offset)
+void MusicXmlInput::FillSpace(Layer *layer, const Fraction &place, int count, bool withClefs)
 {
     assert(layer);
 
-    // Split spaces to take into account pending clef changes in that layer
-    if (withClefs && !m_clefChangeQueue.empty()) {
-        std::list<int> durs;
-        int processed = 0;
-        for (auto &clefChange : m_clefChangeQueue) {
-            if (clefChange.m_layer != layer) continue;
-            if (clefChange.m_scoreOnset < dur) {
-                durs.push_back(clefChange.m_scoreOnset - processed);
-                processed = clefChange.m_scoreOnset;
-            }
-        }
-        if (processed > 0 && processed < dur) {
-            durs.push_back(dur - processed);
-        }
-        if (!durs.empty()) {
-            int processed = 0;
-            for (auto durList : durs) {
-                // Call it recursively with split durations and the processed offset
-                this->FillSpace(layer, durList, false, processed);
-                processed += durList;
-            }
-            return;
-        }
+    // From where the layer ends to [place], which the file counts as [count]. (Its divisions tell no gap that is
+    // shorter than one of them)
+    musicxml::LayerEnd &end = m_layerEndTimes[layer];
+    const int ticks = NearestTick(Fraction(count) - end.m_count);
+    const Fraction gap = place - end.m_held;
+    if ((ticks <= 0) && (gap < 1)) return;
+    if (IsNoGapOfMusic(gap, m_ppq)) {
+        LogWarning("MusicXML import: a gap of %d ticks (%d a quarter) is longer than any bar, and is left out",
+            NearestTick(gap), m_ppq);
+        end.m_held = place;
+        return;
     }
 
-    const int ticks = dur;
-    std::vector<LayerElement *> spaces;
-    std::string durStr;
-    while (dur > 0) {
-        double quarters = (double)dur / (double)m_ppq;
-        quarters = pow(2, floor(log(quarters) / log(2)));
-        // limit space for now
-        if (quarters > 2) quarters = 2;
-        durStr = std::to_string(int(4 / quarters));
+    // A clef change of the layer that stands in the gap stands at one of its steps. (Its place in the bar was held
+    // against the gap's length, which is right for a layer that holds nothing yet: the gap after a clef at the bar's
+    // beginning was lost, and a clef in a later gap stood after it. MuseNote RC543.) As many ids are taken as that
+    // rule, by the file's count, made spaces: no note's id moves (MuseNote RC473)
+    size_t ids = 0;
+    int counted = -1;
+    for (musicxml::ClefChange &clefChange : m_clefChangeQueue) {
+        if (clefChange.m_layer != layer) continue;
+        if (withClefs && (clefChange.m_count < ticks)) {
+            ids += ValuesOfSpaces(clefChange.m_count - std::max(counted, 0), m_ppq).size();
+            counted = clefChange.m_count;
+        }
+        const Fraction onset = clefChange.m_scoreOnset;
+        if ((onset <= end.m_held - 1) || (onset >= place + 1)) continue;
+        clefChange.m_scoreOnset = NearestTick(end.m_held + OnStepOf(onset - end.m_held, gap, m_ppq));
+    }
+    if (counted != 0) ids += ValuesOfSpaces(ticks - std::max(counted, 0), m_ppq).size();
 
-        Space *space = new Space();
-        spaces.push_back(space);
-        space->SetDur(space->AttDurationLog::StrToDuration(durStr));
-        space->SetDurPpq(m_ppq * quarters);
-        if (m_elementStackMap.at(layer).empty()) {
-            layer->AddChild(space);
+    size_t made = 0;
+    if (gap > 0) {
+        std::vector<LayerElement *> spaces;
+        const std::vector<double> values = ValuesOfSpaces(NearestTick(gap), m_ppq);
+        int time = NearestTick(end.m_held);
+        for (const double quarters : values) {
+            std::multimap<int, LayerElement *> &times = m_layerTimes[layer];
+            Space *space = (made++ < ids) ? new Space()
+                                          : NewBesideSequence<Space>(layer, "space" + std::to_string(times.size()));
+            spaces.push_back(space);
+            space->SetDur(space->AttDurationLog::StrToDuration(std::to_string(int(4 / quarters))));
+            space->SetDurPpq(m_ppq * quarters);
+            if (m_elementStackMap.at(layer).empty()) {
+                layer->AddChild(space);
+            }
+            else {
+                m_elementStackMap.at(layer).back()->AddChild(space);
+            }
+            time += m_ppq * quarters;
+            // (the last one ends where the gap does)
+            times.emplace((spaces.size() == values.size()) ? NearestTick(place) : time, space);
         }
-        else {
-            m_elementStackMap.at(layer).back()->AddChild(space);
+        // A length that is no sum of written values (its quarters' denominator is not a power of two): the spaces above
+        // fall short of it, each step cut to whole ticks. And spaces that went into an open tuplet play at its ratio.
+        // Such a gap is written again, exactly, after the import.
+        if (m_ppq > 0) {
+            const Fraction scale = this->OpenTupletRatio(layer);
+            if ((gap.GetDenominator() != 1) || !IsSumOfValues(gap / Fraction(m_ppq)) || (scale != Fraction(1))) {
+                m_inexactGaps.push_back({ spaces, gap, m_ppq, scale });
+            }
         }
-        dur -= m_ppq * quarters;
-        offset += m_ppq * quarters;
-        m_layerTimes[layer].emplace(offset, space);
+        end.m_held = place;
     }
-    // A length that is no sum of written values (its quarters' denominator is not a power of two): the spaces above
-    // fall short of it, each step cut to whole ticks. And spaces that went into an open tuplet play at its ratio. Such
-    // a gap is written again, exactly, after the import.
-    if ((ticks > 0) && (m_ppq > 0)) {
-        const Fraction scale = this->OpenTupletRatio(layer);
-        const int denominator = Fraction(ticks, m_ppq).GetDenominator();
-        if (((denominator & (denominator - 1)) != 0) || (scale != Fraction(1))) {
-            m_inexactGaps.push_back({ spaces, ticks, m_ppq, scale });
-        }
-    }
+    for (; made < ids; ++made) Object::GenerateHashID();
 }
 
 void MusicXmlInput::GenerateID(pugi::xml_node node)
@@ -1417,23 +1499,6 @@ std::string MusicXmlInput::GetWordsOrDynamicsText(const pugi::xml_node node) con
     }
     return std::string();
 }
-
-namespace {
-    /**
-     * An element this reader builds where 6.2.0's built none: its id is [owner]'s with [name], and it takes no place in
-     * the sequence the other ids come from. MuseNote's marks and takes name notes by the ids of that sequence, and one
-     * element more would give every later note another's id (MuseNote RC473). One that is built no more leaves its id
-     * untaken (Object::GenerateHashID), for the same reason.
-     */
-    template <class T> T *NewBesideSequence(const Object *owner, const std::string &name)
-    {
-        const uint32_t counter = Object::GetIDCounter();
-        T *element = new T();
-        Object::SetIDCounter(counter);
-        element->SetID(owner->GetID() + "-" + name);
-        return element;
-    }
-} // namespace
 
 void MusicXmlInput::TextRendition(const pugi::xpath_node_set words, ControlElement *element) const
 {
@@ -2638,8 +2703,8 @@ short int MusicXmlInput::ReadMusicXmlPartAttributesAsStaffDef(
             // ppq
             pugi::xpath_node divisions = child.select_node("divisions");
             if (divisions) {
-                m_ppq = divisions.node().text().as_int();
-                staffDef->SetPpq(m_ppq);
+                m_ppq = DivisionsOf(divisions.node().text().as_int());
+                if (m_ppq > 0) staffDef->SetPpq(m_ppq);
             }
             // measure style
             pugi::xpath_node measureSlash = child.select_node("measure-style/slash");
@@ -2865,9 +2930,12 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
     m_beamsOpenBefore.clear();
 
     // reset measure time
-    m_durTotal = 0;
+    this->SetPlace(0);
+    m_count = 0;
+    m_places = { { 0, Fraction(0) } };
     m_lastOnsetOfBar = -1;
     m_forwardReach = 0;
+    m_forwardReachPlace = 0;
     m_forwardReachNode = pugi::xml_node();
     m_forwardReachLayer = NULL;
 
@@ -2959,12 +3027,15 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
 
     // The bar's time: its longest voice's (the cursor stands where the voice written last ends)
     int barTime = m_durTotal;
+    int barCount = m_count;
     for (const auto &[layer, end] : m_layerEndTimes) {
-        if (layer->GetFirstAncestor(MEASURE) == measure) barTime = std::max(barTime, end);
+        if (layer->GetFirstAncestor(MEASURE) != measure) continue;
+        barTime = std::max(barTime, end.m_time);
+        barCount = std::max(barCount, end.m_count);
     }
     // A forward that took the cursor past everything the bar holds, and came back: the bar lasts that long all the
     // same, its time carried by space in the forward's voice (MuseNote RC3)
-    if (m_forwardReach > barTime) {
+    if (m_forwardReach > barCount) {
         Layer *layer = m_forwardReachLayer;
         if (m_forwardReachNode.child("voice") || !layer) {
             const int voice = std::max(1, m_forwardReachNode.child("voice").text().as_int());
@@ -2973,9 +3044,8 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
             assert(staff);
             layer = this->SelectLayer(voice, staff);
         }
-        const int reached = m_layerEndTimes.contains(layer) ? m_layerEndTimes.at(layer) : 0;
-        this->FillSpace(layer, m_forwardReach - reached);
-        barTime = m_forwardReach;
+        this->FillSpace(layer, m_forwardReachPlace, m_forwardReach);
+        barTime = std::max(barTime, NearestTick(m_forwardReachPlace));
     }
 
     // set metcon to false for pickup measures: by the bar's time (by the cursor, a bar whose voice written last ends
@@ -3079,8 +3149,9 @@ void MusicXmlInput::ReadMusicXmlAttributes(
     pugi::xml_node divisions = node.child("divisions");
     if (divisions) {
         // we'll only convert this to MEI if it actually changes
-        divisionChange = (m_ppq != divisions.text().as_int());
-        m_ppq = divisions.text().as_int();
+        const int ppq = DivisionsOf(divisions.text().as_int());
+        divisionChange = (m_ppq != ppq);
+        m_ppq = ppq;
     }
 
     // read clef changes as MEI clef and add them to the stack
@@ -3098,8 +3169,8 @@ void MusicXmlInput::ReadMusicXmlAttributes(
         Clef *meiClef = ConvertClef(clef, staff, "clef" + std::to_string(m_clefChangeQueue.size() + 1));
         if (meiClef) {
             const bool afterBarline = clef.attribute("after-barline").as_bool();
-            m_clefChangeQueue.push_back(
-                musicxml::ClefChange(measure, staff, m_currentLayer, meiClef, m_durTotal, m_ppq, afterBarline));
+            m_clefChangeQueue.push_back(musicxml::ClefChange(
+                measure, staff, m_currentLayer, meiClef, m_durTotal, m_count, m_ppq, afterBarline));
             m_clefChanged++;
         }
     }
@@ -3137,8 +3208,8 @@ void MusicXmlInput::ReadMusicXmlAttributes(
             }
         }
 
-        if (divisions) {
-            scoreDef->SetPpq(divisions.text().as_int());
+        if (divisions && (m_ppq > 0)) {
+            scoreDef->SetPpq(m_ppq);
         }
         if ((index > 0) && (scoreWide.m_keySig || scoreWide.m_meter)) m_scoreWideChanges[index] = scoreWide;
     }
@@ -3168,7 +3239,7 @@ void MusicXmlInput::ReadMusicXmlBackup(pugi::xml_node node, Measure *measure, co
     assert(node);
     assert(measure);
 
-    m_durTotal -= node.child("duration").text().as_int();
+    this->MoveCursor(Fraction(0) - node.child("duration").text().as_int());
 
     m_isLayerInitialized = false;
 }
@@ -4145,9 +4216,10 @@ void MusicXmlInput::ReadMusicXmlForward(pugi::xml_node node, Measure *measure, c
     // nothing yet; any other is the cursor's alone. A forward made time only as the bar's last element (followed by a
     // barline or a direction it made none), and then its whole length after what its voice already held, a forward
     // after a backup too (MuseNote RC3). How far the forwards reach is kept for the bar's end
-    m_durTotal += node.child("duration").text().as_int();
-    if (m_durTotal > m_forwardReach) {
-        m_forwardReach = m_durTotal;
+    this->MoveCursor(node.child("duration").text().as_int());
+    if (m_count > m_forwardReach) {
+        m_forwardReach = m_count;
+        m_forwardReachPlace = m_place;
         m_forwardReachNode = node;
         m_forwardReachLayer = m_currentLayer;
     }
@@ -4155,8 +4227,7 @@ void MusicXmlInput::ReadMusicXmlForward(pugi::xml_node node, Measure *measure, c
         if (IsElement(next, "note") || IsElement(next, "backup") || IsElement(next, "forward")) return;
     }
     Layer *layer = SelectLayer(node, measure);
-    const int reached = m_layerEndTimes.contains(layer) ? m_layerEndTimes.at(layer) : 0;
-    if (m_durTotal > reached) this->FillSpace(layer, m_durTotal - reached);
+    this->FillSpace(layer, m_place, m_count);
 }
 
 void MusicXmlInput::ReadMusicXmlHarmony(pugi::xml_node node, Measure *measure, const std::string &measureNum,
@@ -4268,7 +4339,6 @@ void MusicXmlInput::ReadMusicXmlNote(
     Note *note = NULL;
 
     bool nextIsChord = false;
-    Fraction onset = m_durTotal; // keep note onsets for later
 
     // for measure repeats add a single <mRpt> and return
     if (m_mRpt) {
@@ -4298,6 +4368,16 @@ void MusicXmlInput::ReadMusicXmlNote(
     // duration string and dots
     const std::string typeStr = node.child("type").text().as_string();
     const int dots = (int)node.select_nodes("dot").size();
+
+    // A place that no written values make, a hair from a step of this note's own, is that step: the file leaves out the
+    // rests before the note, and its divisions round them (MuseNote RC532)
+    if (const int ticks = node.child("duration").text().as_int(); !isChord && (m_ppq > 0)) {
+        const Fraction length = this->LengthOf(node, layer, typeStr, dots, ticks);
+        if ((length != Fraction(ticks)) && !IsSumOfValues(m_place / Fraction(m_ppq))) {
+            this->SetPlace(OnStepOf(m_place, length, m_ppq));
+        }
+    }
+    const Fraction onset = m_durTotal; // keep note onsets for later
 
     short int tremSlashNum = -1;
 
@@ -4371,10 +4451,12 @@ void MusicXmlInput::ReadMusicXmlNote(
         if (!isChord && !node.child("grace")) voicePosition = ++m_voicePositions[layer->GetN()];
         this->PassTies(layer->GetN(), voicePosition);
     }
-    if (m_ppq < 0 && duration && !typeStr.empty()) {
-        // if divisions are missing, try to calculate
-        m_ppq = (double)duration * pow(2, ConvertTypeToDur(typeStr) - 2) / 4;
+    if (m_ppq <= 0 && duration && !typeStr.empty()) {
+        // if divisions are missing, or say 0, which are none (MusicXML 4.0; MuseNote RC544), try to calculate
+        m_ppq = DivisionsOf((double)duration * pow(2, ConvertTypeToDur(typeStr) - 2) / 4);
     }
+
+    const Fraction length = this->LengthOf(node, layer, typeStr, dots, duration);
 
     if (rest) {
         const std::string stepStr = rest.child("display-step").text().as_string();
@@ -4397,15 +4479,15 @@ void MusicXmlInput::ReadMusicXmlNote(
                 if (noteStaffNum > 0 && noteStaffNum + staffOffset != staff->GetN())
                     space->SetStaff(
                         space->AttStaffIdent::StrToXsdPositiveIntegerList(std::to_string(noteStaffNum + staffOffset)));
-                this->AddLayerElement(layer, space, duration);
+                this->AddLayerElement(layer, space, duration, length);
                 this->KeepUnbracketedRatio(node, layer, space);
                 // A hidden rest is time the page does not show, as a gap is: when what is written for it, in the
                 // tuplets open around it, does not play its ticks, it is written again after the import
                 if (!node.child("time-modification") && (duration > 0) && (m_ppq > 0)) {
                     const Fraction scale = this->OpenTupletRatio(layer);
                     const Fraction written = WithDots(ConvertTypeToDur(typeStr), dots);
-                    if (written != Fraction(duration, 4 * m_ppq) * scale) {
-                        m_inexactGaps.push_back({ { space }, duration, m_ppq, scale });
+                    if (written != length / Fraction(4 * m_ppq) * scale) {
+                        m_inexactGaps.push_back({ { space }, length, m_ppq, scale });
                     }
                 }
             }
@@ -4474,7 +4556,7 @@ void MusicXmlInput::ReadMusicXmlNote(
                 if (staffDef->GetNotationtype() == NOTATIONTYPE_tab_guitar) {
                     tabGrp->AddChild(new Rest());
                 }
-                this->AddLayerElement(layer, tabGrp, duration);
+                this->AddLayerElement(layer, tabGrp, duration, length);
             }
             else {
                 Rest *rest = new Rest();
@@ -4503,7 +4585,7 @@ void MusicXmlInput::ReadMusicXmlNote(
                 if (noteStaffNum > 0 && noteStaffNum + staffOffset != staff->GetN())
                     rest->SetStaff(
                         rest->AttStaffIdent::StrToXsdPositiveIntegerList(std::to_string(noteStaffNum + staffOffset)));
-                this->AddLayerElement(layer, rest, duration);
+                this->AddLayerElement(layer, rest, duration, length);
                 this->KeepUnbracketedRatio(node, layer, rest);
                 if (grace) m_graceRests.push_back(rest);
             }
@@ -4673,7 +4755,7 @@ void MusicXmlInput::ReadMusicXmlNote(
                 tabGrp->SetDurPpq(duration);
                 if (dots > 0) tabGrp->SetDots(dots);
                 if (stemText != "none") tabGrp->AddChild(new TabDurSym());
-                this->AddLayerElement(layer, tabGrp, duration);
+                this->AddLayerElement(layer, tabGrp, duration, length);
                 m_elementStackMap.at(layer).push_back(tabGrp);
                 element = tabGrp;
             }
@@ -4701,7 +4783,7 @@ void MusicXmlInput::ReadMusicXmlNote(
                 else if (tremSlashNum == 0) {
                     chord->SetStemMod(STEMMODIFIER_z);
                 }
-                this->AddLayerElement(layer, chord, duration);
+                this->AddLayerElement(layer, chord, duration, length);
                 this->KeepUnbracketedRatio(node, layer, chord);
                 m_elementStackMap.at(layer).push_back(chord);
                 element = chord;
@@ -4954,7 +5036,8 @@ void MusicXmlInput::ReadMusicXmlNote(
         }
 
         // ties
-        this->ReadMusicXmlTies(node, layer, note, measure, measureNum, voicePosition, onsetTicks, duration);
+        this->ReadMusicXmlTies(node, layer, note, measure, measureNum, voicePosition, onsetTicks,
+            NearestTick(m_place + length) - onsetTicks);
         this->OfferToTies(note, layer->GetN(), measure, onsetTicks);
 
         // articulation
@@ -5017,9 +5100,7 @@ void MusicXmlInput::ReadMusicXmlNote(
                     continue; // handled with fret
                 }
                 else if (technicalChildName == "fret") {
-                    assert(isTablature);
-
-                    // set @tab.string and @tab.fret
+                    // set @tab.string and @tab.fret, on whatever staff it stands
                     const int fret = technicalChild.text().as_int();
                     const int course = technical.child("string").text().as_int();
                     note->SetTabFret(fret);
@@ -5081,7 +5162,7 @@ void MusicXmlInput::ReadMusicXmlNote(
         }
 
         // add the note to the layer or to the current container
-        this->AddLayerElement(layer, note, duration);
+        this->AddLayerElement(layer, note, duration, length);
         // a note of a chord is timed by its chord, kept when it was made
         if (!note->GetFirstAncestor(CHORD)) this->KeepUnbracketedRatio(node, layer, note);
 
@@ -5131,7 +5212,12 @@ void MusicXmlInput::ReadMusicXmlNote(
     }
 
     // add duration to measure time
-    if (!nextIsChord) m_durTotal += duration;
+    if (!nextIsChord) {
+        m_places.emplace(m_count, m_place);
+        m_count = NearestTick(Fraction(m_count) + duration);
+        this->SetPlace(m_place + length);
+        m_places.emplace(m_count, m_place);
+    }
 
     // dynamics
     pugi::xml_node xmlDynam = notations.node().child("dynamics");
@@ -6192,7 +6278,7 @@ void MusicXmlInput::ReadMusicXmlTies(const pugi::xml_node &node, Layer *layer, N
     pugi::xpath_node_set xmlTies = node.select_nodes("notations/tied");
     // Where an arc attached to this note alone ends: a short way on, before its layer's next note
     const auto shortArcEnd = [&]() -> data_MEASUREBEAT {
-        double tstamp = std::min(static_cast<double>(m_layerEndTimes[layer]), m_durTotal + 2.0);
+        double tstamp = std::min(static_cast<double>(m_layerEndTimes[layer].m_time), m_durTotal + 2.0);
         tstamp = std::max(tstamp, m_durTotal + 1.25);
         return { 0, tstamp * (double)m_meterUnit / (4.0 * m_ppq) + 1 };
     };
@@ -7645,6 +7731,64 @@ bool MusicXmlInput::TicksFillTheBar(int ticks) const
     return Fraction(ticks, 4 * m_ppq) == Fraction(steps, m_meterUnit);
 }
 
+Fraction MusicXmlInput::LengthOf(
+    const pugi::xml_node &node, Layer *layer, const std::string &typeStr, int dots, int ticks)
+{
+    data_DURATION value = DURATION_NONE;
+    int valueDots = 0;
+    if (typeStr.empty() || (ticks < 0) || (m_ppq <= 0) || node.child("grace")
+        || this->ValueOfItsTicks(node, layer, typeStr, dots, ticks, value, valueDots)) {
+        return ticks;
+    }
+    Fraction written = WithDots(ConvertTypeToDur(typeStr), dots) * Fraction(4) * Fraction(m_ppq);
+    const auto [num, numbase] = this->RatioOf(node, false);
+    if ((num > 0) && (numbase > 0)) written = written * Fraction(numbase, num);
+    return IsWithinATick(written, ticks) ? written : Fraction(ticks);
+}
+
+void MusicXmlInput::SetPlace(const Fraction &place)
+{
+    m_place = place;
+    m_durTotal = NearestTick(place);
+}
+
+void MusicXmlInput::MoveCursor(const Fraction &ticks)
+{
+    // (the file's count is added up as the places are, in Fractions: numbers gone wrong in the file stop at the largest
+    // there is, and none turns negative)
+    const Fraction rounding = m_place - m_count;
+    m_count = NearestTick(Fraction(m_count) + ticks);
+    // A <forward> that makes up for the rounding only moves the file's count: one that takes it no further than the
+    // music is, or, where the count is past that already, one of no written value and no longer than the rounding
+    if ((ticks > 0)
+        && ((rounding > 0) ? (Fraction(m_count) < m_place + 1)
+                           : ((ticks < Fraction(1) - rounding) && !IsSumOfValues(ticks / Fraction(m_ppq))))) {
+        return;
+    }
+    // Its writer knows the exact places and rounds the move (MuseScore: 28 notes of 69 for 68 4/7, then 1920 back). So
+    // the place it comes to is the one within a tick of it where a note begins or ends; or else, for a writer that adds
+    // up what it wrote, the one where its count was the same
+    Fraction place = m_place + ticks;
+    std::optional<Fraction> nearest;
+    for (const auto &[count, known] : m_places) {
+        if (!IsWithinATick(known, place)) continue;
+        const auto off = [&place](const Fraction &it) { return (it < place) ? place - it : it - place; };
+        if (!nearest || (off(known) < off(*nearest))) nearest = known;
+    }
+    if (nearest) {
+        place = *nearest;
+    }
+    else if ((rounding != 0) && m_places.contains(m_count)) {
+        place = m_places.at(m_count);
+    }
+    // (none goes further back than the bar's beginning, MuseNote RC591)
+    if (place < 0) {
+        place = 0;
+        m_count = 0;
+    }
+    this->SetPlace(place);
+}
+
 void MusicXmlInput::WriteItsTicks(Rest *rest, Layer *layer, int ticks)
 {
     if ((ticks <= 0) || (m_ppq <= 0)) return;
@@ -7750,9 +7894,9 @@ void MusicXmlInput::WriteExactTime()
             together = (gap.m_spaces.at(i)->GetParent() == parent)
                 && (parent->GetChildIndex(gap.m_spaces.at(i)) == first + static_cast<int>(i));
         }
-        if (!together) {
-            LogWarning("MusicXML import: a gap of %d ticks (%d a quarter) is left as the import wrote it", gap.m_ticks,
-                gap.m_ppq);
+        if (!together || IsNoGapOfMusic(gap.m_ticks, gap.m_ppq)) {
+            LogWarning("MusicXML import: a gap of %d ticks (%d a quarter) is left as the import wrote it",
+                NearestTick(gap.m_ticks), gap.m_ppq);
             continue;
         }
         // Its time, in whole notes (the engine's measure of a written value). Where it stands, what is written for it
@@ -7760,7 +7904,7 @@ void MusicXmlInput::WriteExactTime()
         // of written values, they are written. Else they go into a tuplet that shows nothing, a level of its own
         // inside the open ones: what is written is p / (2^k r), r odd, so r in the time of the largest power of two
         // below r, and what is written inside is that times r over it.
-        const Fraction time(gap.m_ticks, 4 * gap.m_ppq);
+        const Fraction time = gap.m_ticks / Fraction(4 * gap.m_ppq);
         Fraction left = time * gap.m_scale;
         int num = left.GetDenominator();
         while ((num % 2) == 0) num /= 2;
@@ -7779,8 +7923,8 @@ void MusicXmlInput::WriteExactTime()
             left = left - piece;
         }
         if (left != Fraction(0)) {
-            LogWarning("MusicXML import: a gap of %d ticks (%d a quarter) cannot be written exactly", gap.m_ticks,
-                gap.m_ppq);
+            LogWarning("MusicXML import: a gap of %d ticks (%d a quarter) cannot be written exactly",
+                NearestTick(gap.m_ticks), gap.m_ppq);
         }
 
         // The pieces go into a tuplet that shows nothing (r in the time of that power), or, when r is 1, where the
@@ -7794,7 +7938,7 @@ void MusicXmlInput::WriteExactTime()
             holder = tuplet;
             at = 0;
         }
-        int ticksLeft = gap.m_ticks;
+        int ticksLeft = NearestTick(gap.m_ticks);
         for (size_t i = 0; i < pieces.size(); ++i) {
             // the import's own spaces first (their ids), new ones past them
             Space *space = (i < gap.m_spaces.size()) ? vrv_cast<Space *>(gap.m_spaces.at(i)) : new Space();
