@@ -424,6 +424,16 @@ namespace abc {
         return text.substr(start, end - start);
     }
 
+    /** [text] without its comment: up to the first "%" that no backslash stands before (ABC 2.1, 2.2.5 and 8.2) */
+    std::string WithoutComment(const std::string &text)
+    {
+        for (size_t i = 0; i < text.size(); ++i) {
+            if (text[i] == '%') return text.substr(0, i);
+            if (text[i] == '\\') ++i;
+        }
+        return text;
+    }
+
     void AppendUtf8(std::string &out, unsigned long code)
     {
         if (code < 0x80) {
@@ -489,11 +499,22 @@ namespace abc {
         std::string out;
         for (size_t i = 0; i < text.size(); ++i) {
             const char c = text[i];
-            if ((c == '\\') && (i + 5 < text.size()) && (text[i + 1] == 'u')) {
-                const std::string digits = text.substr(i + 2, 4);
-                if (digits.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos) {
-                    AppendUtf8(out, std::strtoul(digits.c_str(), NULL, 16));
-                    i += 5;
+            const char next = (i + 1 < text.size()) ? text[i + 1] : 0;
+            // a character that would mean something else (MuseNote RC533)
+            if ((c == '\\') && ((next == '\\') || (next == '%') || (next == '&'))) {
+                out += next;
+                ++i;
+                continue;
+            }
+            if ((c == '\\') && ((next == 'u') || (next == 'U'))) {
+                const std::string digits = text.substr(i + 2, (next == 'u') ? 4 : 8);
+                const bool isNumber = (digits.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos);
+                const unsigned long code = isNumber ? std::strtoul(digits.c_str(), NULL, 16) : 0;
+                // (a code of 0, of half a pair of UTF-16 or past the last names no character)
+                const bool isCharacter = (code > 0) && (code < 0x110000) && ((code < 0xD800) || (code > 0xDFFF));
+                if ((digits.size() == ((next == 'u') ? 4 : 8)) && isCharacter) {
+                    AppendUtf8(out, code);
+                    i += digits.size() + 1;
                     continue;
                 }
             }
@@ -1019,7 +1040,7 @@ namespace abc {
                         this->HeaderField(tunes.back(), headerLine[0], headerLine.substr(2), headerLineNum);
                     }
                 }
-                if (line.size() > 2) tunes.back().m_number = Trimmed(line.substr(2).substr(0, line.substr(2).find('%')));
+                if (line.size() > 2) tunes.back().m_number = Trimmed(WithoutComment(line.substr(2)));
                 tunes.back().m_symbols = { { '~', "!roll!" }, { 'H', "!fermata!" }, { 'L', "!accent!" },
                     { 'M', "!lowermordent!" }, { 'O', "!coda!" }, { 'P', "!uppermordent!" }, { 'S', "!segno!" },
                     { 'T', "!trill!" }, { 'u', "!upbow!" }, { 'v', "!downbow!" } };
@@ -1104,18 +1125,7 @@ namespace abc {
     /** A field's value without its comment and the white space around it */
     static std::string FieldValue(const std::string &value)
     {
-        std::string text;
-        for (size_t i = 0; i < value.size(); ++i) {
-            if (value[i] == '%') {
-                if ((i > 0) && (value[i - 1] == '\\')) {
-                    text.back() = '%';
-                    continue;
-                }
-                break;
-            }
-            text += value[i];
-        }
-        return Trimmed(text);
+        return Trimmed(WithoutComment(value));
     }
 
     void Reader::HeaderField(Tune &tune, char name, const std::string &raw, int line)
@@ -1390,7 +1400,7 @@ namespace abc {
                     this->CloseBar(voice, BARRENDITION_invis);
                 }
                 if (isPart && voice.Current().IsEmpty()) voice.Current().m_part = value;
-                voice.m_partLabel = value;
+                voice.m_partLabel = Decoded(value);
                 break;
             }
             case 'I': this->Directive(tune, value, true); break;
@@ -2234,9 +2244,7 @@ namespace abc {
             voice.m_lyricBar = -1;
             voice.m_lyricLast = -1;
         }
-        std::string text = raw;
-        const size_t comment = text.find('%');
-        if (comment != std::string::npos) text.resize(comment);
+        const std::string text = WithoutComment(raw);
         std::string syllable;
         const auto place = [&](bool hasDash) {
             // Whether the word began with a syllable before this one, on this line or on the line of words before
@@ -2268,6 +2276,12 @@ namespace abc {
             const char c = text[i];
             if ((c == '\\') && (i + 1 < text.size()) && (text[i + 1] == '-')) {
                 syllable += '-';
+                ++i;
+            }
+            else if ((c == '\\') && (i + 1 < text.size()) && ((text[i + 1] == '\\') || (text[i + 1] == '~'))) {
+                // (one character of the text string: a backslash, or a letter's tilde, which is no space here)
+                syllable += c;
+                syllable += text[i + 1];
                 ++i;
             }
             else if (c == '~') {
