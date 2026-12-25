@@ -24893,8 +24893,8 @@ bool HumdrumFileBase::adjustSpines(HumdrumLine& line, vector<string>& datatype,
 		vector<string>& sinfo) {
 	vector<string> newtype;
 	vector<string> newinfo;
-	int mergecount = 0;
-	int i, j;
+	bool merged = false;
+	int i;
 	for (i=0; i<line.getTokenCount(); i++) {
 		if (line.token(i)->isSplitInterpretation()) {
 			newtype.resize(newtype.size() + 1);
@@ -24905,17 +24905,13 @@ bool HumdrumFileBase::adjustSpines(HumdrumLine& line, vector<string>& datatype,
 			newinfo[newinfo.size()-2] = '(' + sinfo[i] + ")a";
 			newinfo[newinfo.size()-1] = '(' + sinfo[i] + ")b";
 		} else if (line.token(i)->isMergeInterpretation()) {
-			mergecount = 0;
-			for (j=i+1; j<line.getTokenCount(); j++) {
-				if (line.token(j)->isMergeInterpretation()) {
-					mergecount++;
-				} else {
-					break;
-				}
-			}
-			newinfo.emplace_back(getMergedSpineInfo(sinfo, i, mergecount));
+			// the merged spines go on under the name of the first
+			newinfo.push_back(sinfo[i]);
 			newtype.push_back(datatype[i]);
-			i += mergecount;
+			while ((i+1 < line.getTokenCount()) && line.token(i+1)->isMergeInterpretation()) {
+				i++;
+			}
+			merged = true;
 		} else if (line.token(i)->isAddInterpretation()) {
 			newtype.resize(newtype.size() + 1);
 			newtype.back() = datatype[i];
@@ -24977,6 +24973,10 @@ bool HumdrumFileBase::adjustSpines(HumdrumLine& line, vector<string>& datatype,
 		}
 	}
 
+	if (merged) {
+		shortenSpineInfo(newinfo);
+	}
+
 	datatype.resize(newtype.size());
 	sinfo.resize(newinfo.size());
 	for (i=0; i<(int)newtype.size(); i++) {
@@ -24991,109 +24991,42 @@ bool HumdrumFileBase::adjustSpines(HumdrumLine& line, vector<string>& datatype,
 
 //////////////////////////////
 //
-// HumdrumFileBase::getMergedSpineInfo -- Will only simplify a two-spine
-//   merge.  Should be expanded to larger spine mergers in the future.
-//   In other words, it is best to currently merge spines in the order
-//   in which they were split, so that the original spine label can
-//   be produced.
+// HumdrumFileBase::shortenSpineInfo -- After a merge: drop each level of a
+//   track's names at which no other name parts from it any more.  "((1)a)b"
+//   becomes "(1)b" when no "((1)a)a" is left, and "1" when it is alone.  So
+//   the two halves of a split get the name back that was split, and other
+//   mergers do not make the names longer.  (They were given all the names
+//   merged, one after the other, which every later split doubled: memory
+//   without end.  MuseNote RC489.)
 //
 
-string HumdrumFileBase::getMergedSpineInfo(vector<string>& info, int starti,
-		int extra) {
-
-	string output;
-	int len1;
-	int len2;
-	if (extra < 1) {
-		// Strange if get here.
-		return info[starti];
-	} else if (extra == 1) {
-		len1 = (int)info[starti].size();
-		len2 = (int)info[starti+1].size();
-		if (len1 == len2) {
-			if (info[starti].substr(0, len1-1) ==
-					info[starti+1].substr(0,len2-1)) {
-				output = info[starti].substr(1, len1-3);
-				return output;
+void HumdrumFileBase::shortenSpineInfo(vector<string>& info) {
+	// A name is its track, and an a or a b for each split: "((1)a)b" is 1, ab
+	vector<string> tracks(info.size());
+	vector<string> splits(info.size());
+	for (int i=0; i<(int)info.size(); i++) {
+		for (char c : info[i]) {
+			if (isdigit(c)) {
+				tracks[i] += c;
+			} else if (isalpha(c)) {
+				splits[i] += c;
 			}
 		}
-		output = info[starti] + " " + info[starti+1];
-		return output;
-	}
-	// Generalized code for simplifying up to 4 subspines at once.
-	// Not fully generlized so that the subspines will always be
-	// simplified if not merged in a simple way, though.
-	vector<string> newinfo;
-	int i;
-	for (i=0; i<=extra; i++) {
-		newinfo.push_back(info.at(starti+i));
 	}
 
-	for (i=1; i<(int)newinfo.size(); i++) {
-		int len1 = (int)newinfo[i-1].size();
-		int len2 = (int)newinfo[i].size();
-		if (len1 != len2) {
-			continue;
-		}
-		if (newinfo[i-1].compare(0, len1-1, newinfo[i], 0, len2-1) == 0) {
-			newinfo[i-1] = "";
-			newinfo[i] = newinfo[i].substr(1, len2-3);
-		}
-	}
-
-	vector<string> newinfo2;
-	for (i=0; i<(int)newinfo.size(); i++) {
-		if (newinfo[i].empty()) {
-			continue;
-		}
-		newinfo2.push_back(newinfo[i]);
-	}
-
-	for (i=1; i<(int)newinfo2.size(); i++) {
-		int len1 = (int)newinfo2[i-1].size();
-		int len2 = (int)newinfo2[i].size();
-		if (len1 != len2) {
-			continue;
-		}
-		if (newinfo2[i-1].compare(0, len1-1, newinfo2[i], 0, len2-1) == 0) {
-			newinfo2[i-1] = "";
-			newinfo2[i] = newinfo2[i].substr(1, len2-3);
+	for (int i=0; i<(int)info.size(); i++) {
+		info[i] = tracks[i];
+		for (int level=0; level<(int)splits[i].size(); level++) {
+			for (int j=0; j<(int)info.size(); j++) {
+				if ((tracks[j] == tracks[i]) && ((int)splits[j].size() > level)
+						&& (splits[j][level] != splits[i][level])
+						&& (splits[j].compare(0, level, splits[i], 0, level) == 0)) {
+					info[i] = '(' + info[i] + ')' + splits[i][level];
+					break;
+				}
+			}
 		}
 	}
-
-	newinfo.resize(0);
-	for (i=0; i<(int)newinfo2.size(); i++) {
-		if (newinfo2[i].empty()) {
-			continue;
-		}
-		newinfo.push_back(newinfo2[i]);
-	}
-
-	for (i=1; i<(int)newinfo.size(); i++) {
-		int len1 = (int)newinfo[i-1].size();
-		int len2 = (int)newinfo[i].size();
-		if (len1 != len2) {
-			continue;
-		}
-		if (newinfo[i-1].compare(0, len1-1, newinfo[i], 0, len2-1) == 0) {
-			newinfo[i-1] = "";
-			newinfo[i] = newinfo[i].substr(1, len2-3);
-		}
-	}
-
-	newinfo2.resize(0);
-	for (i=0; i<(int)newinfo.size(); i++) {
-		if (newinfo[i].empty()) {
-			continue;
-		}
-		newinfo2.push_back(newinfo[i]);
-	}
-
-	output = newinfo2[0];
-	for (int i=1; i<(int)newinfo2.size(); i++) {
-		output += " " + newinfo2.at(i);
-	}
-	return output;
 }
 
 
