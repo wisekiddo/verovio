@@ -85,6 +85,11 @@
   <g c="E5E5" x="0.0" y="0.0" w="274.0" h="260.0" h-a-x="274" n="brassMuteClosed" />
   <g c="E5E6" x="0.5" y="0.0" w="314.5" h="309.0" h-a-x="315" n="brassMuteHalfClosed" />
   <g c="E5E7" x="1.0" y="0.0" w="312.01" h="309.0" h-a-x="312" n="brassMuteOpen" />
+  <g c="E870" x="0.0" y="-0.01" w="506.0" h="500.01" h-a-x="506" n="csymDiminished" />
+  <g c="E871" x="-32.0" y="-33.0" w="528.0" h="525.0" h-a-x="472" n="csymHalfDiminished" />
+  <g c="E872" x="0.0" y="0.0" w="530.0" h="539.0" h-a-x="530" n="csymAugmented" />
+  <g c="E873" x="0.0" y="0.0" w="593.11" h="569.0" h-a-x="593" n="csymMajorSeventh" />
+  <g c="E874" x="0.0" y="193.0" w="481.64" h="72.2" h-a-x="482" n="csymMinor" />
   <g c="E050" x="0.0" y="-559.0" w="664.0" h="1568.0" h-a-x="664" n="gClef" />
   <g c="E051" x="0.0" y="-885.0" w="664.0" h="1894.0" h-a-x="664" n="gClef15mb" />
   <g c="E052" x="0.0" y="-840.0" w="664.0" h="1849.0" h-a-x="664" n="gClef8vb" />
@@ -527,6 +532,16 @@
   <g c="F4D4" x="10.0" y="-40.0" w="267.43" h="594.0" h-a-x="287" n="tuplet8Light" />
   <g c="F4D5" x="10.0" y="0.0" w="302.0" h="664.0" h-a-x="322" n="tuplet9Light" />
   <g c="F4D6" x="10.0" y="80.0" w="125.0" h="314.0" h-a-x="145" n="tupletColonLight" />
+  <g c="F4D7" x="-50.0" y="-50.0" w="536.0" h="537.0" h-a-x="436" n="csymHalfDiminishedSmall" />
+  <g c="F4D8" x="0.0" y="0.0" w="441.15" h="481.57" h-a-x="441" n="csymDiminishedSmall" />
+  <g c="F4D9" x="0.0" y="0.0" w="467.0" h="467.0" h-a-x="468" n="csymAugmentedSmall" />
+  <g c="F4DA" x="0.0" y="0.0" w="534.0" h="493.0" h-a-x="534" n="csymMajorSeventhSmall" />
+  <g c="F4DB" x="0.0" y="195.0" w="480.0" h="105.0" h-a-x="480" n="csymMinorSmall" />
+  <g c="F4DC" x="0.04" y="0.0" w="268.96" h="775.0" h-a-x="269" n="csymAccidentalFlatSmall" />
+  <g c="F4DD" x="0.0" y="2.0" w="219.0" h="818.0" h-a-x="219" n="csymAccidentalNaturalSmall" />
+  <g c="F4DE" x="-0.1" y="-30.0" w="351.25" h="827.0" h-a-x="351" n="csymAccidentalSharpSmall" />
+  <g c="F4DF" x="0.0" y="-0.24" w="449.0" h="467.24" h-a-x="450" n="csymAccidentalDoubleSharpSmall" />
+  <g c="F4E0" x="0.0" y="0.0" w="459.0" h="776.0" h-a-x="459" n="csymAccidentalDoubleFlatSmall" />
   <g c="F4E4" x="0.0" y="-209.0" w="530.0" h="418.0" h-a-x="530" n="noteheadSlashHorizontalEndsOversized" />
   <g c="F4EE" x="0.0" y="-159.0" w="131.28" h="318.0" h-a-x="131" n="timeSigPlusSmallLarge" />
   <g c="F4EF" x="0.0" y="-267.0" w="79.32" h="532.22" h-a-x="79" n="timeSigFractionalSlashLarge" />
@@ -852,6 +867,11 @@
   <g c="E26B" x="-0.44" y="-275.0" w="139.44" h="552.0" h-a-x="139" n="accidentalParensRight" />
   <g c="E26C" x="0.0" y="-288.0" w="101.0" h="576.0" h-a-x="101" n="accidentalBracketLeft" />
   <g c="E26D" x="0.0" y="-282.6" w="90.44" h="568.6" h-a-x="90" n="accidentalBracketRight" />
+  <g c="ED60" x="0.0" y="0.0" w="208.0" h="680.0" h-a-x="208" n="csymAccidentalFlat" />
+  <g c="ED61" x="0.0" y="0.0" w="213.5" h="918.0" h-a-x="213" n="csymAccidentalNatural" />
+  <g c="ED62" x="-20.0" y="-10.0" w="412.0" h="767.0" h-a-x="392" n="csymAccidentalSharp" />
+  <g c="ED63" x="-20.0" y="0.0" w="287.0" h="318.0" h-a-x="267" n="csymAccidentalDoubleSharp" />
+  <g c="ED64" x="0.0" y="0.0" w="359.0" h="666.0" h-a-x="359" n="csymAccidentalDoubleFlat" />
   <g c="E280" x="0.0" y="-240.0" w="208.0" h="680.0" h-a-x="208" n="accidentalQuarterToneFlatStein">
     <a n="cutOutNW" x="0.53" y="1.67" />
     <a n="cutOutSW" x="0.48" y="0.12" />

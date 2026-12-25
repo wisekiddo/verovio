@@ -403,6 +403,11 @@ enum {
     SMUFL_E7E3_pictBeaterHand = 0xE7E3,
     SMUFL_E7E4_pictBeaterFinger = 0xE7E4,
     SMUFL_E7E5_pictBeaterFist = 0xE7E5,
+    SMUFL_E870_csymDiminished = 0xE870,
+    SMUFL_E871_csymHalfDiminished = 0xE871,
+    SMUFL_E872_csymAugmented = 0xE872,
+    SMUFL_E873_csymMajorSeventh = 0xE873,
+    SMUFL_E874_csymMinor = 0xE874,
     SMUFL_E880_tuplet0 = 0xE880,
     SMUFL_E881_tuplet1 = 0xE881,
     SMUFL_E882_tuplet2 = 0xE882,
@@ -674,6 +679,11 @@ enum {
     SMUFL_ECB7_metAugmentationDot = 0xECB7,
     SMUFL_ED40_articSoftAccentAbove = 0xED40,
     SMUFL_ED41_articSoftAccentBelow = 0xED41,
+    SMUFL_ED60_csymAccidentalFlat = 0xED60,
+    SMUFL_ED61_csymAccidentalNatural = 0xED61,
+    SMUFL_ED62_csymAccidentalSharp = 0xED62,
+    SMUFL_ED63_csymAccidentalDoubleSharp = 0xED63,
+    SMUFL_ED64_csymAccidentalDoubleFlat = 0xED64,
     SMUFL_EE90_mensuralProportion5 = 0xEE90,
     SMUFL_EE91_mensuralProportion6 = 0xEE91,
     SMUFL_EE92_mensuralProportion7 = 0xEE92,
@@ -687,7 +697,7 @@ enum {
 /** A glyph drawn only where a font has it, which a default font need not have (supported.xml: optional) **/
 inline bool IsOptionalSmufl(char32_t code)
 {
-    return (code == 0xE0BA) || (code == 0xE0BB) || (code == 0xE0BC) || (code == 0xE0BD) || (code == 0xE0BE) || (code == 0xE0C8) || (code == 0xE0C9);
+    return (code == 0xE0BA) || (code == 0xE0BB) || (code == 0xE0BC) || (code == 0xE0BD) || (code == 0xE0BE) || (code == 0xE0C8) || (code == 0xE0C9) || (code == 0xE870) || (code == 0xE871) || (code == 0xE872) || (code == 0xE873) || (code == 0xE874) || (code == 0xED60) || (code == 0xED61) || (code == 0xED62) || (code == 0xED63) || (code == 0xED64);
 }
 
 } // namespace vrv

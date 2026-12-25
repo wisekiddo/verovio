@@ -2064,11 +2064,11 @@
     </analytics>
     <chordSymbols>
         <description>Chord symbols</description>
-        <!--<glyph glyph-code="E870" smufl-name="csymDiminished" />-->
-        <!--<glyph glyph-code="E871" smufl-name="csymHalfDiminished" />-->
-        <!--<glyph glyph-code="E872" smufl-name="csymAugmented" />-->
-        <!--<glyph glyph-code="E873" smufl-name="csymMajorSeventh" />-->
-        <!--<glyph glyph-code="E874" smufl-name="csymMinor" />-->
+        <glyph glyph-code="E870" smufl-name="csymDiminished" optional="yes" />
+        <glyph glyph-code="E871" smufl-name="csymHalfDiminished" optional="yes" />
+        <glyph glyph-code="E872" smufl-name="csymAugmented" optional="yes" />
+        <glyph glyph-code="E873" smufl-name="csymMajorSeventh" optional="yes" />
+        <glyph glyph-code="E874" smufl-name="csymMinor" optional="yes" />
         <!--<glyph glyph-code="E875" smufl-name="csymParensLeftTall" />-->
         <!--<glyph glyph-code="E876" smufl-name="csymParensRightTall" />-->
         <!--<glyph glyph-code="E877" smufl-name="csymBracketLeftTall" />-->
@@ -3156,11 +3156,11 @@
     </articulationSupplement>
     <standardAccidentalsChordSymbols>
         <description>Standard accidentals for chord symbols</description>
-        <!--<glyph glyph-code="ED60" smufl-name="csymAccidentalFlat" />-->
-        <!--<glyph glyph-code="ED61" smufl-name="csymAccidentalNatural" />-->
-        <!--<glyph glyph-code="ED62" smufl-name="csymAccidentalSharp" />-->
-        <!--<glyph glyph-code="ED63" smufl-name="csymAccidentalDoubleSharp" />-->
-        <!--<glyph glyph-code="ED64" smufl-name="csymAccidentalDoubleFlat" />-->
+        <glyph glyph-code="ED60" smufl-name="csymAccidentalFlat" optional="yes" />
+        <glyph glyph-code="ED61" smufl-name="csymAccidentalNatural" optional="yes" />
+        <glyph glyph-code="ED62" smufl-name="csymAccidentalSharp" optional="yes" />
+        <glyph glyph-code="ED63" smufl-name="csymAccidentalDoubleSharp" optional="yes" />
+        <glyph glyph-code="ED64" smufl-name="csymAccidentalDoubleFlat" optional="yes" />
         <!--<glyph glyph-code="ED65" smufl-name="csymAccidentalTripleSharp" />-->
         <!--<glyph glyph-code="ED66" smufl-name="csymAccidentalTripleFlat" />-->
         <range_end>U+ED6F</range_end>

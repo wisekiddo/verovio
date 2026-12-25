@@ -685,6 +685,10 @@
   <g c="E632" x="0.0" y="0.0" w="389.0" h="269.0" h-a-x="389" n="pluckedBuzzPizzicato" />
   <g c="E651" x="1.0" y="-9.0" w="450.0" h="554.0" h-a-x="452" n="keyboardPedalP" />
   <g c="E655" x="0.0" y="0.0" w="473.0" h="473.0" h-a-x="473" n="keyboardPedalUp" />
+  <g c="E870" x="0.0" y="0.0" w="501.0" h="501.0" h-a-x="501" n="csymDiminished" />
+  <g c="E871" x="-1.0" y="-1.0" w="503.0" h="503.0" h-a-x="501" n="csymHalfDiminished" />
+  <g c="E872" x="1.0" y="90.0" w="320.0" h="320.0" h-a-x="321" n="csymAugmented" />
+  <g c="E873" x="0.0" y="10.0" w="500.0" h="480.0" h-a-x="501" n="csymMajorSeventh" />
   <g c="E880" x="0.0" y="-7.0" w="273.0" h="370.0" h-a-x="273" n="tuplet0" />
   <g c="E881" x="0.0" y="0.0" w="239.0" h="363.0" h-a-x="239" n="tuplet1" />
   <g c="E882" x="0.0" y="0.0" w="297.0" h="362.0" h-a-x="297" n="tuplet2" />
