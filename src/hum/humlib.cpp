@@ -14224,24 +14224,27 @@ void HumGrid::addNullTokensForGraceNotes(void) {
 
 //////////////////////////////
 //
-// HumGrid::addNullTokensForTempos -- A tempo line inside a measure (after a
-//     line of its notes) in as many voices as the notes that follow it.  (It
-//     was written in one voice for each staff: the voices were joined before
-//     it and parted again after it, and a reader gave a voice parted again
-//     inside its measure a space where it had been joined, as long as the
-//     line before.  The measure was read back longer than it is, and the
-//     tempo at its end.  MuseNote patch 181.)  A tempo line at a measure's
-//     start stays in one voice for each staff (see
+// HumGrid::addNullTokensForInterpretations -- A line of interpretations
+//     inside a measure (after a line of its notes) in as many voices as the
+//     notes that follow it.  (A tempo was written in one voice for each
+//     staff: the voices were joined before it and parted again after it, and
+//     a reader gave a voice parted again inside its measure a space where it
+//     had been joined, as long as the line before.  The measure was read
+//     back longer than it is, and the tempo at its end.  MuseNote patch 181.
+//     An octave line's or a pedal's line had a voice only where one was held
+//     over it: with another still sounding where the voices were joined, the
+//     rhythm did not add up and the file was refused.  MuseNote RC534.)  A
+//     tempo line at a measure's start stays in one voice for each staff (see
 //     addNullTokensForLayoutComments()).
 //
 
-void HumGrid::addNullTokensForTempos(void) {
+void HumGrid::addNullTokensForInterpretations(void) {
 	for (int i=0; i<(int)m_allslices.size(); i++) {
-		GridSlice* tempo = m_allslices[i];
-		if (!tempo->isTempoSlice()) {
+		GridSlice* line = m_allslices[i];
+		if (!line->isInterpretationSlice()) {
 			continue;
 		}
-		GridMeasure* measure = tempo->getMeasure();
+		GridMeasure* measure = line->getMeasure();
 		bool inside = false;
 		for (int j=i-1; j>=0; j--) {
 			if (m_allslices[j]->getMeasure() != measure) {
@@ -14268,9 +14271,9 @@ void HumGrid::addNullTokensForTempos(void) {
 		if (next == NULL) {
 			continue;
 		}
-		for (int p=0; (p<(int)tempo->size()) && (p<(int)next->size()); p++) {
-			for (int s=0; (s<(int)tempo->at(p)->size()) && (s<(int)next->at(p)->size()); s++) {
-				GridStaff* staff = tempo->at(p)->at(s);
+		for (int p=0; (p<(int)line->size()) && (p<(int)next->size()); p++) {
+			for (int s=0; (s<(int)line->at(p)->size()) && (s<(int)next->at(p)->size()); s++) {
+				GridStaff* staff = line->at(p)->at(s);
 				while (staff->size() < next->at(p)->at(s)->size()) {
 					staff->push_back(createVoice("*", "P", 0, p, s));
 				}
@@ -14579,7 +14582,7 @@ void HumGrid::addNullTokens(void) {
 	addNullTokensForGraceNotes();
 	adjustClefChanges();
 	addNullTokensForClefChanges();
-	addNullTokensForTempos();
+	addNullTokensForInterpretations();
 	addNullTokensForLayoutComments();
 	checkForNullDataHoles();
 }

@@ -5121,7 +5121,7 @@ class HumGrid : public std::vector<GridMeasure*> {
 		void addNullTokens                 (void);
 		void addNullTokensForGraceNotes    (void);
 		void addNullTokensForClefChanges   (void);
-		void addNullTokensForTempos        (void);
+		void addNullTokensForInterpretations        (void);
 		void addNullTokensForLayoutComments(void);
 		void checkForNullDataHoles         (void);
 
