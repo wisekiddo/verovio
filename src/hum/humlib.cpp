@@ -103674,7 +103674,7 @@ void Tool_mei2hum::fillWithStaffDefAttributes(mei_staffDef& staffinfo, xml_node 
 			clefline = atti->value();
 		} else if (attname == "clef.dis") {
 			clefdis = atti->value();
-		} else if (attname == "clef.displace") {
+		} else if (attname == "clef.dis.place") {
 			clefdisplace = atti->value();
 		} else if (attname == "meter.count") {
 			metercount = atti->value();
@@ -108216,8 +108216,10 @@ void Tool_mei2hum::parseClef(xml_node clef, HumNum starttime) {
 
 	string shape = clef.attribute("shape").value();
 	string line = clef.attribute("line").value();
-	string clefdis = clef.attribute("clef.dis").value();
-	string clefdisplace = clef.attribute("clef.dis.place").value();
+	// (its own names: a staffDef's @clef.dis and @clef.dis.place were asked for, and
+	// the 8 of a clef change was lost.  MuseNote RC553)
+	string clefdis = clef.attribute("dis").value();
+	string clefdisplace = clef.attribute("dis.place").value();
 
 	string tok = makeHumdrumClef(shape, line, clefdis, clefdisplace);
 
@@ -108233,7 +108235,7 @@ void Tool_mei2hum::parseClef(xml_node clef, HumNum starttime) {
 // Tool_mei2hum::makeHumdrumClef --
 //
 // Example:
-//     <clef shape="G" line="2" clef.dis="8" clef.dis.place="below" />
+//     <clef shape="G" line="2" dis="8" dis.place="below" />
 //
 
 string Tool_mei2hum::makeHumdrumClef(const string& shape,

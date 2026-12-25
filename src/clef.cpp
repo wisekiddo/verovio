@@ -113,12 +113,10 @@ int Clef::GetClefLocOffset() const
 
     offset += (this->GetLine() - 1) * 2;
 
-    int disPlace = 0;
-    if (this->HasDisPlace()) {
-        disPlace = (this->GetDisPlace() == STAFFREL_basic_above) ? -1 : 1;
-    }
-
-    if ((disPlace != 0) && this->HasDis()) {
+    // An 8 with no side given is one below, as it is drawn (GetClefGlyph). MEI gives @dis.place no default. (It was
+    // read as none, and the notes stood an octave below their place: MuseNote RC553)
+    if (this->HasDis()) {
+        const int disPlace = (this->GetDisPlace() == STAFFREL_basic_above) ? -1 : 1;
         offset += disPlace * (this->GetDis() - 1);
     }
 

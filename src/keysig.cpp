@@ -380,7 +380,7 @@ int KeySig::GetOctave(data_ACCIDENTAL_WRITTEN accidType, data_PITCHNAME pitch, c
         // DIS 22 not supported
         if (clef->GetDisPlace() == STAFFREL_basic_above)
             disPlace = (clef->GetDis() == OCTAVE_DIS_8) ? -1 : -2;
-        else if (clef->GetDisPlace() == STAFFREL_basic_below)
+        else // (one with no side given is below: Clef::GetClefLocOffset)
             disPlace = (clef->GetDis() == OCTAVE_DIS_8) ? 1 : 2;
     }
     if (clef->GetShape() == CLEFSHAPE_GG) disPlace = 1;
