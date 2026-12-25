@@ -658,6 +658,13 @@ private:
      */
     void WriteExactTime();
 
+    /**
+     * The ratio of [node]'s <time-modification>, the first in the time of the second (0 and 0 when it has none). The
+     * notes of a two-note tremolo have 2 in the time of 1 of their own, "multiplied by the existing tuplet ratio"
+     * (MusicXML 4.0, <tremolo>): [inTremolo] leaves it out, as MEI's <fTrem> times its notes by it itself.
+     */
+    std::pair<int, int> RatioOf(const pugi::xml_node &node, bool inTremolo) const;
+
     /** Keeps [element] for WriteExactTime when [node] is timed by a ratio no open tuplet bracket gives it */
     void KeepUnbracketedRatio(const pugi::xml_node &node, Layer *layer, LayerElement *element);
 

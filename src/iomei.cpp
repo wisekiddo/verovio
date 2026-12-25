@@ -7061,6 +7061,26 @@ bool MEIInput::ReadFTrem(Object *parent, pugi::xml_node fTrem)
     vrvFTrem->ReadFTremVis(fTrem);
     vrvFTrem->ReadTremMeasured(fTrem);
 
+    // A copy saved before the MusicXML reader left a tremolo's own 2 in the time of 1 to its <fTrem> holds a <tuplet>
+    // inside it, around its notes (MuseNote RC490): they are read as the tremolo's, and what is left of that ratio goes
+    // around the tremolo
+    if (const pugi::xml_node held = fTrem.child("tuplet")) {
+        const Fraction left(held.attribute("num").as_int(2), 2 * std::max(1, held.attribute("numbase").as_int(1)));
+        if ((left > Fraction(0)) && (left != Fraction(1))) {
+            Tuplet *around = new Tuplet();
+            around->SetNum(left.GetNumerator());
+            around->SetNumbase(left.GetDenominator());
+            around->SetNumVisible(BOOLEAN_false);
+            around->SetBracketVisible(BOOLEAN_false);
+            parent->AddChild(around);
+            parent = around;
+        }
+    }
+    while (pugi::xml_node held = fTrem.child("tuplet")) {
+        while (pugi::xml_node note = held.first_child()) fTrem.insert_move_before(note, held);
+        fTrem.remove_child(held);
+    }
+
     parent->AddChild(vrvFTrem);
     this->ReadUnsupportedAttr(fTrem, vrvFTrem);
     return this->ReadLayerChildren(vrvFTrem, fTrem, vrvFTrem);
@@ -7612,6 +7632,12 @@ bool MEIInput::ReadTuplet(Object *parent, pugi::xml_node tuplet)
     vrvTuplet->ReadDurationRatio(tuplet);
     vrvTuplet->ReadNumberPlacement(tuplet);
     vrvTuplet->ReadTupletVis(tuplet);
+
+    // (such a copy's triplet of two-note tremolos is 6 in the time of 2: the half is the tremolos' own, MuseNote RC490)
+    if (vrvTuplet->HasNum() && vrvTuplet->HasNumbase() && (vrvTuplet->GetNum() / 2 >= vrvTuplet->GetNumbase())
+        && ((vrvTuplet->GetNum() % 2) == 0) && tuplet.child("fTrem") && !tuplet.select_node("*[not(self::fTrem)]")) {
+        vrvTuplet->SetNum(vrvTuplet->GetNum() / 2);
+    }
 
     parent->AddChild(vrvTuplet);
     this->ReadUnsupportedAttr(tuplet, vrvTuplet);

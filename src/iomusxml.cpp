@@ -982,6 +982,16 @@ namespace {
         return pugi::xml_node();
     }
 
+    // How long [value] is with its dots, each half of the one before, as DurationInterface counts them (2 to the power
+    // of a file's own dots was made an int, which many dots do not fit: MuseNote RC490)
+    Fraction WithDots(data_DURATION value, int dots)
+    {
+        const Fraction plain(value);
+        Fraction last = plain;
+        for (; (dots > 0) && (last != 0); --dots) last = last / 2;
+        return plain * 2 - last;
+    }
+
     // Whether a beat starts on [rest] or in it ([beat]: how long one is, in the file's divisions)
     bool HoldsBeat(const pugi::xml_node &rest, int beat)
     {
@@ -4335,8 +4345,7 @@ void MusicXmlInput::ReadMusicXmlNote(
                 // tuplets open around it, does not play its ticks, it is written again after the import
                 if (!node.child("time-modification") && (duration > 0) && (m_ppq > 0)) {
                     const Fraction scale = this->OpenTupletRatio(layer);
-                    const Fraction written = Fraction(ConvertTypeToDur(typeStr))
-                        * Fraction((1 << (dots + 1)) - 1, 1 << dots);
+                    const Fraction written = WithDots(ConvertTypeToDur(typeStr), dots);
                     if (written != Fraction(duration, 4 * m_ppq) * scale) {
                         m_inexactGaps.push_back({ { space }, duration, m_ppq, scale });
                     }
@@ -6091,8 +6100,8 @@ void MusicXmlInput::ReadMusicXmlTupletStart(
     int num = tupletStart.select_node("tuplet-actual/tuplet-number").node().text().as_int();
     int numbase = tupletStart.select_node("tuplet-normal/tuplet-number").node().text().as_int();
     if ((num <= 0) || (numbase <= 0)) {
-        num = timedBy.select_node("time-modification/actual-notes").node().text().as_int();
-        numbase = timedBy.select_node("time-modification/normal-notes").node().text().as_int();
+        std::tie(num, numbase) = this->RatioOf(
+            timedBy, timedBy.select_node("notations[not(@print-object='no')]/ornaments/tremolo[@type='start']"));
         if (!timedBy) {
             num = 1;
             numbase = 1;
@@ -7586,7 +7595,7 @@ bool MusicXmlInput::ValueOfItsTicks(const pugi::xml_node &node, Layer *layer, co
         || node.select_node("notations/ornaments/tremolo[@type='start' or @type='stop']")) {
         return false;
     }
-    const Fraction written = Fraction(ConvertTypeToDur(typeStr)) * Fraction((1 << (dots + 1)) - 1, 1 << dots);
+    const Fraction written = WithDots(ConvertTypeToDur(typeStr), dots);
     const Fraction played(ticks, 4 * m_ppq);
     if (written == played) return false;
     for (int value = DURATION_long; value <= DURATION_2048; ++value) {
@@ -7646,17 +7655,36 @@ bool MusicXmlInput::FillsItsBarOtherwise(
     if ((steps <= 0) || (m_meterUnit <= 0)) return false;
     const Fraction played(ticks, 4 * m_ppq);
     if (played != Fraction(steps, m_meterUnit)) return false;
-    const Fraction written = Fraction(ConvertTypeToDur(typeStr)) * Fraction((1 << (dots + 1)) - 1, 1 << dots);
+    const Fraction written = WithDots(ConvertTypeToDur(typeStr), dots);
     return written != played;
+}
+
+std::pair<int, int> MusicXmlInput::RatioOf(const pugi::xml_node &node, bool inTremolo) const
+{
+    const pugi::xml_node timeModification = node.child("time-modification");
+    int num = timeModification.child("actual-notes").text().as_int();
+    int numbase = timeModification.child("normal-notes").text().as_int();
+    if (!inTremolo || (num <= 0) || (numbase <= 0) || (m_ppq <= 0)) return { num, numbase };
+    // A file that leaves the tremolo's half out says so: with its ratio the note's ticks make half its written value
+    const int dots = static_cast<int>(node.select_nodes("dot").size());
+    const Fraction written = WithDots(ConvertTypeToDur(node.child("type").text().as_string()), dots);
+    const Fraction played = Fraction(node.child("duration").text().as_int(), 4 * m_ppq) * Fraction(num, numbase);
+    if (played < written * Fraction(3, 4)) return { num, numbase };
+    ((num % 2) == 0) ? num /= 2 : numbase *= 2;
+    return { num, numbase };
 }
 
 void MusicXmlInput::KeepUnbracketedRatio(const pugi::xml_node &node, Layer *layer, LayerElement *element)
 {
     if (!element || node.child("grace")) return;
-    const pugi::xml_node timeModification = node.child("time-modification");
-    if (!timeModification) return;
-    const int num = timeModification.child("actual-notes").text().as_int();
-    const int numbase = timeModification.child("normal-notes").text().as_int();
+    // (a two-note tremolo holds its notes alone: what they are timed by besides goes around it, once)
+    const std::vector<LayerElement *> &stack = m_elementStackMap.at(layer);
+    const auto fTrem = std::find_if(stack.begin(), stack.end(), [](LayerElement *open) { return open->Is(FTREM); });
+    if (fTrem != stack.end()) {
+        element = *fTrem;
+        if (!m_unbracketedRatios.empty() && (m_unbracketedRatios.back().m_element == element)) return;
+    }
+    const auto [num, numbase] = this->RatioOf(node, fTrem != stack.end());
     if ((num <= 0) || (numbase <= 0)) return;
     if (!this->IsInStack(TUPLET, layer)) {
         if (num != numbase) m_unbracketedRatios.push_back({ element, num, numbase });
