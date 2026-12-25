@@ -133,8 +133,8 @@ FunctorCode AdjustArpegFunctor::VisitArpeg(Arpeg *arpeg)
     // Nothing to do
     if (!topNote || !bottomNote) return FUNCTOR_CONTINUE;
 
-    // We should have call DrawArpeg before
-    assert(arpeg->GetCurrentFloatingPositioner());
+    // One that is not drawn, on a staff that is not shown, has no place to keep clear (MuseNote RC625)
+    if (!arpeg->GetCurrentFloatingPositioner()) return FUNCTOR_CONTINUE;
 
     Staff *topStaff = topNote->GetAncestorStaff();
     Staff *bottomStaff = bottomNote->GetAncestorStaff();
