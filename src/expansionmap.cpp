@@ -1474,12 +1474,31 @@ namespace {
         return (count == measures.size());
     }
 
-    /** A score's parts, as the order of play is worked out from them: its section, its measures and the parts */
+    /**
+     * A score's parts, as the order of play is worked out from them: its section (none where it has several, or an
+     * ending beside it), its measures, the parts, and the measures its main sections begin with
+     */
     struct ScoreParts {
         Section *m_section = NULL;
         std::vector<PlayedMeasure> m_measures;
         play::Sections m_parts;
+        std::set<const Object *> m_mainStarts;
     };
+
+    /** The measures [score]'s main sections begin with: its own sections, and those once put into one (kMainSection) */
+    std::set<const Object *> MainStartsOf(Score *score)
+    {
+        std::set<const Object *> starts;
+        for (Object *object : score->FindAllDescendantsByType(SECTION)) {
+            const std::vector<std::string> tokens = order::TokensOf(vrv_cast<Section *>(object)->GetType());
+            if ((object->GetParent() != score)
+                && (std::find(tokens.begin(), tokens.end(), order::kMainSection) == tokens.end())) {
+                continue;
+            }
+            if (const Object *first = object->FindDescendantByType(MEASURE)) starts.insert(first);
+        }
+        return starts;
+    }
 
     /**
      * The parts of [score] that its order of play is worked out from (WriteOrderOfPlayFor), each with no element of
@@ -1494,20 +1513,19 @@ namespace {
             return {};
         }
 
-        // The score's own sections (a section inside another is part of it: an order is worked out through them)
-        int topSections = 0;
-        for (const Object *child : score->GetChildren()) {
-            if (child->Is(SECTION)) ++topSections;
+        // The score's own sections, and the endings beside them (a section inside another is part of it: an order is
+        // worked out through them). (A score of more than one, MEI's most common form, was given no order, and an
+        // ending beside the section was not seen: the repeats of such a score were never played. MuseNote RC529)
+        Section *section = NULL;
+        int mains = 0;
+        for (Object *child : score->GetChildren()) {
+            if (child->Is({ SECTION, ENDING })) ++mains;
+            if (child->Is(SECTION)) section = vrv_cast<Section *>(child);
         }
-        if (topSections > 1) {
-            if (says) LogWarning("An expansion cannot be generated with more than one section");
-            return {};
-        }
-
-        Section *section = vrv_cast<Section *>(score->FindDescendantByType(SECTION, 1));
         // A score with no section (nothing after its definition, or an ending that stands alone) has no order to work
         // out. (Only an assert said so: without it the null section was read)
         if (!section) return {};
+        if (mains > 1) section = NULL;
 
         // The order is worked out by the rule every format has (WriteOrderOfPlay), from the score as it stands: its
         // measures in score order, the endings they stand in, their repeat signs and the marks of a jump. (This worked
@@ -1515,8 +1533,9 @@ namespace {
         // an ending was played in every pass, a jump was not taken, and a score whose measures stood in endings or in
         // sections of the section played no repeat at all.)
         std::vector<PlayedMeasure> measures;
-        GatherMeasures(section, NULL, measures);
+        GatherMeasures(score, NULL, measures);
         if (measures.empty()) return {};
+        std::set<const Object *> mainStarts = MainStartsOf(score);
 
         // The parts: a new one where a container (a section, an ending) or a repeat starts, at a segno or a coda, and
         // after a part was closed by a repeat end, a jump or a fine. As the MusicXML reader parts its score.
@@ -1532,6 +1551,8 @@ namespace {
         }
         bool startsPart = true;
         bool startsRepeat = false;
+        // whether a repeat is open: from the score's beginning, and from a start to an end
+        bool isOpen = true;
         const size_t count = measures.size();
         // Where the music of each measure ends, measured where a segno or a coda may stand after it (MuseNote RC281),
         // in the durations the drawing reads: one not given is its scoreDef's or staffDef's @dur.default
@@ -1578,7 +1599,11 @@ namespace {
             }
             endedBefore = std::move(endsWith);
             const bool isNewContainer = (i == 0) || (measures[i - 1].m_parent != current.m_parent);
-            const bool isRepeatStart = startsRepeat || ExpansionMap::IsRepeatStart(measure);
+            // A main section that begins where no repeat is open begins one: an end in it with no start sign of its own
+            // goes back to it, not into the section before (a trio's first part, after the scherzo's repeats)
+            const bool isRepeatStart
+                = startsRepeat || ExpansionMap::IsRepeatStart(measure) || (!isOpen && mainStarts.contains(measure));
+            isOpen = isOpen || isRepeatStart;
             const bool afterListedEnd = (i > 0) && listedEnds.contains(measures[i - 1].m_measure);
             if (startsPart || isNewContainer || isRepeatStart || !marks.m_segno.empty() || !marks.m_coda.empty()
                 || listed.contains(measure) || afterListedEnd) {
@@ -1599,6 +1624,7 @@ namespace {
                 || ((i + 1 < count) && ExpansionMap::IsPreviousRepeatEnd(measures[i + 1].m_measure));
             startsPart = false;
             if (isRepeatEnd) {
+                isOpen = false;
                 // (in an ending the rule goes by the endings' numbers, not by this.) Twice, unless the reader knows
                 // of more: the score itself has no place for how often
                 const auto said = repeatTimes.find(measure);
@@ -1626,7 +1652,7 @@ namespace {
         }
         // Nothing to follow: the score is left as it stands
         if (!isOrdered) return {};
-        return { section, std::move(measures), std::move(parts) };
+        return { section, std::move(measures), std::move(parts), std::move(mainStarts) };
     }
 
 } // namespace
@@ -1640,8 +1666,16 @@ void ExpansionMap::GenerateExpansionFor(Score *score)
 void WriteOrderOfPlayFor(Score *score, const std::map<const Measure *, int> &repeatTimes,
     const std::vector<std::pair<const Measure *, const Measure *>> &playlist)
 {
-    auto [section, measures, parts] = PartsOf(score, repeatTimes, playlist, true);
+    auto [section, measures, parts, mainStarts] = PartsOf(score, repeatTimes, playlist, true);
     if (parts.empty()) return;
+
+    // MEI 5.1: an <expansion> stands in a section (not in a score), and names what that one holds
+    if (!section) {
+        section = new Section();
+        section->MoveChildrenFrom(score, -1, true);
+        score->ClearRelinquishedChildren();
+        score->AddChild(section);
+    }
 
     // Each part gets the element the order names: the ending or the section that holds just its measures, where
     // that is a child of the score's section; otherwise a new section there, with its measures and what stands
@@ -1693,6 +1727,17 @@ void WriteOrderOfPlayFor(Score *score, const std::map<const Measure *, int> &rep
             }
         }
         info.m_target = target;
+    }
+    // Several main sections say so still, now that they stand in one: the order may be worked out again from the score
+    // written out here (an edit of its repeats takes the written one out)
+    if (mainStarts.size() > 1) {
+        for (auto &[info, partMeasures] : parts) {
+            SystemElement *target = vrv_cast<SystemElement *>(info.m_target);
+            if (!mainStarts.contains(partMeasures.front())) continue;
+            const std::vector<std::string> tokens = order::TokensOf(target->GetType());
+            if (std::find(tokens.begin(), tokens.end(), order::kMainSection) != tokens.end()) continue;
+            target->SetType(tokens.empty() ? order::kMainSection : target->GetType() + " " + order::kMainSection);
+        }
     }
 
     xsdAnyURI_List order;

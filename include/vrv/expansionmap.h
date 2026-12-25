@@ -243,7 +243,9 @@ xsdAnyURI_List WriteOrderOfPlay(play::Sections &sections);
 /**
  * Writes the order of play of [score] into it, from the score as it stands: its measures in score order through
  * sections and endings, their repeat signs, and the marks of a jump (WriteOrderOfPlay is asked). Nothing is written
- * for a score with no repeat end, no ending and no jump. [repeatTimes] says how often the repeat that ends at a
+ * for a score with no repeat end, no ending and no jump. MEI has an <expansion> in a section, not in a score: a score's
+ * several main sections, or its section and the endings beside it, go into a new one with it, as MEI's Guidelines show
+ * it (2.1.2.2, Listing 16. MuseNote RC529). [repeatTimes] says how often the repeat that ends at a
  * measure is played, where a reader knows of more than twice. [playlist], where it is not empty, is the stretches of
  * the score (each from its first measure to its last) in the order they are played, a stretch as often as it is
  * listed (the parts of an ABC tune): the order is then each stretch's own, one after the other.
@@ -272,6 +274,8 @@ namespace order {
     std::string TimesToken(const std::list<int> &times);
     std::string RepeatToken(int times);
     inline const std::string kAfterJump = "after-jump";
+    /** What begins a main section of a score that has several, where they stand in one for the order's sake (RC529) */
+    inline const std::string kMainSection = "main-section";
     /** The tokens of an @type, in order */
     std::vector<std::string> TokensOf(const std::string &type);
     /** The times a token names, or none */
