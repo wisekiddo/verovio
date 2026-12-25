@@ -950,6 +950,8 @@ private:
     void UpgradeStaffTo_5_0(pugi::xml_node staff);
     void UpgradeLayerElementTo_5_0(pugi::xml_node element);
     void UpgradeRendTo_5_0(pugi::xml_node element);
+    // of a score saved from an ABC tune before its reader gave a note under a clef with an 8 the octave that sounds
+    void UpgradeOctavesOfAbc(pugi::xml_node root);
     // to MEI 4.0.0
     void UpgradeBeatRptTo_4_0_0(pugi::xml_node beatRpt, BeatRpt *vrvBeatRpt);
     void UpgradeDurGesTo_4_0_0(pugi::xml_node element, DurationInterface *interface);

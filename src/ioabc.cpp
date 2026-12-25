@@ -3097,8 +3097,8 @@ namespace {
                     for (const abc::Head &head : event.m_heads) {
                         Note *note = new Note();
                         note->SetPname(note->AttPitch::StrToPitchname(std::string(1, head.m_step)));
-                        note->SetOct(head.m_oct);
-                        if (octaveShift) note->SetOctGes(std::clamp(head.m_oct + octaveShift, 0, 9));
+                        // (what sounds: the clef's @dis moves the note back to where its letter has it, MuseNote RC496)
+                        note->SetOct(std::clamp(head.m_oct + octaveShift, 0, 9));
                         if ((head.m_accid != abc::kNoAccid) && (piece == 0)) {
                             Accid *accid = new Accid();
                             accid->SetAccid(WrittenAccid(head.m_accid));

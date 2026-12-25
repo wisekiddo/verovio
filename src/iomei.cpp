@@ -4177,6 +4177,9 @@ bool MEIInput::ReadDoc(pugi::xml_node root)
             m_doc->m_header.reset();
             // copy the complete header into the master document
             m_doc->m_header.append_copy(current);
+            if (current.select_node(".//application/p[text()='Transcoded from abc music']")) {
+                this->UpgradeOctavesOfAbc(root);
+            }
         }
     }
 
@@ -9006,6 +9009,43 @@ void MEIInput::UpgradeDurGesTo_4_0_0(pugi::xml_node element, DurationInterface *
             }
         }
         element.remove_attribute("dur.ges");
+    }
+}
+
+void MEIInput::UpgradeOctavesOfAbc(pugi::xml_node root)
+{
+    // The octaves the clef in force moves its notes by: each staff's as the bar starts, and the layer's being read
+    std::map<std::string, int> atBar, atEnd;
+    std::string staffN;
+    int octaves = 0;
+    const auto octavesOf = [](pugi::xml_node node, const char *dis, const char *place) {
+        const int count = node.attribute(dis).as_int() / 7;
+        return (std::string(node.attribute(place).as_string()) == "below") ? -count : count;
+    };
+
+    pugi::xpath_node_set nodes = root.select_nodes("//staffDef | //staff | //layer | //clef | //note[@oct.ges]");
+    nodes.sort();
+    for (const pugi::xpath_node &found : nodes) {
+        pugi::xml_node node = found.node();
+        const std::string name = node.name();
+        if ((name == "staffDef") || (name == "staff")) {
+            staffN = node.attribute("n").as_string();
+            if (node.attribute("clef.shape")) atEnd[staffN] = octavesOf(node, "clef.dis", "clef.dis.place");
+            atBar[staffN] = atEnd[staffN];
+        }
+        else if (name == "layer") {
+            octaves = atBar[staffN];
+        }
+        else if (name == "clef") {
+            // (one that is another layer's, by its @sameas, says nothing itself)
+            if (!node.attribute("sameas")) atEnd[staffN] = octavesOf(node, "dis", "dis.place");
+            octaves = atEnd[staffN];
+        }
+        else if (octaves) {
+            // (@oct is where the note stands, also of one moved since in an editor that knows no @oct.ges)
+            node.attribute("oct").set_value(std::clamp(node.attribute("oct").as_int() + octaves, 0, 9));
+            node.remove_attribute("oct.ges");
+        }
     }
 }
 
