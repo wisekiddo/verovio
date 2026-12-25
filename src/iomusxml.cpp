@@ -1117,6 +1117,27 @@ namespace {
         return (onset + beat - 1) / beat * beat < onset + rest.child("duration").text().as_int();
     }
 
+    // Whether [direction] stands in the bar it is written in also when its <offset> is a time (MuseNote RC646)
+    bool StaysInItsBar(const pugi::xml_node &direction)
+    {
+        int64_t time = 0;
+        int64_t end = 0;
+        int64_t place = 0;
+        for (const pugi::xml_node &child : direction.parent()) {
+            if (child == direction) place = time + direction.child("offset").text().as_int();
+            const std::string name = child.name();
+            const int duration = child.child("duration").text().as_int();
+            if (name == "backup") {
+                time -= duration;
+            }
+            else if ((name == "forward") || ((name == "note") && !child.child("chord"))) {
+                time += duration;
+            }
+            end = std::max(end, time);
+        }
+        return (place >= 0) && (place <= end);
+    }
+
     // The last note of the beam that begins on [note]: none where none begins there, or where it holds no other note.
     // The one place that says where a beam begins and where it ends (an end was looked for in five places, each in its
     // own way: MuseNote RC321). The reader comes to each note once, in order: [beamed] holds the notes that the beams
@@ -1909,6 +1930,9 @@ bool MusicXmlInput::ReadMusicXml(pugi::xml_node root)
     m_isBeamMarkSetting = IsDoletForSibeliusBefore4(root);
 
     m_isCueSmall = IsMuseScoreBefore3_5(root);
+
+    m_isOffsetTime
+        = !!root.select_node("/score-partwise/identification/encoding/software[starts-with(., 'MuseScore ')]");
 
     // initialize accidentals map
     this->ResetAccidentals();
@@ -6121,7 +6145,12 @@ int MusicXmlInput::PlaceOf(const pugi::xml_node node) const
     // musical location is always within the current measure, even at the end of a measure")
     const pugi::xml_node direction = isSound ? node.parent() : node;
     const pugi::xml_node offset = this->IsElement(direction, "direction") ? direction.child("offset") : pugi::xml_node();
-    const bool moves = offset && this->HasAttributeWithValue(offset, "sound", "yes");
+    // (MuseScore writes a mark that stands between two notes at the one before, with the time between them as an offset
+    // that says nothing of the sound, and it reads any file's so. Its tempos and dynamics played from the note before.
+    // Its marks stand in the bar they are written in: one that leads out of it, its first versions wrote some, is no
+    // time: MuseNote RC646)
+    const bool isTime = offset && m_isOffsetTime && !offset.attribute("sound") && StaysInItsBar(direction);
+    const bool moves = offset && (isTime || this->HasAttributeWithValue(offset, "sound", "yes"));
     return m_durTotal + (moves ? offset.text().as_int() : 0);
 }
 

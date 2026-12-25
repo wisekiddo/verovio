@@ -921,6 +921,8 @@ private:
     bool m_slash = false;
     /* Whether a beam mark is its note's own Sibelius setting in this file (Dolet for Sibelius before 4) */
     bool m_isBeamMarkSetting = false;
+    /* Whether a direction's <offset> is a time in this file, also where it does not say that it sounds (MuseScore) */
+    bool m_isOffsetTime = false;
     /* Whether <cue/> is a small chord's in this file, one that plays too (MuseScore before 3.5) */
     bool m_isCueSmall = false;
     /* The chord being read: whether <cue/> is its first note's, all its notes are cue notes, all are drawn small */
