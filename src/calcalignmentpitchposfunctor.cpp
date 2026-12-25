@@ -52,7 +52,6 @@ FunctorCode CalcAlignmentPitchPosFunctor::VisitLayerElement(LayerElement *layerE
     }
 
     if (layerElement->m_crossStaff && layerElement->m_crossLayer) {
-        layerElementY = layerElement->m_crossLayer->GetAtPos(layerElement->GetDrawingX());
         staffY = layerElement->m_crossStaff;
         layerY = layerElement->m_crossLayer;
     }

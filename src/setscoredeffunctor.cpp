@@ -9,6 +9,7 @@
 
 //----------------------------------------------------------------------------
 
+#include "alignfunctor.h"
 #include "doc.h"
 #include "layer.h"
 #include "ossia.h"
@@ -122,16 +123,43 @@ ScoreDefSetCurrentFunctor::ScoreDefSetCurrentFunctor(Doc *doc) : DocFunctor(doc)
     m_hasOssia = false;
 }
 
+namespace {
+    // The time of [clef] in its measure: what its layer holds before it
+    Fraction TimeOf(const Clef *clef, const StaffDef *staffDef)
+    {
+        AlignMeterParams params;
+        params.meterSig = staffDef->GetCurrentMeterSig();
+        Fraction time;
+        for (const Object *object : vrv_cast<const Layer *>(clef->GetFirstAncestor(LAYER))->GetList()) {
+            if (object == clef) break;
+            // (the list holds the words of the verses too; a chord's notes and a tabGrp's are timed by it)
+            if (!object->IsLayerElement() || object->GetFirstAncestor(CHORD) || object->GetFirstAncestor(TABGRP))
+                continue;
+            const LayerElement *element = vrv_cast<const LayerElement *>(object);
+            time = time + element->GetAlignmentDuration(params) + element->GetSameAsContentAlignmentDuration(params);
+        }
+        return time;
+    }
+
+    // Whether the staff goes on with [clef], and not with [last], its last clef change read before it in the measure:
+    // by their times, as the change is written in any of the layers (the last layer's was taken: MuseNote RC552)
+    bool IsLastInTime(const Clef *clef, const Clef *last, const StaffDef *staffDef)
+    {
+        return !last || (last->GetFirstAncestor(LAYER) == clef->GetFirstAncestor(LAYER))
+            || (TimeOf(clef, staffDef) >= TimeOf(last, staffDef));
+    }
+} // namespace
+
 FunctorCode ScoreDefSetCurrentFunctor::VisitClef(Clef *clef)
 {
-    LayerElement *elementOrLink = clef->ThisOrSameasLink();
-    if (!elementOrLink || !elementOrLink->Is(CLEF)) return FUNCTOR_CONTINUE;
-    clef = vrv_cast<Clef *>(elementOrLink);
-    if (clef->IsScoreDefElement()) {
+    // (a layer's @sameas of a clef is not drawn, and says nothing that the clef itself does not)
+    if (clef->IsScoreDefElement() || clef->HasSameas()) {
         return FUNCTOR_CONTINUE;
     }
     assert(m_currentStaffDef);
     const int n = clef->m_crossStaff ? clef->m_crossStaff->GetN() : m_currentStaffDef->GetN();
+    if (!IsLastInTime(clef, m_lastClefs[n], m_currentStaffDef)) return FUNCTOR_CONTINUE;
+    m_lastClefs[n] = clef;
     StaffDef *upcomingStaffDef = m_upcomingScoreDef.GetStaffDef(n);
     assert(upcomingStaffDef);
     upcomingStaffDef->SetCurrentClef(clef);
@@ -160,6 +188,8 @@ FunctorCode ScoreDefSetCurrentFunctor::VisitLayer(Layer *layer)
 
 FunctorCode ScoreDefSetCurrentFunctor::VisitMeasure(Measure *measure)
 {
+    m_lastClefs.clear();
+
     // If we have a restart scoreDef before, for redrawing of everything on the measure
     if (m_restart) {
         m_upcomingScoreDef.SetRedrawFlags(StaffDefRedrawFlags::REDRAW_ALL);
@@ -677,12 +707,12 @@ ScoreDefSetOssiaFunctor::ScoreDefSetOssiaFunctor(Doc *doc) : DocFunctor(doc)
 
 FunctorCode ScoreDefSetOssiaFunctor::VisitClef(Clef *clef)
 {
-    LayerElement *elementOrLink = clef->ThisOrSameasLink();
-    if (!elementOrLink || !elementOrLink->Is(CLEF)) return FUNCTOR_CONTINUE;
-    clef = vrv_cast<Clef *>(elementOrLink);
-    if (clef->IsScoreDefElement()) {
+    // (a layer's @sameas of a clef is not drawn, and says nothing that the clef itself does not)
+    if (clef->IsScoreDefElement() || clef->HasSameas()) {
         return FUNCTOR_CONTINUE;
     }
+    if (!IsLastInTime(clef, m_lastClef, m_currentStaffDef)) return FUNCTOR_CONTINUE;
+    m_lastClef = clef;
     // Set the clef to the upcoming ossia - stored in VisitStaffEnd
     m_upcomingStaffDef.SetCurrentClef(clef);
 
@@ -768,6 +798,7 @@ FunctorCode ScoreDefSetOssiaFunctor::VisitStaff(Staff *staff)
         m_currentStaffDef->SetN(staff->GetN());
     }
     m_upcomingStaffDef = *m_currentStaffDef;
+    m_lastClef = NULL;
 
     // Takes ownership of the staffDef (add it to the drawing staffGrp)
     currentOssia->m_ossia->AddDrawingStaffDef(m_currentStaffDef);

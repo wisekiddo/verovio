@@ -158,11 +158,7 @@ int PitchInterface::CalcLoc(
             return note->GetLoc();
         }
         else if (note->HasPname() && (note->HasOct() || note->HasOctDefault())) {
-            int offset = layer->GetClefLocOffset(crossStaffElement);
-            const Layer *parentLayer = vrv_cast<const Layer *>(layerElement->GetFirstAncestor(LAYER));
-            if (parentLayer != layer) {
-                offset = parentLayer->GetCrossStaffClefLocOffset(layerElement, offset);
-            }
+            const int offset = layer->GetClefLocOffset(crossStaffElement);
             const data_OCTAVE oct = (note->HasOct()) ? note->GetOct() : note->GetOctDefault();
             return PitchInterface::CalcLoc(note->GetPname(), oct, offset);
         }

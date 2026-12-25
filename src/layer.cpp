@@ -239,6 +239,31 @@ const Clef *Layer::GetClef(const LayerElement *test) const
         return this->GetCurrentClef();
     }
 
+    // Once the measure is aligned, the clef drawn last before it on the staff: a clef change is its staff's, for every
+    // voice. (The last one in the element's own layer is another where the change is written in one layer alone, or
+    // where the layer's @sameas of it stands at another time: MuseNote RC552)
+    const Alignment *alignment = test->GetAlignment();
+    const Object *staff = this->GetFirstAncestor(STAFF);
+    if (alignment && staff && !test->Is(CLEF)) {
+        const Clef *drawn = this->GetCurrentClef();
+        AttNIntegerComparison isStaff(ALIGNMENT_REFERENCE, vrv_cast<const Staff *>(staff)->GetN());
+        for (const Object *before : alignment->GetParent()->GetChildren()) {
+            if (before == alignment) break;
+            if (vrv_cast<const Alignment *>(before)->GetType() != ALIGNMENT_CLEF) continue;
+            const Object *reference = before->FindDescendantByComparison(&isStaff, 1);
+            if (!reference) continue;
+            const Clef *last = NULL;
+            for (const Object *child : reference->GetChildren()) {
+                const Clef *clef = vrv_cast<const Clef *>(child);
+                if (clef->HasSameas()) continue;
+                // (of two at one time, the layer's own)
+                if (!last || (last->GetFirstAncestor(LAYER) != this)) last = clef;
+            }
+            if (last) drawn = last;
+        }
+        return drawn;
+    }
+
     // make sure list is set
     this->ResetList();
     if (!test->Is(CLEF)) {
@@ -258,20 +283,6 @@ int Layer::GetClefLocOffset(const LayerElement *test) const
     const Clef *clef = this->GetClef(test);
     if (!clef) return 0;
     return clef->GetClefLocOffset();
-}
-
-int Layer::GetCrossStaffClefLocOffset(const LayerElement *element, int currentOffset) const
-{
-    if (element->m_crossStaff) {
-        this->ResetList();
-        if (!element->Is(CLEF)) {
-            const Clef *clef = vrv_cast<const Clef *>(GetListFirstBackward(element, CLEF));
-            if (clef && clef->m_crossStaff) {
-                return clef->GetClefLocOffset();
-            }
-        }
-    }
-    return currentOffset;
 }
 
 data_STEMDIRECTION Layer::GetDrawingStemDir(const LayerElement *element) const

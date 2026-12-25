@@ -171,6 +171,8 @@ private:
     StaffDef *m_currentStaffDef;
     // The upcoming scoreDef
     ScoreDef m_upcomingScoreDef;
+    // The last clef change in time of each staff in the current measure (MuseNote RC552)
+    std::map<int, const Clef *> m_lastClefs;
     // The previous measure (for setting cautionary scoreDef)
     Measure *m_previousMeasure;
     // The current system (for setting the system scoreDef)
@@ -404,6 +406,8 @@ private:
     std::list<CurrentOssia> m_previousOssias;
     // The upcoming staffDef
     StaffDef m_upcomingStaffDef;
+    // The last clef change in time of the current ossia staff (MuseNote RC552)
+    const Clef *m_lastClef = NULL;
     // The current scoreDef
     ScoreDef *m_currentScoreDef;
     // The current staffDef
