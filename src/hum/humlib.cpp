@@ -26046,6 +26046,10 @@ bool HumdrumFileContent::analyzeKernAccidentals(const string& dataType) {
 	// and written past the end, or before the start, of a table.)
 	auto inTable = [&](int dia) { return (dia >= 0) && (dia < (int)concurrentstate.size()); };
 
+	// The **kern spines that this count was asked for: beside **mens spines
+	// those of the **kern have no place in its tables (MuseNote RC620).
+	auto isAsked = [&](HTp token) { return token->isKern() && (rtracks.at(token->getTrack()) >= 0); };
+
 	for (i=0; i<infile.getLineCount(); i++) {
 		if (!infile[i].hasSpines()) {
 			continue;
@@ -26053,7 +26057,7 @@ bool HumdrumFileContent::analyzeKernAccidentals(const string& dataType) {
 		if (infile[i].isInterpretation()) {
 			for (j=0; j<infile[i].getFieldCount(); j++) {
 				HTp token  = infile.token(i, j);
-				if (!token->isKern()) {
+				if (!isAsked(token)) {
 					continue;
 				}
 				if (token->compare(0, 3, "*k[") == 0) {
@@ -26069,7 +26073,7 @@ bool HumdrumFileContent::analyzeKernAccidentals(const string& dataType) {
 		} else if (infile[i].isBarline()) {
 			for (j=0; j<infile[i].getFieldCount(); j++) {
 				HTp token = infile.token(i, j);
-				if (!token->isKern()) {
+				if (!isAsked(token)) {
 					continue;
 				}
 				if (token->isInvisible()) {
@@ -26092,7 +26096,7 @@ bool HumdrumFileContent::analyzeKernAccidentals(const string& dataType) {
 
 		for (j=0; j<infile[i].getFieldCount(); j++) {
 			HTp token = infile.token(i, j);
-			if (!token->isKern()) {
+			if (!isAsked(token)) {
 				continue;
 			}
 			if (token->isNull()) {
