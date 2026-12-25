@@ -114,6 +114,13 @@ bool Harm::IsSupportedChild(ClassId classId)
     }
 }
 
+data_STAFFREL Harm::CalcDrawingPlace() const
+{
+    if (this->GetPlace() != STAFFREL_NONE) return this->GetPlace();
+    const Object *firstChild = this->GetFirst();
+    return (firstChild && firstChild->Is(FB)) ? STAFFREL_below : STAFFREL_above;
+}
+
 void Harm::TransposeNames(Transposer &transposer)
 {
     // ABC 2.1 (4.18): a chord symbol is "<note><accidental><type></bass>", its bass "any letter (A-G or a-g)", and

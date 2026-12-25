@@ -691,9 +691,9 @@ double SafeSqueezeRatio(System *system, Doc *doc)
 // W200, RC211): 0 when the system has no two harms to close
 double SafeHarmSqueezeRatio(System *system)
 {
-    // The harms of each row, a grp drawn on a staff, as AdjustHarmGrpsSpacingFunctor spaces them; a blank one draws
-    // nothing (MuseNote RC226)
-    std::map<std::pair<int, const StaffAlignment *>, std::vector<const FloatingPositioner *>> rows;
+    // The harms of each row, a grp drawn on one side of a staff, as AdjustHarmGrpsSpacingFunctor spaces them; a blank
+    // one draws nothing (MuseNote RC226, RC500)
+    std::map<std::tuple<int, data_STAFFREL, const StaffAlignment *>, std::vector<const FloatingPositioner *>> rows;
     ListOfObjects harms = system->FindAllDescendantsByType(HARM);
     for (Object *object : harms) {
         Harm *harm = vrv_cast<Harm *>(object);
@@ -702,7 +702,8 @@ double SafeHarmSqueezeRatio(System *system)
         system->m_systemAligner.FindAllPositionerPointingTo(&positioners, harm);
         for (const FloatingPositioner *positioner : positioners) {
             if (!positioner->HasContentBB() || (positioner->GetContentX2() <= positioner->GetContentX1())) continue;
-            rows[{ harm->GetDrawingGrpId(), positioner->GetAlignment() }].push_back(positioner);
+            rows[{ harm->GetDrawingGrpId(), positioner->GetDrawingPlace(), positioner->GetAlignment() }].push_back(
+                positioner);
         }
     }
     double safe = 0.0;

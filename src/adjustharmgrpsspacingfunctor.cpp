@@ -25,7 +25,7 @@ namespace vrv {
 
 AdjustHarmGrpsSpacingFunctor::AdjustHarmGrpsSpacingFunctor(Doc *doc) : DocFunctor(doc)
 {
-    m_currentGrp = 0;
+    m_currentRow = { 0, STAFFREL_NONE };
     m_previousHarmPositioner = NULL;
     m_previousHarmStart = NULL;
     m_previousMeasure = NULL;
@@ -34,25 +34,25 @@ AdjustHarmGrpsSpacingFunctor::AdjustHarmGrpsSpacingFunctor(Doc *doc) : DocFuncto
 
 FunctorCode AdjustHarmGrpsSpacingFunctor::VisitHarm(Harm *harm)
 {
-    int currentGrpId = harm->GetDrawingGrpId();
+    const std::pair<int, data_STAFFREL> row = { harm->GetDrawingGrpId(), harm->CalcDrawingPlace() };
 
     // No group ID, nothing to do - should probably never happen
-    if (currentGrpId == 0) {
+    if (row.first == 0) {
         return FUNCTOR_SIBLINGS;
     }
 
-    // We are filling the array of grp ids for the system
-    if (m_currentGrp == 0) {
-        // Look if we already have this grpId
-        if (std::find(m_grpIds.begin(), m_grpIds.end(), currentGrpId) == m_grpIds.end()) {
-            // if not, then just add to the list of grpIds for the system
-            m_grpIds.push_back(currentGrpId);
+    // We are filling the array of rows for the system
+    if (m_currentRow.first == 0) {
+        // Look if we already have this row
+        if (std::find(m_rows.begin(), m_rows.end(), row) == m_rows.end()) {
+            // if not, then just add to the list of rows for the system
+            m_rows.push_back(row);
         }
         // This is it for this pass
         return FUNCTOR_SIBLINGS;
     }
-    // We are processing harm for a grp Id which is not the current one, skip it
-    else if (currentGrpId != m_currentGrp) {
+    // We are processing harm for a row which is not the current one, skip it
+    else if (row != m_currentRow) {
         return FUNCTOR_SIBLINGS;
     }
 
@@ -225,7 +225,7 @@ FunctorCode AdjustHarmGrpsSpacingFunctor::VisitMeasureEnd(Measure *measure)
 
 FunctorCode AdjustHarmGrpsSpacingFunctor::VisitSystem(System *system)
 {
-    // reset it, but not the current grpId!
+    // reset it, but not the current row!
     m_currentSystem = system;
     m_overlappingHarm.clear();
     m_measureHarms.clear();
@@ -240,14 +240,14 @@ FunctorCode AdjustHarmGrpsSpacingFunctor::VisitSystem(System *system)
 
 FunctorCode AdjustHarmGrpsSpacingFunctor::VisitSystemEnd(System *system)
 {
-    // End of the first pass - loop over for each group id
-    if (m_currentGrp == 0) {
-        for (auto grpId : m_grpIds) {
-            m_currentGrp = grpId;
+    // End of the first pass - loop over for each row
+    if (m_currentRow.first == 0) {
+        for (const auto &row : m_rows) {
+            m_currentRow = row;
             system->Process(*this);
         }
         // Make sure we reset it for the next system
-        m_currentGrp = 0;
+        m_currentRow = { 0, STAFFREL_NONE };
         return FUNCTOR_CONTINUE;
     }
 

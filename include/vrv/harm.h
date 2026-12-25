@@ -68,6 +68,11 @@ public:
     bool IsSupportedChild(ClassId classId) override;
 
     /**
+     * The side of the staff the harm is drawn on: above by default, figured bass below
+     */
+    data_STAFFREL CalcDrawingPlace() const;
+
+    /**
      * Transpose the symbol's note names: its root, its bass, and those of a chord in brackets beside it. All its other
      * text stays as it is (MuseNote RC498, RC499)
      */

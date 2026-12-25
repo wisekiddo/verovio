@@ -282,13 +282,7 @@ FloatingPositioner::FloatingPositioner(FloatingObject *object, StaffAlignment *a
     else if (object->Is(HARM)) {
         Harm *harm = vrv_cast<Harm *>(object);
         assert(harm);
-        // harm above by default
-        m_place = (harm->GetPlace() != STAFFREL_NONE) ? harm->GetPlace() : STAFFREL_above;
-        // fb below by default
-        if (harm->GetPlace() == STAFFREL_NONE) {
-            Object *firstChild = harm->GetFirst();
-            if (firstChild && firstChild->Is(FB)) m_place = STAFFREL_below;
-        }
+        m_place = harm->CalcDrawingPlace();
     }
     else if (object->Is(MORDENT)) {
         Mordent *mordent = vrv_cast<Mordent *>(object);

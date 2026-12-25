@@ -55,10 +55,11 @@ private:
 public:
     //
 private:
-    // The grpIds of harms in the system
-    std::vector<int> m_grpIds;
-    // The current grp id (0 for the first pass)
-    int m_currentGrp;
+    // The rows of harms in the system, each a grpId on one side of the staff: a harm above it and one below never meet
+    // (MuseNote RC500)
+    std::vector<std::pair<int, data_STAFFREL>> m_rows;
+    // The current row (grpId 0 for the first pass)
+    std::pair<int, data_STAFFREL> m_currentRow;
     // The adjustment tuples (Alignment start|Alignment end|distance)
     ArrayOfAdjustmentTuples m_overlappingHarm;
     // The previous harm positioner (if any)
