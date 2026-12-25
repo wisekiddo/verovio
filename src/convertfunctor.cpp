@@ -218,6 +218,14 @@ FunctorCode ConvertToCastOffMensuralFunctor::VisitMeasure(Measure *measure)
 FunctorCode ConvertToCastOffMensuralFunctor::VisitObject(Object *object)
 {
     assert(object->GetParent());
+    // What stands in the system beside its measures goes with them, whatever it is: an editorial element or a text too.
+    // One that stayed was deleted with the old system, and the end of an editorial element, which was moved, asked for
+    // its start (MuseNote RC621)
+    if (object->GetParent()->Is(SYSTEM)) {
+        assert(m_targetSystem);
+        object->MoveItselfTo(m_targetSystem);
+        return FUNCTOR_CONTINUE;
+    }
     // We want to move only the children of the layer of any type (notes, editorial elements, etc)
     if (object->GetParent()->Is(LAYER)) {
         this->InitSegment(object);
@@ -713,6 +721,17 @@ FunctorCode ConvertToCmnFunctor::VisitNote(Note *note)
     }
 
     return FUNCTOR_SIBLINGS;
+}
+
+FunctorCode ConvertToCmnFunctor::VisitObject(Object *object)
+{
+    // (as when the system is moved for a cast-off: MuseNote RC621)
+    if (object->GetParent() && object->GetParent()->Is(SYSTEM)) {
+        assert(m_targetSystem);
+        object->MoveItselfTo(m_targetSystem);
+    }
+
+    return FUNCTOR_CONTINUE;
 }
 
 FunctorCode ConvertToCmnFunctor::VisitRest(Rest *rest)

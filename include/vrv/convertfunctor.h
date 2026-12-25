@@ -225,6 +225,7 @@ public:
     FunctorCode VisitMeasure(Measure *measure) override;
     FunctorCode VisitMeasureEnd(Measure *measure) override;
     FunctorCode VisitNote(Note *note) override;
+    FunctorCode VisitObject(Object *object) override;
     FunctorCode VisitRest(Rest *rest) override;
     FunctorCode VisitScoreDef(ScoreDef *scoreDef) override;
     FunctorCode VisitStaff(Staff *staff) override;
