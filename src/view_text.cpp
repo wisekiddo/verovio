@@ -160,8 +160,12 @@ void View::DrawHarmString(DeviceContext *dc, const std::u32string &str, TextDraw
     int toDcX = this->ToDeviceContextX(params.m_x);
     int toDcY = this->ToDeviceContextY(params.m_y);
 
+    // A major seventh's triangle is the music font's, where it has one: the text font has none (MuseNote RC510)
+    const std::u32string signs
+        = m_doc->GetResources().GetGlyph(SMUFL_E873_csymMajorSeventh) ? VRV_TEXT_HARM U"\u25B3" : VRV_TEXT_HARM;
+
     size_t prevPos = 0, pos;
-    while ((pos = str.find_first_of(VRV_TEXT_HARM, prevPos)) != std::wstring::npos) {
+    while ((pos = str.find_first_of(signs, prevPos)) != std::wstring::npos) {
         // If pos is > than the previous, it is the substring to extract
         if (pos > prevPos) {
             std::u32string substr = str.substr(prevPos, pos - prevPos);
@@ -176,6 +180,7 @@ void View::DrawHarmString(DeviceContext *dc, const std::u32string &str, TextDraw
             // Then the accidental
             std::u32string accid = str.substr(pos, 1);
             std::u32string smuflAccid;
+            double ratio = m_doc->GetMusicToLyricFontSizeRatio();
             if (accid == U"\u266D" || accid == U"\uE260") { // MUSIC or SMUFL FLAT SIGN
                 smuflAccid.push_back(SMUFL_EA64_figbassFlat);
             }
@@ -191,12 +196,17 @@ void View::DrawHarmString(DeviceContext *dc, const std::u32string &str, TextDraw
             else if (accid == U"\uE263") { // SMUFL DOUBLE SHARP SIGN
                 smuflAccid.push_back(SMUFL_EA67_figbassDoubleSharp);
             }
+            else if (accid == U"\u25B3") { // WHITE UP-POINTING TRIANGLE
+                smuflAccid.push_back(SMUFL_E873_csymMajorSeventh);
+                // As tall as in the text version of the music font: in Bravura Text 714 thousandths of an em, here 476
+                ratio = 1.5;
+            }
             else {
                 smuflAccid += accid;
             }
 
             FontInfo vrvTxt;
-            vrvTxt.SetPointSize(dc->GetFont()->GetPointSize() * m_doc->GetMusicToLyricFontSizeRatio());
+            vrvTxt.SetPointSize(dc->GetFont()->GetPointSize() * ratio);
             vrvTxt.SetFaceName(m_doc->GetResources().GetCurrentFont());
             bool isFallbackNeeded = (m_doc->GetResources()).IsSmuflFallbackNeeded(smuflAccid);
             vrvTxt.SetSmuflWithFallback(isFallbackNeeded);

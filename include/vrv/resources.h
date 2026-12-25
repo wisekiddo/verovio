@@ -116,6 +116,11 @@ public:
     void SelectTextFont(data_FONTWEIGHT fontWeight, data_FONTSTYLE fontStyle) const;
     /** Returns the glyph (if exists) for the text font (bounding box and ASCII only) */
     const Glyph *GetTextGlyph(char32_t code) const;
+    /**
+     * The code by which the music font draws a character of a text that the text font lacks: of an accidental, SMuFL's
+     * sign for text where the font has it; 0 where the text font draws it, or neither does (MuseNote RC510)
+     */
+    char32_t GetMusicCodeInText(char32_t code) const;
     /** Returns true if the specified font is loaded and it contains the requested glyph */
     bool FontHasGlyphAvailable(const std::string &fontName, char32_t smuflCode) const;
     ///@}

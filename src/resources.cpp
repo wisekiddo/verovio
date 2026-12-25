@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <string>
 
@@ -304,6 +305,23 @@ const Glyph *Resources::GetTextGlyph(char32_t code) const
     }
 
     return &currentTable.at(code);
+}
+
+char32_t Resources::GetMusicCodeInText(char32_t code) const
+{
+    // SMuFL 1.4: U+ED60 to U+ED6F are "intended for mixing music symbols with text", with the metrics of a text font.
+    // The font's others (U+266D is drawn as U+E260) are placed for the staff, and hang below the line of a text
+    static const std::map<char32_t, char32_t> signsForText{ { UNICODE_FLAT, SMUFL_ED60_csymAccidentalFlat },
+        { UNICODE_NATURAL, SMUFL_ED61_csymAccidentalNatural }, { UNICODE_SHARP, SMUFL_ED62_csymAccidentalSharp },
+        { UNICODE_DOUBLE_SHARP, SMUFL_ED63_csymAccidentalDoubleSharp },
+        { UNICODE_DOUBLE_FLAT, SMUFL_ED64_csymAccidentalDoubleFlat } };
+
+    if (this->GetTextGlyph(code)) return 0;
+    const auto found = signsForText.find(code);
+    if ((found != signsForText.end()) && this->FontHasGlyphAvailable(m_currentFontName, found->second)) {
+        return found->second;
+    }
+    return this->GetGlyph(code) ? code : 0;
 }
 
 char32_t Resources::GetSmuflGlyphForUnicodeChar(const char32_t unicodeChar)

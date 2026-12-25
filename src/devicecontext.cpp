@@ -295,7 +295,7 @@ void DeviceContext::GetTextExtent(const std::u32string &string, TextExtend *exte
     for (char32_t c : string) {
         const Glyph *glyph = resources->GetTextGlyph(c);
         if (!glyph) {
-            glyph = resources->GetGlyph(c);
+            glyph = resources->GetGlyph(resources->GetMusicCodeInText(c));
         }
         // In neither font: a font of the reader's system draws it (MuseNote patch 328, RC481)
         if (!glyph) glyph = IsEastAsianWide(c) ? &emSquare : unknown;

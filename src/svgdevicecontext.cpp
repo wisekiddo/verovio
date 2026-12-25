@@ -1120,7 +1120,7 @@ void SvgDeviceContext::DrawTextAsTspan(const std::u32string &wtext, int x, int y
     // Characters missing in the text font are measured with the music font (DeviceContext::GetTextExtent), so they are
     // written with it as well, in a tspan of their own (MuseNote patch 327, RC479: upstream's 1c03afb06)
     if (font->GetSmuflFont() == SMUFL_NONE) {
-        const auto isMusic = [resources](char32_t c) { return !resources->GetTextGlyph(c) && resources->GetGlyph(c); };
+        const auto isMusic = [resources](char32_t c) { return (resources->GetMusicCodeInText(c) != 0); };
         const std::u32string::const_iterator musicBegin = std::find_if(wtext.begin(), wtext.end(), isMusic);
         if (musicBegin != wtext.end()) {
             const std::u32string::const_iterator musicEnd = std::find_if_not(musicBegin, wtext.end(), isMusic);
@@ -1129,7 +1129,9 @@ void SvgDeviceContext::DrawTextAsTspan(const std::u32string &wtext, int x, int y
                 x = VRV_UNSET;
                 y = VRV_UNSET;
             }
-            const std::u32string music(musicBegin, musicEnd);
+            std::u32string music(musicBegin, musicEnd);
+            std::transform(music.begin(), music.end(), music.begin(),
+                [resources](char32_t c) { return resources->GetMusicCodeInText(c); });
             FontInfo musicFont = *font;
             musicFont.SetFaceName(resources->GetCurrentFont());
             musicFont.SetSmuflWithFallback(resources->IsSmuflFallbackNeeded(music));
