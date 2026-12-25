@@ -199,19 +199,19 @@ void View::DrawTimeSpanningElement(DeviceContext *dc, Object *element, System *s
 
     // The start is given by the TimePointInterface
     LayerElement *start = dynamic_cast<LayerElement *>(interface->GetStart());
-    // The end is given either by the TimeSpanningInterface (end) or by the LinkingInterface (next)
+    // The end is given by the TimeSpanningInterface (end); for those that are drawn on to where their next begins, if
+    // they have none, by the LinkingInterface (next). (Any other mark is laid out by an end of its own, and a next can
+    // be anything, or begin nowhere: each ended the process, MuseNote RC627)
     LayerElement *end = NULL;
     if (interface->GetEnd()) {
         end = dynamic_cast<LayerElement *>(interface->GetEnd());
     }
-    else if (element->HasInterface(INTERFACE_LINKING)) {
+    else if (element->Is({ DIR, DYNAM, OCTAVE, PITCHINFLECTION })) {
         LinkingInterface *linkingInterface = element->GetLinkingInterface();
         assert(linkingInterface);
         if (linkingInterface->GetNextLink()) {
-            // The end link has to have a TimePointInterface, because we ensure it is a ControlElement
             TimePointInterface *nextInterface = linkingInterface->GetNextLink()->GetTimePointInterface();
-            assert(nextInterface);
-            end = nextInterface->GetStart();
+            if (nextInterface) end = nextInterface->GetStart();
         }
     }
 
@@ -881,7 +881,8 @@ void View::DrawOctave(
     }
 
     if ((spanningType == SPANNING_START_END) || (spanningType == SPANNING_END)) {
-        if (octave->HasEndid()) {
+        // (its @endid may name nothing, where it is drawn on to its next: MuseNote RC627)
+        if (octave->HasEndid() && octave->GetEnd()) {
             if (octave->GetEnd()->HasContentBB()) {
                 x2 += octave->GetEnd()->GetContentX2();
             }

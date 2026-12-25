@@ -462,7 +462,8 @@ int LayerElement::GetDrawingArticulationTopOrBottom(data_STAFFREL place, ArticTy
     for (const Object *child : artics) {
         artic = vrv_cast<const Artic *>(child);
         assert(artic);
-        if (artic->GetDrawingPlace() == place) break;
+        // (one that was not drawn stands nowhere: MuseNote RC627)
+        if ((artic->GetDrawingPlace() == place) && artic->HasSelfBB()) break;
         // otherwise reset it because we test on the pointer below
         artic = NULL;
     }

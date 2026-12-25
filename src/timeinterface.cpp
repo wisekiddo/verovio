@@ -27,6 +27,17 @@
 
 namespace vrv {
 
+// Where a mark begins or ends that names an element: at the element, or, of a group that has no time of its own (a
+// tremolo of two notes, a grace group), at its first or its last event; nowhere, if it holds none. (Such a mark was
+// drawn at the left of its bar, and some asked the group for its time, which ended the process: MuseNote RC627)
+static LayerElement *EventAt(LayerElement *element, bool isStart)
+{
+    if (!element->Is({ FTREM, GRACEGRP })) return element;
+    ClassIdsComparison isEvent({ CHORD, NOTE, REST, SPACE, TABGRP });
+    return dynamic_cast<LayerElement *>(
+        element->FindDescendantByComparison(&isEvent, UNLIMITED_DEPTH, isStart ? FORWARD : BACKWARD));
+}
+
 //----------------------------------------------------------------------------
 // TimePointInterface
 //----------------------------------------------------------------------------
@@ -90,8 +101,8 @@ bool TimePointInterface::SetStartOnly(LayerElement *element)
 {
     // LogDebug("%s - %s - %s", element->GetID().c_str(), m_startID.c_str(), m_endID.c_str() );
     if (!m_start && !m_startID.empty() && (element->GetID() == m_startID)) {
-        this->SetStart(element);
-        return true;
+        this->SetStart(EventAt(element, true));
+        return m_start;
     }
     return false;
 }
@@ -272,10 +283,10 @@ bool TimeSpanningInterface::SetStartAndEnd(LayerElement *element)
 {
     // LogDebug("%s - %s - %s", element->GetID().c_str(), m_startID.c_str(), m_endID.c_str() );
     if (!m_start && !m_startID.empty() && (element->GetID() == m_startID)) {
-        this->SetStart(element);
+        this->SetStart(EventAt(element, true));
     }
     else if (!m_end && !m_endID.empty() && (element->GetID() == m_endID)) {
-        this->SetEnd(element);
+        this->SetEnd(EventAt(element, false));
     }
     return (m_start && m_end);
 }

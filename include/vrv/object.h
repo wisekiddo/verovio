@@ -282,7 +282,12 @@ public:
     virtual void CloneReset();
 
     const std::string &GetID() const { return m_id; }
-    void SetID(const std::string &id) { m_id = id; }
+    // (an empty one is no id: it is a name of one character or more, xml:id. In the copy of a passage that is played
+    // again every reference that is not there led to the element without a name, MuseNote RC627)
+    void SetID(const std::string &id)
+    {
+        if (!id.empty()) m_id = id;
+    }
     void SwapID(Object *other);
     void ResetID();
 

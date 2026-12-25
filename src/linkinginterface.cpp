@@ -15,6 +15,7 @@
 
 #include "measure.h"
 #include "preparedatafunctor.h"
+#include "timeinterface.h"
 #include "vrv.h"
 
 namespace vrv {
@@ -118,6 +119,11 @@ FunctorCode LinkingInterface::InterfacePrepareStaffCurrentTimeSpanning(
 
     // Only target control events are supported
     if (!this->GetNextLink() || !this->GetNextLink()->IsControlElement()) {
+        return FUNCTOR_CONTINUE;
+    }
+    // (and of those the ones that begin somewhere: MuseNote RC627)
+    const TimePointInterface *nextInterface = this->GetNextLink()->GetTimePointInterface();
+    if (!nextInterface || !nextInterface->GetStart()) {
         return FUNCTOR_CONTINUE;
     }
 

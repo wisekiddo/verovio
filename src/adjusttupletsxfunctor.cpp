@@ -39,7 +39,10 @@ FunctorCode AdjustTupletsXFunctor::VisitTuplet(Tuplet *tuplet)
         return FUNCTOR_SIBLINGS;
     }
 
-    assert(tuplet->GetDrawingBracketPos() != STAFFREL_basic_NONE);
+    // Nor if it is not drawn, as one with a @sameas is not: its sides are told where it is drawn (MuseNote RC627)
+    if (tuplet->GetDrawingBracketPos() == STAFFREL_basic_NONE) {
+        return FUNCTOR_SIBLINGS;
+    }
 
     // Careful: this will not work if the tuplet has editorial markup (one child) and then notes + one beam
     Beam *beamParent = vrv_cast<Beam *>(tuplet->GetFirstAncestor(BEAM, MAX_BEAM_DEPTH));

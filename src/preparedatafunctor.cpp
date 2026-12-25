@@ -474,6 +474,33 @@ void PrepareLinkingFunctor::InsertSameasIDPair(const std::string &sameasID, Link
     m_sameasIDPairs.insert({ sameasID, interface });
 }
 
+// Whether one element can be the same as another; where it cannot, its link is one to nothing. What stands in a voice
+// is the same as something that does, and a note as a note. (The player took a bar for the note that named it, and
+// asked it for its length.) And nothing is the same as what leads back to it: the player goes on into what a link leads
+// to, if that has no link of its own, and into what that holds. (A sign that named its note was played for ever.)
+// MuseNote RC627
+static bool CanBeSameAs(const Object *owner, const Object *target)
+{
+    if (!owner->IsLayerElement()) return true;
+    if (!target->IsLayerElement() || (owner->Is(NOTE) && !target->Is(NOTE))) return false;
+
+    const auto linkOf = [](const Object *object) -> const Object * {
+        return object->HasInterface(INTERFACE_LINKING) ? object->GetLinkingInterface()->GetSameasLink() : NULL;
+    };
+    std::set<const Object *> seen;
+    std::vector<const Object *> toSee = { target };
+    while (!toSee.empty()) {
+        const Object *object = toSee.back();
+        toSee.pop_back();
+        if (object == owner) return false;
+        if (!seen.insert(object).second) continue;
+        for (const Object *child : object->GetChildren()) toSee.push_back(child);
+        const Object *link = linkOf(object);
+        if (link && !linkOf(link)) toSee.push_back(link);
+    }
+    return true;
+}
+
 FunctorCode PrepareLinkingFunctor::VisitObject(Object *object)
 {
     if (this->IsCollectingData() && object->HasInterface(INTERFACE_LINKING)) {
@@ -502,9 +529,9 @@ FunctorCode PrepareLinkingFunctor::VisitObject(Object *object)
     auto r2 = m_sameasIDPairs.equal_range(id);
     if (r2.first != m_sameasIDPairs.end()) {
         for (auto j = r2.first; j != r2.second; ++j) {
-            j->second->SetSameasLink(object);
-            // Issue a warning if classes of object and sameas do not match
             Object *owner = dynamic_cast<Object *>(j->second);
+            if (!owner || CanBeSameAs(owner, object)) j->second->SetSameasLink(object);
+            // Issue a warning if classes of object and sameas do not match
             if (owner && (owner->GetClassId() != object->GetClassId())) {
                 LogWarning("%s with @xml:id %s has @sameas to an element of class %s.", owner->GetClassName().c_str(),
                     owner->GetID().c_str(), object->GetClassName().c_str());
@@ -2294,8 +2321,27 @@ FunctorCode PrepareBeamSpanElementsFunctor::VisitBeamSpan(BeamSpan *beamSpan)
     Staff *staff = vrv_cast<Staff *>(beamSpan->GetStart()->GetFirstAncestor(STAFF));
     if (!layer || !staff) return FUNCTOR_SIBLINGS;
 
-    ArrayOfObjects beamedElements
-        = beamSpan->HasPlist() ? beamSpan->GetRefs() : this->GetBeamSpanElementList(beamSpan, layer, staff);
+    // It beams the events that a <beam> does, whatever its list names: a group's notes stand for the group (a <bTrem>,
+    // a <tuplet>), a chord or a tablature group for its notes, and what has no length is none of them. (A clef and a
+    // <bTrem> were asked for their length: MuseNote RC627)
+    ListOfObjects events;
+    ClassIdsComparison isEvent({ CHORD, NOTE, REST, SPACE, TABGRP });
+    for (Object *object :
+        beamSpan->HasPlist() ? beamSpan->GetRefs() : this->GetBeamSpanElementList(beamSpan, layer, staff)) {
+        if (isEvent(object)) {
+            events.push_back(object);
+        }
+        else {
+            object->FindAllDescendantsByComparison(&events, &isEvent, UNLIMITED_DEPTH, FORWARD, false);
+        }
+    }
+    ArrayOfObjects beamedElements;
+    std::set<Object *> beamed;
+    for (Object *event : events) {
+        if (Object *chord = event->GetFirstAncestor(CHORD)) event = chord;
+        if (Object *tabGrp = event->GetFirstAncestor(TABGRP)) event = tabGrp;
+        if (beamed.insert(event).second) beamedElements.push_back(event);
+    }
     // A note has one beam: one that stands in a <beam> has that, and a grace note among other notes is no part of
     // theirs, as in a <beam> (Beam::FilterList). One note left has none (MuseNote RC505)
     const auto isGrace = [](const Object *object) {
@@ -2388,7 +2434,7 @@ ArrayOfObjects PrepareBeamSpanElementsFunctor::GetBeamSpanElementList(
                     [](Object *object) { return object->Is(NOTE) && vrv_cast<Note *>(object)->IsChordTone(); }),
                 nextLayerObjects.end());
             // Handle only next measure for the time being
-            if (nextLayerObjects.back() == beamSpan->GetEnd()) {
+            if (!nextLayerObjects.empty() && (nextLayerObjects.back() == beamSpan->GetEnd())) {
                 beamSpanElements.insert(beamSpanElements.end(), nextLayerObjects.begin(), nextLayerObjects.end());
             }
         }

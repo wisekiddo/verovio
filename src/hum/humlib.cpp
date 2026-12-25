@@ -102097,6 +102097,42 @@ static void writeOrnamentSteps(HumdrumFile& outfile) {
 
 
 
+//////////////////////////////
+//
+// linkMarksToEvents -- A mark whose @startid or @endid names a tremolo of two
+//    notes or a grace group begins at its first or ends at its last event, as
+//    the engine draws and plays it: such a group has no time of its own.  (An
+//    octave line from a tremolo was left out, and a slur from one had its end
+//    alone.  MuseNote RC627)
+//
+
+static void linkMarksToEvents(xml_document& doc) {
+	map<string, xml_node> groups;
+	for (pugi::xpath_node found : doc.select_nodes("//fTrem[@xml:id] | //graceGrp[@xml:id]")) {
+		groups["#" + string(found.node().attribute("xml:id").value())] = found.node();
+	}
+	if (groups.empty()) {
+		return;
+	}
+	for (pugi::xpath_node found : doc.select_nodes("//@startid | //@endid")) {
+		xml_attribute id = found.attribute();
+		auto group = groups.find(id.value());
+		if (group == groups.end()) {
+			continue;
+		}
+		pugi::xpath_node_set events = group->second.select_nodes(".//*[self::note or self::chord or self::rest"
+				" or self::space or self::tabGrp][not(ancestor::chord or ancestor::tabGrp)][@xml:id]");
+		if (events.empty()) {
+			continue;
+		}
+		events.sort();
+		xml_node event = events[(strcmp(id.name(), "startid") == 0) ? 0 : events.size() - 1].node();
+		id = ("#" + string(event.attribute("xml:id").value())).c_str();
+	}
+}
+
+
+
 bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
 	// A work of several movements is as many texts in one stream, each
 	// after its "!!!!SEGMENT:" line, as humcat writes several files: each
@@ -102143,6 +102179,7 @@ bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
 		found.node().parent().remove_child(found.node());
 	}
 
+	linkMarksToEvents(doc);
 	linkMarksByBeat(doc);
 	buildIdLinkMap(doc);
 	prepareBeamSpans(doc);

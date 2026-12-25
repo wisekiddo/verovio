@@ -804,6 +804,9 @@ int BoundingBox::Intersects(
     assert(beamInterface);
     assert(beamInterface->HasCoords());
 
+    // (as for two boxes: what was not drawn has none, and is in the way of nothing. MuseNote RC627)
+    if ((type == SELF) ? !this->HasSelfBB() : !this->HasContentBB()) return 0;
+
     const Point beamLeft(
         beamInterface->m_beamElementCoords.front()->m_x, beamInterface->m_beamElementCoords.front()->m_yBeam);
     const Point beamRight(

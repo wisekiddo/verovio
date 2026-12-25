@@ -45,7 +45,10 @@ FunctorCode AdjustTupletsYFunctor::VisitTuplet(Tuplet *tuplet)
 
     Staff *staff = tuplet->GetAncestorStaff();
 
-    assert(tuplet->GetDrawingBracketPos() != STAFFREL_basic_NONE);
+    // Nor if it is not drawn (see AdjustTupletsXFunctor: MuseNote RC627)
+    if (tuplet->GetDrawingBracketPos() == STAFFREL_basic_NONE) {
+        return FUNCTOR_SIBLINGS;
+    }
 
     Staff *relevantStaff = tuplet->m_crossStaff ? tuplet->m_crossStaff : staff;
 
