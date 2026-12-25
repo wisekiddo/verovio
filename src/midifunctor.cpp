@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
 
 //----------------------------------------------------------------------------
 
@@ -48,14 +49,14 @@ namespace vrv {
 
 namespace {
 
-    // A time in MIDI ticks as the MIDI file's int holds it: past INT_MAX, INT_MAX, and below 0, or no number, 0.
-    // Made an int at each call, a time past 17,895,697 quarter notes (at 120 ticks) was undefined behaviour
-    // (MuseNote RC261)
+    // A time in MIDI ticks as the MIDI file's int holds it, the nearest tick: past INT_MAX, INT_MAX, and below 0, or no
+    // number, 0. Made an int at each call, a time past 17,895,697 quarter notes (at 120 ticks) was undefined behaviour
+    // (MuseNote RC261), and one a hair below its tick (a triplet's 279.99999999999994) was the tick before (RC513)
     int MidiTick(double ticks)
     {
         if (!(ticks > 0.0)) return 0;
         if (ticks >= double(INT_MAX)) return INT_MAX;
-        return int(ticks);
+        return int(std::lround(ticks));
     }
 
 } // namespace
@@ -725,15 +726,17 @@ FunctorCode GenerateMIDIFunctor::VisitBeatRpt(const BeatRpt *beatRpt)
     double beatLength = beatRpt->GetAlignmentDuration(params).ToDouble() * SCORE_TIME_UNIT;
     double startTime = m_totalTime + beatRpt->GetScoreTimeOnset().ToDouble();
     int tpq = m_midiFile->getTPQ();
+    const int startTick = MidiTick(startTime * tpq);
+    const int beatTick = MidiTick((startTime - beatLength) * tpq);
 
     // filter last beat and copy all notes
     smf::MidiEvent event;
     int eventCount = m_midiFile->getEventCount(m_midiTrack);
     for (int i = 0; i < eventCount; ++i) {
         event = m_midiFile->getEvent(m_midiTrack, i);
-        if (event.tick > startTime * tpq)
+        if (event.tick > startTick)
             break;
-        else if (event.tick >= (startTime - beatLength) * tpq) {
+        else if (event.tick >= beatTick) {
             if (((event[0] & 0xf0) == 0x80) || ((event[0] & 0xf0) == 0x90)) {
                 m_midiFile->addEvent(m_midiTrack, MidiTick(event.tick + beatLength * tpq), event);
             }
@@ -1040,7 +1043,7 @@ FunctorCode GenerateMIDIFunctor::VisitPedal(const Pedal *pedal)
             break;
         case pedalLog_DIR_bounce:
             m_midiFile->addController(m_midiTrack, MidiTick(startTime * tpq), m_midiChannel, controller, 0);
-            m_midiFile->addController(m_midiTrack, MidiTick(startTime * tpq + 0.1), m_midiChannel, controller, 127);
+            m_midiFile->addController(m_midiTrack, MidiTick(startTime * tpq), m_midiChannel, controller, 127);
             break;
         default: return FUNCTOR_CONTINUE;
     }
