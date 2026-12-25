@@ -73,6 +73,8 @@ MeterSig *MeterSigGrp::GetSimplifiedMeterSig() const
 {
     MeterSig *newMeterSig = NULL;
     const ListOfConstObjects &childList = this->GetList();
+    // (a group with no meter in it gives none: its first, or its next, was taken all the same. MuseNote RC615)
+    if (childList.empty()) return NULL;
     switch (this->GetFunc()) {
         // For alternating meterSig group alternate between children sequentially
         case meterSigGrpLog_FUNC_alternating: {
