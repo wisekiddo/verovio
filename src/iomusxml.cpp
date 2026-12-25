@@ -4476,7 +4476,10 @@ void MusicXmlInput::ReadMusicXmlNote(
     pugi::xml_node grace = node.child("grace");
 
     // duration string and dots
-    const std::string typeStr = node.child("type").text().as_string();
+    // (a grace note may leave its <type> out, and has no <duration> to tell it by: an eighth, as the ABC reader's are.
+    // It had no value, and its page showed a head with no stem: MuseNote RC571)
+    const std::string typeName = node.child("type").text().as_string();
+    const std::string typeStr = (grace && typeName.empty()) ? "eighth" : typeName;
     const int dots = (int)node.select_nodes("dot").size();
 
     // A place that no written values make, a hair from a step of this note's own, is that step: the file leaves out the
