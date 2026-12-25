@@ -24382,8 +24382,8 @@ void HumdrumInput::prepareBeamAndTupletGroups(
         }
     }
 
-    // adjust tupletgroups based on tuptop and tupbot changes
-    int correction = 0;
+    // Divide the groups in which the ratio changes. (Their numbers stay: they are made anew from the starts and ends
+    // below. Moved up on the way, a group's second change was not seen. MuseNote RC535)
     for (int i = 1; i < (int)tuptop.size(); ++i) {
         if ((tuptop[i] == 1) && (tupbot[i] == 1)) {
             continue;
@@ -24400,12 +24400,10 @@ void HumdrumInput::prepareBeamAndTupletGroups(
 
         if ((tuptop[i] != tuptop[i - 1]) || (tupbot[i] != tupbot[i - 1])) {
             if (tupletgroups.at(i) == tupletgroups.at(i - 1)) {
-                correction++;
                 tupletstartboolean[i] = true;
                 tupletendboolean[i - 1] = true;
             }
         }
-        tupletgroups.at(i) += correction;
     }
 
     for (int i = 0; i < (int)tuptop.size(); ++i) {
@@ -24475,7 +24473,7 @@ void HumdrumInput::prepareBeamAndTupletGroups(
         if (tgs.at(i).tupletstart) {
             tgs.at(i).tupletstart = ++tcounter;
         }
-        else if (tgs.at(i).tupletend) {
+        if (tgs.at(i).tupletend) {
             tgs.at(i).tupletend = tcounter;
         }
     }
