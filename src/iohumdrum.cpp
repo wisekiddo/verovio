@@ -727,7 +727,7 @@ bool HumdrumInput::convertHumdrum()
         if (m_infiles[i].hasGlobalFilters()) {
             filter.run(m_infiles[i]);
             if (filter.hasHumdrumText()) {
-                m_infiles[i].readString(filter.getHumdrumText());
+                m_infiles[i].readStringNoRhythm(filter.getHumdrumText());
             }
             else {
                 // should have auto updated itself in the filter.
@@ -744,19 +744,27 @@ bool HumdrumInput::convertHumdrum()
         }
     }
 
+    if (!leaveOutUnreadable()) return false;
+
     // Kernify files if they have no stafflike spine.
-    hum::Tool_kernify kernify;
     for (int i = 0; i < m_infiles.getCount(); ++i) {
         if (hasNoStaves(m_infiles[i])) {
+            // (one for each: it keeps the text of the movement before, and gave both to this one. MuseNote RC618)
+            hum::Tool_kernify kernify;
             kernify.run(m_infiles[i]);
             if (kernify.hasHumdrumText()) {
-                m_infiles[i].readString(kernify.getHumdrumText());
+                const std::string name = m_infiles[i].getFilename();
+                m_infiles[i].readStringNoRhythm(kernify.getHumdrumText());
+                m_infiles[i].setFilename(name);
             }
             else {
                 // should have auto updated itself in the kernify filter.
             }
         }
     }
+
+    // (what a tool made can be a text that cannot be read, too: MuseNote RC618)
+    if (!leaveOutUnreadable()) return false;
 
     hum::HumdrumFile &infile = m_infiles[0];
 
@@ -965,7 +973,10 @@ bool HumdrumInput::convertHumdrum()
 
     // m_meausreIndex not currently used but might be useful sometime.
     m_measureIndex = 0;
+    // (from the staff that begins first: one can be added later, and the bars before it were left out where it was the
+    // top one. MuseNote RC618)
     int line = staffstarts[0]->getLineIndex();
+    for (hum::HTp start : staffstarts) line = std::min(line, start->getLineIndex());
     while (line < infile.getLineCount() - 1 && (line >= 0)) {
         m_measureIndex++;
         status &= convertSystemMeasure(line);
@@ -7827,6 +7838,12 @@ void HumdrumInput::fillStaffInfo(hum::HTp staffstart, int staffnumber, int staff
         part = part->getNextToken();
     }
 
+    // (These are the staff's from its first bar on, and no change where its spine begins, which can be later: they were
+    // written there once more, with the same id. MuseNote RC618)
+    for (hum::HTp token : { cleftok, keysigtok, timetok, metertok }) {
+        if (token) token->setValue("auto", "ofHeader", 1);
+    }
+
     if (labeltok == NULL) {
         // try to infer the name of the part automatically
         if (icode) {
@@ -12294,10 +12311,10 @@ std::string HumdrumInput::removeRecipFromHarmContent(const std::string &input)
     // If the previous character before the first **harm
     // character is "[" then include it in the **harm data
     // (for an ambiguous harmonic label).
-    if ((harmpos > 0) && (harmpos <= (int)input.size())) {
-        if (input.at(harmpos) == '[') {
-            harmpos--;
-        }
+    // (The one looked at was the first, or, in a label without a letter, the one after the last: that refused the file.
+    // MuseNote RC618)
+    if ((harmpos > 0) && (input.at(harmpos - 1) == '[')) {
+        harmpos--;
     }
 
     output = input.substr(harmpos);
@@ -12342,7 +12359,7 @@ void HumdrumInput::setHarmContent(Rend *rend, hum::HTp token)
     // since the alternate harmony label is usually appended to primary
     // interpretation..
     bool brackets = false;
-    if ((input2.at(0) == '[') && (input2.back() == ']')) {
+    if (!input2.empty() && (input2.at(0) == '[') && (input2.back() == ']')) {
         input2 = input2.substr(1, input2.size() - 2);
         brackets = true;
     }
@@ -14303,7 +14320,7 @@ bool HumdrumInput::fillContentsOfLayer(int track, int startline, int endline, in
             if (!layerdata[i]->isClef()) {
                 continue;
             }
-            if (layerdata[i]->getDurationFromBarline() > 0) {
+            if ((layerdata[i]->getDurationFromBarline() > 0) && !layerdata[i]->getValueBool("auto", "ofHeader")) {
                 // only insert a clef change after the whole-note rest
                 // if the clef change is not really an initial clef.
                 insertClefElement(elements, pointers, layerdata[i], lastnote);
@@ -19607,6 +19624,24 @@ void HumdrumInput::addDirection(const std::string &text, const std::string &plac
 
 void HumdrumInput::processDynamics(hum::HTp token, int staffindex)
 {
+    // And on the null tokens after the main note, since there may be dynamics unattached to a note (for various often
+    // legitimate reasons). (It called itself for each of them: MuseNote RC618)
+    while (token && this->processDynamicsOfLine(token, staffindex)) {
+        do {
+            token = token->getNextToken();
+        } while (token && !token->isData());
+        if (token && !token->isNull()) return;
+    }
+}
+
+//////////////////////////////
+//
+// HumdrumInput::processDynamicsOfLine -- The dynamics on the line of [token]. False where those after it are read
+//   already.
+//
+
+bool HumdrumInput::processDynamicsOfLine(hum::HTp token, int staffindex)
+{
     addSforzandoToNote(token, staffindex);
 
     int &si = staffindex;
@@ -19614,7 +19649,7 @@ void HumdrumInput::processDynamics(hum::HTp token, int staffindex)
     std::vector<humaux::StaffStateVariables> &ss = m_staffstates;
     hum::HLp line = token->getLine();
     if (line == NULL) {
-        return;
+        return false;
     }
 
     int track = token->getTrack();
@@ -19706,7 +19741,7 @@ void HumdrumInput::processDynamics(hum::HTp token, int staffindex)
 
         std::string tok = *line->token(i);
         if (dyntok->getValueBool("auto", "DY", "processed")) {
-            return;
+            return false;
         }
         dyntok->setValue("auto", "DY", "processed", "true");
 
@@ -20046,24 +20081,7 @@ void HumdrumInput::processDynamics(hum::HTp token, int staffindex)
         }
     }
 
-    token = token->getNextToken();
-    if (token == NULL) {
-        return;
-    }
-    while (token && !token->isData()) {
-        token = token->getNextToken();
-    }
-    if (token == NULL) {
-        return;
-    }
-    if (!token->isNull()) {
-        return;
-    }
-    // re-run this function on null tokens after the main note since
-    // there may be dynamics unattached to a note (for various often
-    // legitimate reasons).  Maybe make this more efficient later, such as
-    // do a separate parse of dynamics data in a different loop.
-    processDynamics(token, si);
+    return true;
 }
 
 //////////////////////////////
@@ -22613,6 +22631,7 @@ void HumdrumInput::addSystemClefKeyTimeChange(int startline, int endline)
                 // not a notational spine for a staff
                 continue;
             }
+            if (token->getValueBool("auto", "ofHeader")) continue;
 
             if (hre.search(token, "^\\*M\\d+/\\d+")) {
                 timesigtok.at(staffindex) = token;

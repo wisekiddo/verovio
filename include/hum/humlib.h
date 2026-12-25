@@ -738,6 +738,9 @@ class HumRegex {
 		// .end()       == end of submatch list.
 		std::smatch m_matches;
 
+		// m_input: the text that was searched last, which m_matches points into (MuseNote patch 385, RC618).
+		std::string m_input;
+
 		// m_regexflags: store default settings for regex processing
 		// http://en.cppreference.com/w/cpp/regex/syntax_option_type
 		// http://en.cppreference.com/w/cpp/regex/basic_regex
@@ -5609,7 +5612,7 @@ class Options {
 
 	protected:
 		int     getRegIndex    (const std::string& optionName);
-		bool    isOption       (const std::string& aString, int& argp);
+		bool    isOption       (const std::string& aString);
 		int     storeOption    (int gargp, int& position, int& running);
 
 };

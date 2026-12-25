@@ -608,6 +608,7 @@ protected:
     void addStringNumbersForMeasure(int startline, int endline);
     void addFiguredBassForMeasure(int startline, int endline);
     void processDynamics(hum::HTp token, int staffindex);
+    bool processDynamicsOfLine(hum::HTp token, int staffindex);
     void processDirections(hum::HTp token, int staffindex);
     void processLinkedDirection(int index, hum::HTp token, int staffindex);
     void processGlobalDirections(hum::HTp token, int staffindex);

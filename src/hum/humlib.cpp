@@ -259,7 +259,7 @@ vector<int> Convert::harmToBase40(const string& harm, int keyroot, int keymode) 
 	// int degalt = 0;   // degree alteration
 
 	vector<char> chars(256, 0);
-	for (auto ch : cbase) {
+	for (unsigned char ch : cbase) { // (a sign that is not ASCII's was a place before the first: MuseNote RC618)
 		chars[ch]++;
 	}
 
@@ -19579,15 +19579,14 @@ void HumRegex::unsetGlobal(void) {
 //    input string.  Returns the character position + 1 of the first match if any found.
 //    Search results can be accessed with .getSubmatchCount() and .getSubmatch(index).
 //
-//    Warning: a temporary string cannot be used as input to the search function
-//    if you want to call getMatch() later.  If you do a memory leak will occur.
-//    If you have a temporary string, first save it to a variable which remains
-//    in scope while accesssing a match with getMatch().
+//    The text is kept, since the matches point into it: the caller's own can be gone, or say something else, when
+//    getMatch() is called.  ("extract -t" and "myank" read out of a text that was gone: MuseNote patch 385, RC618)
 //
 
 int HumRegex::search(const string& input, const string& exp) {
 	m_regex = regex(exp, m_regexflags);
-	bool result = regex_search(input, m_matches, m_regex, m_searchflags);
+	m_input = input;
+	bool result = regex_search(m_input, m_matches, m_regex, m_searchflags);
 	if (!result) {
 		return 0;
 	} else if (m_matches.size() < 1) {
@@ -19602,8 +19601,9 @@ int HumRegex::search(const string& input, const string& exp) {
 int HumRegex::search(const string& input, int startindex,
 		const string& exp) {
 	m_regex = regex(exp, m_regexflags);
-	auto startit = input.begin() + startindex;
-	auto endit   = input.end();
+	m_input = input;
+	auto startit = m_input.cbegin() + startindex;
+	auto endit   = m_input.cend();
 	bool result = regex_search(startit, endit, m_matches, m_regex, m_searchflags);
 	if (!result) {
 		return 0;
@@ -19631,7 +19631,8 @@ int HumRegex::search(string* input, int startindex, const string& exp) {
 int HumRegex::search(const string& input, const string& exp,
 		const string& options) {
 	m_regex = regex(exp, getTemporaryRegexFlags(options));
-	bool result = regex_search(input, m_matches, m_regex, getTemporarySearchFlags(options));
+	m_input = input;
+	bool result = regex_search(m_input, m_matches, m_regex, getTemporarySearchFlags(options));
 	if (!result) {
 		return 0;
 	} else if (m_matches.size() < 1) {
@@ -19645,8 +19646,9 @@ int HumRegex::search(const string& input, const string& exp,
 int HumRegex::search(const string& input, int startindex, const string& exp,
 		const string& options) {
 	m_regex = regex(exp, getTemporaryRegexFlags(options));
-	auto startit = input.begin() + startindex;
-	auto endit   = input.end();
+	m_input = input;
+	auto startit = m_input.cbegin() + startindex;
+	auto endit   = m_input.cend();
 	bool result = regex_search(startit, endit, m_matches, m_regex, getTemporarySearchFlags(options));
 	if (!result) {
 		return 0;
@@ -19944,11 +19946,11 @@ string& HumRegex::tr(string& input, const string& from, const string& to) {
 	}
 
 	for (int i=0; i<minmax; i++) {
-		trans[from[i]] = to[i];
+		trans[(unsigned char)from[i]] = to[i];
 	}
 
 	for (int i=0; i<(int)input.size(); i++) {
-		input[i] = trans[input[i]];
+		input[i] = trans[(unsigned char)input[i]];
 	}
 
 	return input;
@@ -20006,7 +20008,7 @@ bool HumRegex::split(vector<string>& entries, const string& buffer,
 	while (status) {
 		entries.push_back(getPrefix());
 		start += getMatchEndIndex(1);
-		status = search(buffer, start, newsep);
+		status = search(m_input, start, newsep); // (kept once, not for each piece: MuseNote RC618)
 	}
 	// add last token:
 	entries.push_back(buffer.substr(start));
@@ -23268,6 +23270,7 @@ void HumdrumFileBase::clear(void) {
 	m_filename.clear();
 	m_segmentlevel = 0;
 	m_analyses.clear();
+	m_parseError.clear(); // (it was held against the next text too: MuseNote RC618)
 }
 
 
@@ -23859,6 +23862,15 @@ HLp HumdrumFileBase::getLine(int index) {
 //
 
 bool HumdrumFileBase::analyzeTokens(void) {
+	// The lists that point at the tokens go with them, also when the analysis
+	// ends early (MuseNote patch 385, RC618)
+	m_trackstarts.clear();
+	m_trackends.clear();
+	addToTrackStarts(NULL);
+	m_strand1d.clear();
+	m_strand2d.clear();
+	m_strophes1d.clear();
+	m_strophes2d.clear();
 	for (int i=0; i<(int)m_lines.size(); i++) {
 		m_lines[i]->createTokensFromLine();
 	}
@@ -26828,12 +26840,9 @@ bool HumdrumFileContent::analyzeKernBeams(HTp spinestart,
 	// beamopens == list of beam openings for each track and elision level
 	// first dimension: elision level
 	// second dimension: track number
-	vector<vector<vector<HTp>>> beamopens;
-
-	beamopens.resize(4); // maximum of 4 elision levels
-	for (int i=0; i<(int)beamopens.size(); i++) {
-		beamopens[i].resize(8);  // maximum of 8 layers
-	}
+	// (as many of both as there are, not four levels of eight layers:
+	// MuseNote patch 385, RC618)
+	map<int, map<int, vector<HTp>>> beamopens;
 
 	// Openings that no beam goes on from to the next closing:
 	vector<HTp> unclosed;
@@ -26878,7 +26887,8 @@ bool HumdrumFileContent::analyzeKernBeams(HTp spinestart,
 					// given track.
 					// search for an open beam in another track:
 					bool found = false;
-					for (int itrack=0; itrack<(int)beamopens[elision].size(); itrack++) {
+					for (auto& layer : beamopens[elision]) {
+						int itrack = layer.first;
 						if ((beamopens[elision][itrack].size() > 0)
 								&& beamReaches(beamopens[elision][itrack].back(), token)) {
 							linkBeamEndpoints(beamopens[elision][itrack].back(), token);
@@ -26939,8 +26949,10 @@ bool HumdrumFileContent::analyzeKernBeams(HTp spinestart,
 	}
 
 	// Mark un-closed beam starts:
-	for (int i=0; i<(int)beamopens.size(); i++) {
-		for (int j=0; j<(int)beamopens[i].size(); j++) {
+	for (auto& level : beamopens) {
+		int i = level.first;
+		for (auto& layer : level.second) {
+			int j = layer.first;
 			unclosed.insert(unclosed.end(), beamopens[i][j].begin(), beamopens[i][j].end());
 		}
 	}
@@ -28013,12 +28025,9 @@ bool HumdrumFileContent::analyzeKernPhrasings(HTp spinestart,
 	// phraseopens == list of phrase openings for each track and elision level
 	// first dimension: elision level
 	// second dimension: track number
-	vector<vector<vector<HTp>>> phraseopens;
-
-	phraseopens.resize(4); // maximum of 4 elision levels
-	for (int i=0; i<(int)phraseopens.size(); i++) {
-		phraseopens[i].resize(8);  // maximum of 8 layers
-	}
+	// (as many of both as there are, not four levels of eight layers:
+	// MuseNote patch 385, RC618)
+	map<int, map<int, vector<HTp>>> phraseopens;
 
 	int opencount = 0;
 	int closecount = 0;
@@ -28055,7 +28064,8 @@ bool HumdrumFileContent::analyzeKernPhrasings(HTp spinestart,
 					// given track.
 					// search for an open phrase in another track:
 					bool found = false;
-					for (int itrack=0; itrack<(int)phraseopens[elision].size(); itrack++) {
+					for (auto& layer : phraseopens[elision]) {
+						int itrack = layer.first;
 						if (phraseopens[elision][itrack].size() > 0) {
 							linkPhraseEndpoints(phraseopens[elision][itrack].back(), token);
 							// remove phrase opening from buffer
@@ -28115,8 +28125,10 @@ bool HumdrumFileContent::analyzeKernPhrasings(HTp spinestart,
 	}
 
 	// Mark un-closed phrase starts:
-	for (int i=0; i<(int)phraseopens.size(); i++) {
-		for (int j=0; j<(int)phraseopens[i].size(); j++) {
+	for (auto& level : phraseopens) {
+		int i = level.first;
+		for (auto& layer : level.second) {
+			int j = layer.first;
 			for (int k=0; k<(int)phraseopens[i][j].size(); k++) {
 				phraseopens[i][j][k]->setValue("", "auto", "hangingPhrase", "true");
 				phraseopens[i][j][k]->setValue("", "auto", "phraseSide", "start");
@@ -29150,12 +29162,9 @@ bool HumdrumFileContent::analyzeKernSlurs(HTp spinestart,
 	// sluropens == list of slur openings for each track and elision level
 	// first dimension: elision level
 	// second dimension: track number
-	vector<vector<vector<HTp>>> sluropens;
-
-	sluropens.resize(4); // maximum of 4 elision levels
-	for (int i=0; i<(int)sluropens.size(); i++) {
-		sluropens[i].resize(8);  // maximum of 8 layers
-	}
+	// (as many of both as there are, not four levels of eight layers:
+	// MuseNote patch 385, RC618)
+	map<int, map<int, vector<HTp>>> sluropens;
 
 	int opencount = 0;
 	int closecount = 0;
@@ -29192,7 +29201,8 @@ bool HumdrumFileContent::analyzeKernSlurs(HTp spinestart,
 					// given track.
 					// search for an open slur in another track:
 					bool found = false;
-					for (int itrack=0; itrack<(int)sluropens[elision].size(); itrack++) {
+					for (auto& layer : sluropens[elision]) {
+						int itrack = layer.first;
 						if (sluropens[elision][itrack].size() > 0) {
 							linkSlurEndpoints(sluropens[elision][itrack].back(), token);
 							// remove slur opening from buffer
@@ -29252,8 +29262,10 @@ bool HumdrumFileContent::analyzeKernSlurs(HTp spinestart,
 	}
 
 	// Mark un-closed slur starts:
-	for (int i=0; i<(int)sluropens.size(); i++) {
-		for (int j=0; j<(int)sluropens[i].size(); j++) {
+	for (auto& level : sluropens) {
+		int i = level.first;
+		for (auto& layer : level.second) {
+			int j = layer.first;
 			for (int k=0; k<(int)sluropens[i][j].size(); k++) {
 				sluropens[i][j][k]->setValue("", "auto", "hangingSlur", "true");
 				sluropens[i][j][k]->setValue("", "auto", "slurSide", "start");
@@ -32208,28 +32220,29 @@ bool HumdrumFileStructure::analyzeRhythmOfFloatingSpine(
 	HumNum dursum = 0;
 	HumNum founddur = 0;
 	HTp token = spinestart;
-	int tcount = token->getNextTokenCount();
 
 	// Find a known durationFromStart for a line in the Humdrum file, then
 	// use that to calculate the starting duration of the floating spine.
-	if (token->getDurationFromStart().isNonNegative()) {
-		founddur = token->getLine()->getDurationFromStart();
+	// (0 is a known one too, and the search ends with the spine: MuseNote
+	// patch 385, RC618)
+	while (token && token->getDurationFromStart().isNegative()) {
+		if (token->getDuration().isPositive()) {
+			dursum += token->getDuration();
+		}
+		token = token->getNextToken(0);
+	}
+	if (token) {
+		founddur = token->getDurationFromStart();
 	} else {
-		tcount = token->getNextTokenCount();
-		while (tcount > 0) {
-			if (token->getDurationFromStart().isNonNegative()) {
-				founddur = token->getLine()->getDurationFromStart();
+		// Nothing beside it has a rhythm: it goes on where the music before
+		// it ended, or the score begins with it.
+		dursum = 0;
+		for (int i=spinestart->getLineIndex()-1; i>=0; i--) {
+			if (m_lines[i]->getDurationFromStart().isNonNegative()) {
+				founddur = m_lines[i]->getDurationFromStart();
 				break;
 			}
-			if (token->getDuration().isPositive()) {
-				dursum += token->getDuration();
-			}
-			token = token->getNextToken(0);
 		}
-	}
-
-	if (founddur.isZero()) {
-		return setParseError("Error cannot link floating spine to score.");
 	}
 
 	if (!assignDurationsToTrack(spinestart, founddur - dursum)) {
@@ -36728,7 +36741,9 @@ bool HumdrumToken::analyzeDuration(void) {
 	if (hasRhythm()) {
 		if (isData()) {
 			if (!isNull()) {
-				if (isKernLike()) {
+				// (hasRhythm() counts a "**recip" too, and it had no length:
+				// MuseNote patch 385, RC618)
+				if (isKernLike() || isDataType("**recip")) {
 					if (strchr(this->c_str(), 'q') != NULL) {
 						m_duration = 0;
 					} else {
@@ -55469,7 +55484,7 @@ void Options::xverify(int error_check, int suppress) {
 			m_error << "tcount: "     << tcount         << endl;
 			break;
 		}
-		if (isOption(m_argv[i], i)) {
+		if (isOption(m_argv[i])) {
 			oldi = i;
 			i = storeOption(i, position, running);
 			if (i != oldi) {
@@ -55477,11 +55492,13 @@ void Options::xverify(int error_check, int suppress) {
 				position = 0;
 			}
 		} else {
+			// (both this and "-" were passed over before they came here, and
+			// the word after them was taken, also where there is none:
+			// MuseNote patch 385, RC618)
 			if (m_argv[i].size() == 2 && m_argv[i][0] == getFlag() &&
-				m_argv[i][2] == getFlag() ) {
-					optionend = 1;
-				i++;
-				break;
+				m_argv[i][1] == getFlag() ) {
+				optionend = true;
+				m_arguments.insert(m_arguments.end(), m_argv.begin() + i + 1, m_argv.end());
 			} else {                          // this is an argument
 				m_arguments.push_back(m_argv[i]);
 				i++;
@@ -55551,14 +55568,12 @@ int Options::getRegIndex(const string& optionName) {
 //	aString is assumed to not be NULL.
 //
 
-bool Options::isOption(const string& aString, int& argp) {
+bool Options::isOption(const string& aString) {
 	if (aString[0] == getFlag()) {
 		if (aString[1] == '\0') {
-			argp++;
 			return false;
 		} else if (aString[1] == getFlag()) {
 			if (aString[2] == '\0') {
-				argp++;
 				return false;
 			} else {
 				return true;
@@ -55584,7 +55599,7 @@ bool Options::isOption(const string& aString, int& argp) {
 
 int Options::storeOption(int index, int& position, int& running) {
 	int optionForm;
-	char tempname[1024];
+	string tempname; // (it had place for 1,023 letters: MuseNote RC618)
 	char optionType = '\0';
 
 	if (running) {
@@ -55598,8 +55613,7 @@ int Options::storeOption(int index, int& position, int& running) {
 	switch (optionForm) {
 		case OPTION_FORM_CONTINUE:
 			position++;
-			tempname[0] = m_argv[index][position];
-			tempname[1] = '\0';
+			tempname = m_argv[index][position];
 			optionType = getType(tempname);
 			if (optionType != OPTION_BOOLEAN_TYPE) {
 				running = 0;
@@ -55608,8 +55622,7 @@ int Options::storeOption(int index, int& position, int& running) {
 			break;
 		case OPTION_FORM_SHORT:
 			position = 1;
-			tempname[0] = m_argv[index][position];
-			tempname[1] = '\0';
+			tempname = m_argv[index][position];
 			optionType = getType(tempname);
 			if (optionType != OPTION_BOOLEAN_TYPE) {
 				position++;
@@ -55619,10 +55632,9 @@ int Options::storeOption(int index, int& position, int& running) {
 			position = 2;
 			while (m_argv[index][position] != '=' &&
 					m_argv[index][position] != '\0') {
-				tempname[position-2] = m_argv[index][position];
+				tempname += m_argv[index][position];
 				position++;
 			}
-			tempname[position-2] = '\0';
 			optionType = getType(tempname);
 			if ((unsigned char)optionType == 0xff) {         // suppressed --options option
 				m_optionsArgQ = 1;
@@ -55652,12 +55664,9 @@ int Options::storeOption(int index, int& position, int& running) {
 		position = 0;
 	}
 
-	if (optionForm != OPTION_FORM_LONG && optionType == OPTION_BOOLEAN_TYPE &&
-			m_argv[index][position+1] != '\0') {
-		running = 1;
-	} else if (optionType == OPTION_BOOLEAN_TYPE &&
-			m_argv[index][position+1] == '\0') {
-		running = 0;
+	// (a long option is read to its end already)
+	if (optionType == OPTION_BOOLEAN_TYPE) {
+		running = (optionForm != OPTION_FORM_LONG) && (m_argv[index][position+1] != '\0');
 	}
 
 	if (index >= (int)m_argv.size()) {
@@ -59293,7 +59302,8 @@ string Tool_autoaccid::setVisualState(const string& input, bool state) {
 	bool hasFlat    = hre.search(input, "-");
 	bool hasSharp   = hre.search(input, "#");
 	bool accidental = hasNatural || hasFlat || hasSharp;
-	string output;
+	// (a note that is left as it is came out empty: MuseNote patch 385, RC618)
+	string output = input;
 	if (m_visualQ) {
 		if (state) {
 			if (!accidental) {
@@ -59377,8 +59387,10 @@ void Tool_autoaccid::removeAccidentalQualifications(HumdrumFile& infile) {
 				hre.replaceDestructive(text, "$1", "([-#n]+)X(?!X)", "g");
 				hre.replaceDestructive(text, "$1", "([-#n]+)y(?!y)", "g");
 			}
+			// (both stood behind this loop, which never ended: MuseNote RC618)
+			current->setText(text);
+			current = current->getNextToken();
 		}
-		current = current->getNextToken();
 	}
 }
 
@@ -62970,7 +62982,7 @@ bool Tool_autostem::assignStemDirections(vector<vector<int> >& stemdir,
 	if (debugQ) {
 		cerr << "STEM DIRECTION ASSIGNMENTS ==================" << endl;
 		for (int i=0; i<(int)stemdir.size(); i++) {
-			for (int j=0; j<(int)stemdir[i].size(); i++) {
+			for (int j=0; j<(int)stemdir[i].size(); j++) {
 				cerr << stemdir[i][j] << "\t";
 			}
 			cerr << endl;
@@ -63104,6 +63116,9 @@ void Tool_autostem::getBeamSegments(vector<vector<Coord> >& beamednotes,
 				layer = 0;
 			}
 			oldtrack = track;
+			if (layer >= (int)beambuffer[track].size()) {
+				beambuffer[track].resize(layer + 1); // (MuseNote RC618)
+			}
 			if (infile.token(i, j)->isNull()) {
 				continue;
 			}
@@ -63239,7 +63254,7 @@ void Tool_autostem::printVoiceInfo(HumdrumFile& infile,
 			}
 			voiceinfo[i] += voice[i][j];
 		}
-		if (voiceinfo[i].back() == ' ') {
+		if (!voiceinfo[i].empty() && (voiceinfo[i].back() == ' ')) {
 			voiceinfo[i].pop_back();
 		}
 	}
@@ -63763,6 +63778,10 @@ bool Tool_autostem::getBeamState(vector<vector<string > >& beams,
 			}
 			track = token->getTrack();
 			curlayer[track]++;
+			if (curlayer[track] >= (int)beamstate[track].size()) {
+				beamstate[track].resize(curlayer[track] + 1);
+				gracestate[track].resize(curlayer[track] + 1); // (MuseNote RC618)
+			}
 			if (token->isNull()) {
 				continue;
 			}
@@ -66617,6 +66636,10 @@ int Tool_cint::processFile(HumdrumFile& infile) {
 	if (koptionQ) {
 		adjustKTracks(ktracks, getString("koption"));
 	}
+	if (ktracks.empty()) {
+		// (no staff, no intervals: MuseNote patch 385, RC618)
+		return 0;
+	}
 	notes.resize(ktracks.size());
 	reverselookup.resize(infile.getTrackCount()+1);
 	fill(reverselookup.begin(), reverselookup.end(), -1);
@@ -66671,7 +66694,7 @@ int Tool_cint::processFile(HumdrumFile& infile) {
 		m_humdrum_text << "!!!RDF**kern: " << NoteMarker << " = matched note, color=\"" << MarkColor << "\"\n";
 	}
 
-	if (debugQ) {
+	if (debugQ && !retrospective.empty()) {
 		int j;
 		for (i=0; i<(int)retrospective[0].size(); i++) {
 			for (j=0; j<(int)retrospective.size(); j++) {
@@ -66723,6 +66746,11 @@ void Tool_cint::adjustKTracks(vector<int>& ktracks, const string& koption) {
 
 	number1--;
 	number2--;
+	int count = (int)ktracks.size();
+	if ((number1 < 0) || (number2 < 0) || (number1 >= count) || (number2 >= count)) {
+		// no such staff: all are taken, as when no two are named (MuseNote RC618)
+		return;
+	}
 
 	int track1 = ktracks[number1];
 	int track2 = ktracks[number2];
@@ -70452,6 +70480,7 @@ void Tool_cmr::checkForCmr(int index, int direction, HumdrumFile& infile) {
 		return;
 	}
 
+	int groupCount = (int)m_noteGroups.size();
 	for (int i=0; i<=(int)candidates.size() - m_cmrNum; i++) {
 		int index1 = candidates.at(i);
 		int index2 = candidates.at(i+m_cmrNum-1);
@@ -70479,6 +70508,11 @@ void Tool_cmr::checkForCmr(int index, int direction, HumdrumFile& infile) {
 		} else {
 			m_noteGroups.back().setDirectionUp();
 		}
+	}
+
+	if ((int)m_noteGroups.size() == groupCount) {
+		// None was found here (MuseNote patch 385, RC618)
+		return;
 	}
 
 	int leapcount = m_noteGroups.back().getLeapCount();
@@ -72837,9 +72871,11 @@ void Tool_composite::prepareOutput(HumdrumFile& infile) {
 	*/
 
 		HumdrumFile finaloutput;
-		finaloutput.readString(tempout.str());
 		Tool_autobeam autobeam;
-		autobeam.run(finaloutput);
+		// (there is no staff to beam in one that cannot be read: MuseNote RC618)
+		if (finaloutput.readString(tempout.str())) {
+			autobeam.run(finaloutput);
+		}
 		m_humdrum_text << finaloutput;
 
 	} else {
@@ -80497,14 +80533,16 @@ void Tool_deg::printDegScore(HumdrumFile& infile) {
 	int spineCount = (int)m_degSpines.size();
 
 	for (int i=0; i<lineCount; i++) {
-		if (!m_degSpines[0][i][0].hasSpines()) {
-			m_humdrum_text << m_degSpines[0][i][0].getLinkedKernToken() << endl;
+		// (The line is asked, not its field of the first staff, which can begin
+		// later than the others or end before them: MuseNote patch 385, RC618)
+		if (!infile[i].hasSpines()) {
+			m_humdrum_text << infile[i] << endl;
 			continue;
 		}
 
 		// check for **recip spine display options before
 		// first data line.
-		if (!foundData && m_degSpines[0][i][0].isDataToken()) {
+		if (!foundData && infile[i].isData()) {
 			foundData = true;
 
 			// Add **recip styling options that have not yet been
@@ -80579,6 +80617,7 @@ void Tool_deg::printDegScore(HumdrumFile& infile) {
 
 		}
 
+		bool separate = m_recipQ; // (something stands before the next field)
 		for (int j=0; j<spineCount; j++) {
 
 			// recip spine generation:
@@ -80591,7 +80630,7 @@ void Tool_deg::printDegScore(HumdrumFile& infile) {
 						m_humdrum_text << "**recip";
 					}
 				} else if (infile[i].isManipulator()) {
-					if (*token == "*-") {
+					if (infile[i].isTerminator()) {
 						m_humdrum_text << "*-";
 					} else {
 						m_humdrum_text << "*";
@@ -80669,15 +80708,10 @@ void Tool_deg::printDegScore(HumdrumFile& infile) {
 			// Print deg spines
 			int subspineCount = (int)m_degSpines.at(j).at(i).size();
 			for (int k=0; k<subspineCount; k++) {
-				if ((j == 0) && (k == 0)) {
-					if (m_recipQ) {
-						m_humdrum_text << "\t";
-					}
-				} else if ((j == 0) && (k > 0)) {
-					m_humdrum_text << "\t";
-				} else if (j > 0) {
+				if (separate) {
 					m_humdrum_text << "\t";
 				}
+				separate = true;
 				m_humdrum_text << m_degSpines[j][i][k];
 			}
 		}
@@ -81882,6 +81916,11 @@ bool Tool_dissonant::run(HumdrumFile& infile) {
 	} else if (getBoolean("kern")) {
 		grid.printKernGrid(m_free_text);
 		return 1;
+	}
+
+	if (grid.getVoiceCount() == 0) {
+		// (no staff, no dissonances: MuseNote patch 385, RC618)
+		return false;
 	}
 
 	diss2Q = false;
@@ -89827,6 +89866,7 @@ void Tool_extract::processFieldEntry(vector<int>& field,
 	vector<HTp> ktracks;
 	infile.getKernSpineStartList(ktracks);
 	int maxkerntrack = (int)ktracks.size();
+	int maxfield = kernQ ? maxkerntrack : maxtrack;  // (MuseNote RC618)
 
 	int modletter;
 	int subletter;
@@ -89861,16 +89901,16 @@ void Tool_extract::processFieldEntry(vector<int>& field,
 			m_error_text << "Minimum number allowed is " << 1 << endl;
 			return;
 		}
-		if (firstone > maxtrack) {
+		if (firstone > maxfield) {
 			m_error_text << "Error: range token: \"" << astring << "\""
 			             << " contains number too large at start: " << firstone << endl;
-			m_error_text << "Maximum number allowed is " << maxtrack << endl;
+			m_error_text << "Maximum number allowed is " << maxfield << endl;
 			return;
 		}
-		if (lastone > maxtrack) {
+		if (lastone > maxfield) {
 			m_error_text << "Error: range token: \"" << astring << "\""
 			             << " contains number too large at end: " << lastone << endl;
-			m_error_text << "Maximum number allowed is " << maxtrack << endl;
+			m_error_text << "Maximum number allowed is " << maxfield << endl;
 			return;
 		}
 
@@ -89916,10 +89956,10 @@ void Tool_extract::processFieldEntry(vector<int>& field,
 			m_error_text << "Minimum number allowed is " << 1 << endl;
 			return;
 		}
-		if (value > maxtrack) {
+		if (value > maxfield) {
 			m_error_text << "Error: range token: \"" << astring << "\""
 			             << " contains number too large at start: " << value << endl;
-			m_error_text << "Maximum number allowed is " << maxtrack << endl;
+			m_error_text << "Maximum number allowed is " << maxfield << endl;
 			return;
 		}
 		field.push_back(value);
@@ -91007,15 +91047,14 @@ void Tool_extract::getTraceData(vector<int>& startline, vector<vector<int> >& fi
 	vector<int> subfield;
 	vector<int> model;
 
-	input.getline(buffer, 1024);
-	while (!input.eof()) {
+	while (input.getline(buffer, 1024)) { // (the next was read at the end only: MuseNote RC618)
 		if (hre.search(buffer, "^\\s*$")) {
 			continue;
 		}
 		if (!hre.search(buffer, "(\\d+)")) {
 			continue;
 		}
-		linenum = hre.getMatchInt(1);
+		linenum = std::min(hre.getMatchInt(1), infile.getLineCount());
 		linenum--;  // adjust so that line 0 is the first line in the file
 		temps = buffer;
 		hre.replaceDestructive(temps, "", "\\d+");
@@ -91029,7 +91068,6 @@ void Tool_extract::getTraceData(vector<int>& startline, vector<vector<int> >& fi
 		string ttemp = temps;
 		fillFieldData(field, subfield, model, ttemp, infile);
 		fields.push_back(field);
-		input.getline(buffer, 1024);
 	}
 
 }
@@ -92278,42 +92316,84 @@ const vector<FiguredBassAbbreviationMapping> FiguredBassAbbreviationMapping::s_m
 
 
 
+// What a tool made of a score is read again before the next one, or a reader, goes on with it, as each program of a
+// pipeline reads the text that the one before it wrote.  The fields that a tool added in place have no track, no place and
+// no length yet, and what asked for them never ended, or ended the process.  It is read as those programs and the reader
+// read a text, without its rhythm: one that cannot be followed is no reason to leave the text out.  False if it cannot be
+// read: then it is no text for the next tool (MuseNote patch 385, RC618).
+static bool readAgain(HumdrumFile& infile, string text) {
+	if (text.empty()) {
+		infile.createLinesFromTokens();
+		stringstream written;
+		written << infile;
+		text = written.str();
+	}
+	const string name = infile.getFilename();
+	bool status = infile.readStringNoRhythm(text);
+	infile.setFilename(name);
+	return status;
+}
+
+
+static bool readAgain(HumdrumFileSet& infiles, const string& text) {
+	if (!text.empty()) {
+		infiles.readString(text);
+	}
+	bool status = true;
+	for (int i=0; i<infiles.getCount(); i++) {
+		status &= text.empty() ? readAgain(infiles[i], text) : infiles[i].isValid();
+	}
+	return status;
+}
+
+
 // Each tool is held so that it is freed on every way out of its run, a throw too (a tool's error, or a reading of
-// a number that throws), where it was leaked (MuseNote patch 229, RC330).
+// a number that throws), where it was leaked (MuseNote patch 229, RC330).  One whose options cannot be read ("recip -k",
+// without the number) is not run at all, as humlib's own programs end then (STREAM_INTERFACE): it was, and left the score
+// that it changes in place half done, which no one read again (MuseNote patch 385, RC618).
 #define RUNTOOL(NAME, INFILE, COMMAND, STATUS)     \
 	std::unique_ptr<Tool_##NAME> tool(new Tool_##NAME); \
-	tool->process(COMMAND);                         \
-	tool->run(INFILE);                              \
+	if (tool->process(COMMAND)) {                   \
+		tool->run(INFILE);                           \
+	}                                               \
 	if (tool->hasError()) {                         \
 		status = false;                              \
 		tool->getError(cerr);                        \
 		break;                                       \
-	} else if (tool->hasHumdrumText()) {            \
-		INFILE.readString(tool->getHumdrumText());   \
+	}                                               \
+	if (!readAgain(INFILE, tool->getHumdrumText())) { \
+		status = false;                              \
+		break;                                       \
 	}
 
 #define RUNTOOL2(NAME, INFILE1, INFILE2, COMMAND, STATUS) \
 	std::unique_ptr<Tool_##NAME> tool(new Tool_##NAME); \
-	tool->process(COMMAND);                         \
-	tool->run(INFILE1, INFILE2);                    \
+	if (tool->process(COMMAND)) {                   \
+		tool->run(INFILE1, INFILE2);                 \
+	}                                               \
 	if (tool->hasError()) {                         \
 		status = false;                              \
 		tool->getError(cerr);                        \
 		break;                                       \
-	} else if (tool->hasHumdrumText()) {            \
-		INFILE1.readString(tool->getHumdrumText());  \
+	}                                               \
+	if (!readAgain(INFILE1, tool->getHumdrumText())) { \
+		status = false;                              \
+		break;                                       \
 	}
 
 #define RUNTOOLSET(NAME, INFILES, COMMAND, STATUS) \
 	std::unique_ptr<Tool_##NAME> tool(new Tool_##NAME); \
-	tool->process(COMMAND);                         \
-	tool->run(INFILES);                             \
+	if (tool->process(COMMAND)) {                   \
+		tool->run(INFILES);                          \
+	}                                               \
 	if (tool->hasError()) {                         \
 		status = false;                              \
 		tool->getError(cerr);                        \
 		break;                                       \
-	} else if (tool->hasHumdrumText()) {            \
-		INFILES.readString(tool->getHumdrumText());  \
+	}                                               \
+	if (!readAgain(INFILES, tool->getHumdrumText())) { \
+		status = false;                              \
+		break;                                       \
 	}
 
 #define RUNTOOLSTREAM(NAME, INFILES, COMMAND, STATUS) \
@@ -92411,6 +92491,15 @@ bool Tool_filter::run(HumdrumFileSet& infiles) {
 	bool status = true;
 	vector<pair<string, string> > commands;
 	getCommandList(commands, infile);
+
+	// (before the tools run: "filter" is one of them, and found its own
+	// line again, without end.  MuseNote patch 385, RC618)
+	removeGlobalFilterLines(infile);
+
+	// Re-load the text for each line from their tokens in case any
+	// updates are needed from token changes.
+	infile.createLinesFromTokens();
+
 	for (int i=0; i<(int)commands.size(); i++) {
 		if (commands[i].first == "addic") {
 			RUNTOOL(addic, infile, commands[i].second, status);
@@ -92629,11 +92718,6 @@ bool Tool_filter::run(HumdrumFileSet& infiles) {
 
 	}
 
-	removeGlobalFilterLines(infile);
-
-	// Re-load the text for each line from their tokens in case any
-	// updates are needed from token changes.
-	infile.createLinesFromTokens();
 	return status;
 }
 
@@ -92711,7 +92795,7 @@ void Tool_filter::removeUniversalFilterLines(HumdrumFileSet& infiles) {
 	for (int i=0; i<infiles.getCount(); i++) {
 		HumdrumFile& infile = infiles[i];
 		for (int j=0; j<infile.getLineCount(); j++) {
-			if (!infile[i].isUniversalReference()) {
+			if (!infile[j].isUniversalReference()) {
 				continue;
 			}
 			HTp token = infile.token(j, 0);
@@ -99262,6 +99346,11 @@ bool Tool_imitation::run(HumdrumFile& infile) {
 		// return 1;
 	}
 
+	if (grid.getVoiceCount() == 0) {
+		// (no staff, no imitations: MuseNote patch 385, RC618)
+		return false;
+	}
+
 	Enumerator = 0;
 	m_threshold = getInteger("threshold") + 1;
 	if (m_threshold < 3) {
@@ -99423,7 +99512,9 @@ void Tool_imitation::getIntervals(vector<double>& intervals,
 	for (int i=0; i<(int)attacks.size() - 1; i++) {
 		intervals.at(i) = *attacks.at(i+1) - *attacks.at(i);
 	}
-	intervals.back() = NAN;
+	if (!intervals.empty()) { // (a voice without notes: MuseNote RC618)
+		intervals.back() = NAN;
+	}
 
 	if (getBoolean("debug")) {
 		cout << endl;
@@ -122973,6 +123064,11 @@ void Tool_myank::processFile(HumdrumFile& infile) {
 		return;
 	}
 
+	// (a set has more texts than one, each with its own measures: those of
+	// the first were yanked again out of the second.  MuseNote RC618)
+	m_metstates.clear();
+	m_measureOutList.clear();
+
 	getMetStates(m_metstates, infile);
 	getMeasureStartStop(m_measureInList, infile);
 
@@ -122981,9 +123077,10 @@ void Tool_myank::processFile(HumdrumFile& infile) {
 	if (getBoolean("lines")) {
 		int startLineNumber = getStartLineNumber();
 		int endLineNumber = getEndLineNumber();
-		if ((startLineNumber > endLineNumber) || (endLineNumber > infile.getLineCount())) {
+		if ((startLineNumber < 1) || (startLineNumber > endLineNumber) || (endLineNumber > infile.getLineCount())) {
 			// Disallow when end line number is bigger then line count or when
-			// start line number greather than end line number
+			// start line number greather than end line number, or when there is
+			// no line of that number (MuseNote patch 385, RC618)
 			return;
 		}
 		m_barNumbersPerLine = analyzeBarNumbers(infile);
@@ -123242,7 +123339,7 @@ MyCoord Tool_myank::getLocalMetInfo(HumdrumFile& infile, int row, int track) {
 			}
 			if (hre.search(infile.token(i, j), R"(^\*met\([^\)]+\))")) {
 				output.x = i;
-				output.x = j;
+				output.y = j;
 			}
 		}
 	}
@@ -123368,9 +123465,10 @@ void Tool_myank::myank(HumdrumFile& infile, vector<MeasureInfo>& outmeasures) {
 
 	// Find the actual last line of the selected section that is a line with
 	// data tokens
-	while (infile.getLine(lastLineIndex)->isData() == false) {
+	while ((lastLineIndex >= 0) && !infile.getLine(lastLineIndex)->isData()) {
 		lastLineIndex--;
 	}
+	int lastLineFields = lastLineIndex < 0 ? 0 : infile.getLine(lastLineIndex)->getTokenCount();
 
 	// Mapping with with the start token for each spine
 	vector<int> lastLineResolvedTokenLineIndex;
@@ -123378,10 +123476,10 @@ void Tool_myank::myank(HumdrumFile& infile, vector<MeasureInfo>& outmeasures) {
 	// selected section
 	vector<HumNum> lastLineDurationsFromNoteStart;
 
-	lastLineResolvedTokenLineIndex.resize(infile.getLine(lastLineIndex)->getTokenCount());
-	lastLineDurationsFromNoteStart.resize(infile.getLine(lastLineIndex)->getTokenCount());
+	lastLineResolvedTokenLineIndex.resize(lastLineFields);
+	lastLineDurationsFromNoteStart.resize(lastLineFields);
 
-	for (int a = 0; a < infile.getLine(lastLineIndex)->getTokenCount(); a++) {
+	for (int a = 0; a < lastLineFields; a++) {
 		HTp token = infile.token(lastLineIndex, a);
 		// Get lineIndex for last data token with an attack
 		lastLineResolvedTokenLineIndex[a] = infile.token(lastLineIndex, a)->resolveNull()->getLineIndex();
@@ -123439,14 +123537,12 @@ void Tool_myank::myank(HumdrumFile& infile, vector<MeasureInfo>& outmeasures) {
 					datastart = 1;
 				} else{
 					// Fix adjustGlobalInterpretations when line is a global comment
+					// (looked for in the lines of -l alone, it was not found
+					// for any other selection: MuseNote patch 385, RC618)
 					int nextLineIndexWithSpines = i;
-					if (infile.getLine(i)->isCommentGlobal()) {
-						for (int d = i; d <= endLineNumber - 1; d++) {
-							if (!infile.getLine(d)->isCommentGlobal()) {
-								nextLineIndexWithSpines = d;
-								break;
-							}
-						}
+					while ((nextLineIndexWithSpines < infile.getLineCount() - 1)
+							&& !infile.getLine(nextLineIndexWithSpines)->hasSpines()) {
+						nextLineIndexWithSpines++;
 					}
 					adjustGlobalInterpretations(infile, nextLineIndexWithSpines, outmeasures, h);
 					printed = 1;
@@ -124098,7 +124194,8 @@ void Tool_myank::printDataLine(HLp line,
 		// Check if line has a note that needs to be handled
 		if (find(lastLineResolvedTokenLineIndex.begin(), lastLineResolvedTokenLineIndex.end(), line->getLineIndex()) !=
 				lastLineResolvedTokenLineIndex.end()) {
-			for (int i = 0; i < line->getTokenCount(); i++) {
+			// (a line with a split spine has more fields than the last)
+			for (int i = 0; i < std::min(line->getTokenCount(), (int)lastLineResolvedTokenLineIndex.size()); i++) {
 				HTp token = line->token(i);
 				// Check if token need the be handled and is of type **kern
 				if (token->isKern() && (lastLineResolvedTokenLineIndex[i] == line->getLineIndex())) {
@@ -124631,12 +124728,18 @@ void Tool_myank::getMeasureStartStop(vector<MeasureInfo>& measurelist, HumdrumFi
 		//   continue;
 		//}
 		//barnum1 = stoi(hre.getMatch(1));
-		if (!Convert::scanBarNumber(*infile.token(i, 0), &barnum1)) {
+		// (-1 is said of a bar line that ends before its number)
+		if ((Convert::scanBarNumber(*infile.token(i, 0), &barnum1) != 1) || (barnum1 < 0)) {
 			continue;
 		}
 		current.clear();
 		current.start = i;
 		current.num   = barnum1;
+		// (the last measure is the one that no other follows, also where it is
+		// the only one with a number: the data had no measure numbers then.
+		// MuseNote patch 385, RC618)
+		barnum2 = barnum1;
+		lastend = i;
 		for (ii=i+1; ii<infile.getLineCount(); ii++) {
 			if (!infile[ii].isBarline()) {
 				continue;
@@ -124977,6 +125080,12 @@ void Tool_myank::fillGlobalDefaults(HumdrumFile& infile, vector<MeasureInfo>& me
 	fill(currmet.begin(), currmet.end(), undefMyCoord);
 	fill(currtempo.begin(), currtempo.end(), undefMyCoord);
 
+	// (the walk ends at a number that is not in the list, and what follows
+	// leaves out the last measure: MuseNote patch 385, RC618)
+	for (MeasureInfo& measure : measurein) {
+		measure.setTrackCount(tracks);
+	}
+
 	int currmeasure = -1;
 	int lastmeasure = -1;
 	int datafound   = 0;
@@ -124994,7 +125103,7 @@ void Tool_myank::fillGlobalDefaults(HumdrumFile& infile, vector<MeasureInfo>& me
 			thingy = 1;
 
 			// store state of global music values at end of measure
-			if (currmeasure >= 0) {
+			if ((currmeasure >= 0) && (inmap[currmeasure] >= 0)) {
 				measurein[inmap[currmeasure]].eclef    = currclef;
 				measurein[inmap[currmeasure]].ekeysig  = currkeysig;
 				measurein[inmap[currmeasure]].ekey     = currkey;
@@ -125006,10 +125115,11 @@ void Tool_myank::fillGlobalDefaults(HumdrumFile& infile, vector<MeasureInfo>& me
 			lastmeasure = currmeasure;
 			currmeasure = hre.getMatchInt(1);
 
-			if (currmeasure < (int)inmap.size()) {
+			{
 				// [20120818] Had to compensate for last measure being single
 				// and un-numbered.
-				if (inmap[currmeasure] < 0) {
+				// (or numbered above the list's last: MuseNote patch 385, RC618)
+				if ((currmeasure >= (int)inmap.size()) || (inmap[currmeasure] < 0)) {
 					// [20111008] Had to compensate for "==85" barline
 					datafound = 0;
 					break;
@@ -125308,6 +125418,7 @@ void Tool_myank::processFieldEntry(vector<MeasureInfo>& field,
 		vector<MeasureInfo>& inmeasures, vector<int>& inmap) {
 
 	MeasureInfo current;
+	size_t before = field.size();
 
 	HumRegex hre;
 	string buffer = str;
@@ -125411,7 +125522,7 @@ void Tool_myank::processFieldEntry(vector<MeasureInfo>& field,
 			cerr << "Minimum number allowed is " << 1 << endl;
 			throw HumlibExit(1, "myank: a measure number below 1");
 		}
-		if (inmap[value] >= 0) {
+		if ((value <= maxmeasure) && (inmap[value] >= 0)) {
 			current.clear();
 			current.file = &infile;
 			current.num = value;
@@ -125436,7 +125547,10 @@ void Tool_myank::processFieldEntry(vector<MeasureInfo>& field,
 		}
 	}
 
-	field.back().stopStyle = measureStyling;
+	// (an entry with no measure in the score has none to style)
+	if (field.size() > before) {
+		field.back().stopStyle = measureStyling;
+	}
 
 }
 
@@ -125453,7 +125567,7 @@ void Tool_myank::removeDollarsFromString(string& buffer, int maxx) {
 	string tbuf;
 	string obuf;
 	int outval;
-	int value;
+	int value = 0;
 
 	if (m_debugQ) {
 		m_free_text << "MEASURE STRING BEFORE DOLLAR REMOVAL: " << buffer << endl;
@@ -128214,6 +128328,10 @@ bool Tool_phrase::run(HumdrumFile& infile) {
 //
 
 void Tool_phrase::prepareAnalysis(HumdrumFile& infile) {
+	if (m_results.empty()) {
+		// (no staff, no phrases: MuseNote patch 385, RC618)
+		return;
+	}
 	string exinterp = "**cdata";
 	infile.appendDataSpine(m_results.back(), "", exinterp);
 	for (int i = (int)m_results.size()-1; i>0; i--) {
@@ -131071,7 +131189,7 @@ int Tool_prange::getTessitura(vector<double>& midibins) {
 double Tool_prange::countNotesInRange(vector<double>& midibins, int low, int high) {
 	int i;
 	double sum = 0;
-	for (i=low; i<=high; i++) {
+	for (i=std::max(0, low); (i<=high) && (i<(int)midibins.size()); i++) {
 		sum += midibins[i];
 	}
 	return sum;
@@ -131222,6 +131340,18 @@ bool Tool_recip::run(HumdrumFile& infile) {
 		infile.createLinesFromTokens();
 		return true;
 	}
+	for (int i=0; i<lineCount; i++) {
+		for (int j=0; j<infile[i].getFieldCount(); j++) {
+			HTp token = infile.token(i, j);
+			if (token->isExchangeInterpretation() || token->isAddInterpretation()) {
+				// (what is added beside a spine would have to go with it,
+				// field by field; and one that begins later has a higher
+				// number than those to its right: MuseNote patch 385, RC618)
+				m_error_text << "recip: no spines can be added beside exchanged or added ones";
+				return false;
+			}
+		}
+	}
 	HumdrumFile cfile = infile;
 	cfile.analyzeStructure();
 	replaceKernWithRecip(cfile);
@@ -131241,7 +131371,8 @@ bool Tool_recip::run(HumdrumFile& infile) {
 //
 
 void Tool_recip::insertAnalysisSpines(HumdrumFile& infile, HumdrumFile& cfile) {
-	for (int i=0; i<infile.getLineCount(); i++) {
+	// (from the end: a line can be added after each)
+	for (int i=infile.getLineCount()-1; i>=0; i--) {
 		if (!infile[i].hasSpines()) {
 			continue;
 		}
@@ -131263,6 +131394,27 @@ void Tool_recip::insertAnalysisSpines(HumdrumFile& infile, HumdrumFile& cfile) {
 				infile[i].appendToken(insertj, cfile.token(i, j)->getText());
 				// infile.token(i, insertj+1)->setTrack(remapping[k]);
 			}
+		}
+
+		// Neighbouring "*v" are one join, whosever they are (Humdrum
+		// User's Guide, ch. 5): the parts of an added spine join on a line
+		// of their own, or the text could not be read (MuseNote patch 385,
+		// RC618).
+		string joins;
+		bool joined = false;
+		for (int j=0; j<infile[i].getFieldCount(); j++) {
+			HTp token = infile.token(i, j);
+			bool join = (*token == "*v");
+			if (join && (token->getTrack() <= 0)) {
+				token->setText("*");
+				joins += "\t*v";
+				joined = true;
+			} else if (!join || (j == 0) || (*infile.token(i, j-1) != "*v")) {
+				joins += "\t*";
+			}
+		}
+		if (joined) {
+			infile.insertLine(i + 1, joins.substr(1));
 		}
 	}
 }
@@ -133418,6 +133570,34 @@ void Tool_sab2gs::initialize(void) {
 
 //////////////////////////////
 //
+// everyLineHas -- True if each line has a field of each of the tracks. "sab2gs" and
+//    "satb2gs" write a line anew by the staves that its fields are of, so a score
+//    in which one begins later or ends before the others is none for them (MuseNote
+//    patch 385, RC618).
+//
+
+static bool everyLineHas(HumdrumFile& infile, const vector<int>& tracks) {
+	for (int i=0; i<infile.getLineCount(); i++) {
+		if (!infile[i].hasSpines()) {
+			continue;
+		}
+		for (int track : tracks) {
+			bool found = false;
+			for (int j=0; !found && (j<infile[i].getFieldCount()); j++) {
+				found = (infile.token(i, j)->getTrack() == track);
+			}
+			if (!found) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+
+
+//////////////////////////////
+//
 // Tool_sab2gs::processFile --
 //
 
@@ -133431,7 +133611,11 @@ void Tool_sab2gs::processFile(HumdrumFile& infile) {
 			kernSpines.push_back(spines[i]);
 		}
 	}
-	if (kernSpines.size() != 3) {
+	vector<int> ktracks;
+	for (HTp start : kernSpines) {
+		ktracks.push_back(start->getTrack());
+	}
+	if ((kernSpines.size() != 3) || !everyLineHas(infile, ktracks)) {
 		// Not valid for processing kern spines, so return original:
 		m_humdrum_text << infile;
 		return;
@@ -134121,6 +134305,10 @@ void Tool_satb2gs::processFile(HumdrumFile& infile) {
 
 	if ((tracks[1].size() != 2) || (tracks[3].size() != 2)) {
 		cerr << "Warning: not processing data since there must be at least four **kern spines" << endl;
+		return;
+	}
+	if (!everyLineHas(infile, tracks[1]) || !everyLineHas(infile, tracks[3])) {
+		cerr << "Warning: not processing data since each of the four staves must go on from the first line to the last" << endl;
 		return;
 	}
 
@@ -142477,7 +142665,7 @@ void Tool_textdur::printTokenAnalysis(HTp token) {
 	if (token->compare(0, 1, "*") == 0) {
 
 		HTp tandem = getTandemKernToken(token);
-		if (tandem->compare(0, 3, "*I\"") == 0) {
+		if (tandem && (tandem->compare(0, 3, "*I\"") == 0)) { // (MuseNote RC618)
 			if (m_melismaQ) {
 				m_humdrum_text << "\t*v:mel:";
 			}
@@ -142951,7 +143139,7 @@ void Tool_thru::printLabelInfo(HumdrumFile& infile) {
 		labellines.push_back(i);
 	}
 
-	vector<int> barlines(1000, -1);
+	vector<int> barlines(labellines.size(), -1);
 	for (int i=0; i<(int)labellines.size(); i++) {
 		barlines[i] = getBarline(infile, labellines[i]);
 	}
@@ -143222,6 +143410,7 @@ void Tool_thru::processData(HumdrumFile& infile) {
 		if (index < 0) {
 			m_humdrum_text << "!! THRU ERROR: label " << labelsequence[i]
 				  << " does not exist, skipping.\n";
+			continue; // (it was looked up all the same: MuseNote RC618)
 		}
 		start = startline[index];
 		stop  = stopline[index];
@@ -145100,6 +145289,11 @@ void Tool_transpose::doAutoTransposeAnalysis(HumdrumFile& infile) {
 
 	doAutoKeyAnalysis(analysis, level, hop, count, segments, ktracks, trackhist);
 
+	if (analysis.empty()) {
+		// (no staff, no key: MuseNote patch 385, RC618)
+		return;
+	}
+
 	// print analyses raw results
 
 	m_free_text << "Raw key analysis by track:" << endl;
@@ -145417,7 +145611,7 @@ vector<vector<vector<double> > >& trackhist) {
 //m_free_text << "j=" << i << endl;
 			for (k=1; k<(int)ktracks.size(); k++) {
 //m_free_text << "k=" << i << endl;
-				if (!ktracks[k]) {
+				if (!ktracks[k] || (i >= (int)trackhist[k].size())) { // (MuseNote RC618)
 					continue;
 				}
 				if (!start) {
@@ -146995,6 +147189,13 @@ int Tool_tspos::countVoicesOnLine(HumdrumFile& infile, int line) {
 
 
 
+// The share of a part in a whole; of nothing it is 0, and no number at all before (MuseNote patch 385, RC618).
+static double shareOf(double part, double whole) {
+	return (whole > 0.0) ? part / whole : 0.0;
+}
+
+
+
 //////////////////////////////
 //
 // Tool_tspos::generateStatistics --
@@ -147033,11 +147234,11 @@ string Tool_tspos::generateStatistics(HumdrumFile& infile) {
 	out << toolPrefix << "triadic-count: " << triadCount << endl;
 	out << toolPrefix << "triadic-duration: " << triadDuration.getFloat() << endl;
 
-	double percentage = 100.0 * (double)triadCount / (double)sonorityCount;
+	double percentage = shareOf(100.0 * triadCount, sonorityCount);
 	percentage = int(percentage * 100.0 + 0.5) / 100.0;
 	out << toolPrefix << "count-ratio: " << percentage << "%" << endl;
 
-	percentage = 100.0 * triadDuration.getFloat() / infile.getScoreDuration().getFloat();
+	percentage = shareOf(100.0 * triadDuration.getFloat(), infile.getScoreDuration().getFloat());
 	percentage = int(percentage * 100.0 + 0.5) / 100.0;
 	out << toolPrefix << "duration-ratio: " << percentage << "%" << endl;
 
@@ -147062,7 +147263,7 @@ string Tool_tspos::generateStatistics(HumdrumFile& infile) {
 		}
 	}
 	out << endl;
-	int topTrack = kernstarts.back()->getTrack();
+	int topTrack = kernstarts.empty() ? 0 : kernstarts.back()->getTrack(); // (MuseNote RC618)
 
 	for (int i=1; i<(int)m_partTriadPositions.size(); i++) {
 		vector<int>& entry = m_partTriadPositions[i];
@@ -147322,7 +147523,7 @@ string Tool_tspos::makeOpacityColor(string& color, double value, double total, b
 	if (enhance) {
 		opacity = logisticColorMap(value, total);
 	} else {
-		opacity  = int(value / total * 255.49 + 0.5);
+		opacity  = int(shareOf(value, total) * 255.49 + 0.5);
 	}
 	if (opacity < 0) {
 		opacity = 0;
@@ -147341,7 +147542,7 @@ string Tool_tspos::makeOpacityColor(string& color, double value, double total, b
 //
 
 string Tool_tspos::makePercentString(double value, double total, int digits) {
-	double percent = int(value / total * 100.0 * std::pow(10, digits) + 0.5) / std::pow(10, digits);
+	double percent = int(shareOf(value, total) * 100.0 * std::pow(10, digits) + 0.5) / std::pow(10, digits);
 	stringstream output;
 	output << percent;
 	if ((percent - int(percent)) < 1.0 / std::pow(10, digits) / 10.0) {
