@@ -3453,6 +3453,7 @@ namespace {
         }
         this->Anchor(element, at);
         element->AddChild(text);
+        if (element->Is(HARM)) vrv_cast<Harm *>(element)->WriteSigns();
         at.m_measure->AddChild(element);
     }
 

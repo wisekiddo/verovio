@@ -79,6 +79,12 @@ public:
     void TransposeNames(Transposer &transposer);
 
     /**
+     * Write the letters "b" and "#" of a symbol typed on a keyboard as the signs they are, in its note names and before
+     * the numbers of its altered degrees. A text that is no chord symbol stays as it is (MuseNote RC588)
+     */
+    void WriteSigns();
+
+    /**
      * @name Get and set the X drawing relative position: how far right of its start the harm is drawn, after another
      * harm of its start (MuseNote RC225). Kept here for the positioners drawing makes anew, as Arpeg keeps its own
      */
