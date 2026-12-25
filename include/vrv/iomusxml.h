@@ -135,6 +135,7 @@ namespace musicxml {
             m_measure = measure;
             m_staff = staff;
             m_layer = layer;
+            m_countedLayer = layer;
             m_clef = clef;
             m_scoreOnset = scoreOnset;
             m_count = count;
@@ -145,6 +146,7 @@ namespace musicxml {
         const Measure *m_measure;
         Staff *m_staff;
         Layer *m_layer;
+        Layer *m_countedLayer; // the one it was held to be of, by which a gap's ids are counted (MuseNote RC473)
         Clef *m_clef;
         int m_scoreOnset; // the score position of clef change
         int m_count; // the same by the file's count (MuseNote RC532)
@@ -243,12 +245,14 @@ namespace musicxml {
 
     /**
      * Where a layer ends in its measure (MuseNote RC532): by the file's count, and where the cursor stood after its
-     * last element, in ticks both; and how much time it holds, as that is written (its next element begins there).
+     * last element, in ticks both; and how much time it holds, as that is written (its next element begins there). In
+     * its own bar's divisions.
      */
     struct LayerEnd {
         int m_count = 0;
         int m_time = 0;
         Fraction m_held;
+        int m_ppq = 0;
     };
 
     /**
@@ -545,6 +549,9 @@ private:
     /*
      * Add a Layer element to the layer or to the LayerElement at the top of m_elementStack.
      */
+    /** Have the time [layer] shows nothing for end at [place] (at the bar's end, where that is later), for a clef
+     * there; one that is another layer's ([isItsOwn] false) parts only a gap written with several spaces */
+    void EndUnseenTimeAt(Layer *layer, int place, bool isItsOwn);
     void AddLayerElement(
         Layer *layer, LayerElement *element, int duration = 0, const std::optional<Fraction> &length = std::nullopt);
 
