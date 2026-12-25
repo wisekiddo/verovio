@@ -13781,9 +13781,10 @@ GridSlice* HumGrid::manipulatorCheck(GridSlice* ice1, GridSlice* ice2) {
 					gv = new GridVoice(token, 0);
 					mslice->at(p)->at(s)->push_back(gv);
 				} else {
-					// only split spines at end of list
+					// only split the last spine, into all the new ones: each
+					// spine before it needs its own field (MuseNote RC501)
 					int doubled = v2count - v1count;
-					int notdoubled = v1count - doubled;
+					int notdoubled = v1count - 1;
 					for (z=0; z<notdoubled; z++) {
 						token = createHumdrumToken("*", p, s);
 						gv = new GridVoice(token, 0);
