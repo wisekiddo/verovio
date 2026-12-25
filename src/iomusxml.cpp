@@ -5321,9 +5321,9 @@ void MusicXmlInput::ReadMusicXmlNote(
     // glissando and slide
     pugi::xpath_node_set glissandi = notations.node().select_nodes("glissando|slide");
     for (pugi::xpath_node_set::const_iterator it = glissandi.begin(); it != glissandi.end(); ++it) {
-        std::string noteID = m_ID;
-        // prevent from using chords or tabGrps
-        if (element->Is(CHORD) || element->Is(TABGRP)) noteID = "#" + element->GetChild(0)->GetID();
+        // (the note it is written on. It was the first child of a chord, for every note of it: its <verse> where the
+        // chord has words. MuseNote RC546)
+        const std::string noteID = note ? ("#" + note->GetID()) : m_ID;
         pugi::xml_node xmlGlissando = it->node();
         if (HasAttributeWithValue(xmlGlissando, "type", "start")) {
             Gliss *gliss = new Gliss();
