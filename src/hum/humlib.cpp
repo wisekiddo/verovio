@@ -106966,9 +106966,10 @@ int Tool_mei2hum::getDotCount(xml_node node) {
 //    written: a <beamSpan> from a note or chord to a later one of the same
 //    layer, whose notes and chords (those between its ends in that layer of
 //    each measure, as the engine draws one) all take a beam (an eighth or
-//    shorter, no grace), stand in no <beam> and share no note with another
-//    such span.  Each is written as a <beam> is, its marks on its first and
-//    last note (L, J).  (None was written: the notes of a beam across a
+//    shorter; a grace note among them is no part of it: MuseNote RC505),
+//    stand in no <beam> and share no note with another such span.  Each is
+//    written as a <beam> is, its marks on its first and last note (L, J).
+//    (None was written: the notes of a beam across a
 //    barline came back unbeamed.  A span over notes that take no beam is a
 //    beam the song file began and never ended, which the MusicXML reader
 //    ended at a later beam's end, bars on: it is not written, and is said.
@@ -107027,7 +107028,11 @@ void Tool_mei2hum::prepareBeamSpans(xml_document& doc) {
 			if (dur.empty() && chord) {
 				dur = held.child("note").attribute("dur").value();
 			}
-			takesBeam = (beamed.count(dur) > 0) && (chord ? chordGrace(held).empty() : !held.attribute("grace"));
+			if (chord ? !chordGrace(held).empty() : (bool)held.attribute("grace")) {
+				takesBeam = (i > from.second) && (i < to.second);
+				continue;
+			}
+			takesBeam = beamed.count(dur) > 0;
 			for (xml_node up = held.parent(); takesBeam && up && (strcmp(up.name(), "layer") != 0); up = up.parent()) {
 				takesBeam = (strcmp(up.name(), "beam") != 0);
 			}

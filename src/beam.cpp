@@ -1753,7 +1753,10 @@ BeamSpanSegment::BeamSpanSegment()
 
 void BeamSpanSegment::SetSpanningType(int systemIndex, int systemCount)
 {
-    if (0 == systemIndex) {
+    if (1 == systemCount) {
+        m_spanningType = SPANNING_START_END;
+    }
+    else if (0 == systemIndex) {
         m_spanningType = SPANNING_START;
     }
     else if ((systemCount - 1) == systemIndex) {
@@ -1800,6 +1803,10 @@ void BeamSpanSegment::AppendSpanningCoordinates(const Measure *measure)
             // 1.5 * unit offset in this case (hardcoded for the time being)
             offset = 270;
         }
+        // (at the earliest after the line's clef and key, where every mark that goes on starts: the fewer notes fill
+        // the line, the further left it was, and a note that has a <beam> of its own is none of them. MuseNote RC505)
+        const int room = front->m_x - measure->GetDrawingX() - measure->GetLeftBarLineXRel();
+        offset = std::clamp(offset, 0, std::max(0, room));
         left->m_x -= offset;
         left->m_yBeam -= offset * slope;
         m_beamElementCoordRefs.insert(m_beamElementCoordRefs.begin(), left);

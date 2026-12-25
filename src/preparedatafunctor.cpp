@@ -2295,6 +2295,24 @@ FunctorCode PrepareBeamSpanElementsFunctor::VisitBeamSpan(BeamSpan *beamSpan)
 
     ArrayOfObjects beamedElements
         = beamSpan->HasPlist() ? beamSpan->GetRefs() : this->GetBeamSpanElementList(beamSpan, layer, staff);
+    // A note has one beam: one that stands in a <beam> has that, and a grace note among other notes is no part of
+    // theirs, as in a <beam> (Beam::FilterList). One note left has none (MuseNote RC505)
+    const auto isGrace = [](const Object *object) {
+        return object->IsLayerElement() && vrv_cast<const LayerElement *>(object)->IsGraceNote();
+    };
+    const bool isOfGraceNotes = isGrace(beamSpan->GetStart());
+    // And it goes from its start to its end, whatever its list names in the measures before and after them
+    const Measure *startMeasure = beamSpan->GetStartMeasure();
+    const Measure *endMeasure = beamSpan->GetEndMeasure();
+    const auto isOutside = [startMeasure, endMeasure](const Object *object) {
+        const Object *measure = object->GetFirstAncestor(MEASURE);
+        if (!measure || !startMeasure || !endMeasure) return false;
+        return Object::IsPreOrdered(measure, startMeasure) || Object::IsPreOrdered(endMeasure, measure);
+    };
+    std::erase_if(beamedElements, [&isGrace, isOfGraceNotes, &isOutside](const Object *object) {
+        return (!isOfGraceNotes && isGrace(object)) || object->GetFirstAncestor(BEAM) || isOutside(object);
+    });
+    if (beamedElements.size() < 2) beamedElements.clear();
 
     beamSpan->SetBeamedElements(beamedElements);
 

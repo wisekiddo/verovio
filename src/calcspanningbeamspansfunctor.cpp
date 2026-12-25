@@ -36,7 +36,9 @@ FunctorCode CalcSpanningBeamSpansFunctor::VisitBeamSpan(BeamSpan *beamSpan)
     // the system they belong to. This will allow us to break down beamSpan based on the systems.
     auto iter = beamedElements.begin();
     BeamSpan::SpanIndexVector elements;
-    Object *firstSystem = startSystem;
+    // (It stands in the lines of its notes, and its start may be none of them: a note in a <beam> is not. The start's
+    // line had a part without a note then, which drew the next line's beam there: MuseNote RC505)
+    Object *firstSystem = beamedElements.front()->GetFirstAncestor(SYSTEM);
     while (iter != beamedElements.end()) {
         elements.push_back({ iter, firstSystem });
         iter = std::find_if(iter, beamedElements.end(), [&firstSystem](Object *element) {

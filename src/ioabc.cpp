@@ -27,6 +27,7 @@
 #include "arpeg.h"
 #include "artic.h"
 #include "beam.h"
+#include "beamspan.h"
 #include "breath.h"
 #include "chord.h"
 #include "clef.h"
@@ -2515,7 +2516,7 @@ namespace {
         void ImplyRepeatStart(Measure *measure, bool isInEnding);
         void FillLayer(abc::Tune &tune, int voiceIndex, const std::vector<abc::Event> &events, Layer *layer,
             Measure *measure, bool isFirstOfStaff, std::vector<Placed> &placed);
-        void Nest(Layer *layer, std::vector<Atom> &atoms);
+        void Nest(Layer *layer, Measure *measure, std::vector<Atom> &atoms);
         void Hang(abc::Tune &tune, std::vector<Placed> &placed);
         void Decorate(abc::Tune &tune, const Placed &at, const std::string &name);
         void Say(const Placed &at, const abc::TextMark &said);
@@ -3187,16 +3188,17 @@ namespace {
             writeTempos();
             placed.push_back(at);
         }
-        this->Nest(layer, atoms);
+        this->Nest(layer, measure, atoms);
     }
 
     /**
      * Puts the elements of a layer into it with their beams and tuplets. A tuplet holds the next notes ABC gives it
      * (p, or r of "(p:q:r") in its bar and before the next tuplet starts. A beam joins notes shorter than a quarter
      * that no white space, rest or grace note divides; grace notes of one group are beamed among themselves. Where a
-     * beam and a tuplet overlap in part, the beam is divided at the tuplet's edge.
+     * beam and a tuplet overlap in part, the beam is a <beamSpan> of [measure] (it was divided at the tuplet's edge:
+     * MuseNote RC505).
      */
-    void Writer::Nest(Layer *layer, std::vector<Atom> &atoms)
+    void Writer::Nest(Layer *layer, Measure *measure, std::vector<Atom> &atoms)
     {
         struct Range {
             int m_start = 0;
@@ -3270,10 +3272,10 @@ namespace {
             i = end + 1;
         }
 
-        // a beam that a tuplet's edge crosses is divided there
-        std::vector<Range> divided;
+        // a beam that a tuplet's edge crosses is a <beamSpan>: neither holds the other
+        std::vector<Range> ranges = tuplets;
         for (const Range &beam : beams) {
-            std::set<int> cuts{ beam.m_start, beam.m_end + 1 };
+            std::set<int> cuts{ beam.m_start, beam.m_end + 1 }; // where the tuplets' edges part it
             for (const Range &tuplet : tuplets) {
                 const bool isInside = (tuplet.m_start >= beam.m_start) && (tuplet.m_end <= beam.m_end);
                 const bool holdsIt = (tuplet.m_start <= beam.m_start) && (tuplet.m_end >= beam.m_end);
@@ -3281,18 +3283,27 @@ namespace {
                 if ((tuplet.m_start > beam.m_start) && (tuplet.m_start <= beam.m_end)) cuts.insert(tuplet.m_start);
                 if ((tuplet.m_end >= beam.m_start) && (tuplet.m_end < beam.m_end)) cuts.insert(tuplet.m_end + 1);
             }
-            for (auto cut = cuts.begin(); std::next(cut) != cuts.end(); ++cut) {
-                const int start = *cut;
-                const int end = *std::next(cut) - 1;
-                int notes = 0;
-                for (int i = start; i <= end; ++i) notes += (atoms[i].m_isBeamable || atoms[i].m_grace) ? 1 : 0;
-                if (notes >= 2) divided.push_back({ start, end, false, 0, 0 });
+            if (cuts.size() == 2) {
+                ranges.push_back(beam);
+                continue;
             }
+            // It takes no id of the sequence, and leaves those of the beams its parts were, so that every note after it
+            // keeps its own (MuseNote RC473)
+            const uint32_t counter = Object::GetIDCounter();
+            BeamSpan *beamSpan = new BeamSpan();
+            Object::SetIDCounter(counter);
+            beamSpan->SetID(atoms[beam.m_start].m_element->GetID() + "-beam");
+            for (auto cut = cuts.begin(); std::next(cut) != cuts.end(); ++cut) {
+                const int notes = std::count_if(atoms.begin() + *cut, atoms.begin() + *std::next(cut),
+                    [](const Atom &atom) { return atom.m_isBeamable || atom.m_grace; });
+                if (notes >= 2) Object::GenerateHashID();
+            }
+            beamSpan->SetStartid("#" + atoms[beam.m_start].m_element->GetID());
+            beamSpan->SetEndid("#" + atoms[beam.m_end].m_element->GetID());
+            measure->AddChild(beamSpan);
         }
 
         // from the outside in: where a tuplet and a beam hold the same notes, the tuplet holds the beam
-        std::vector<Range> ranges = tuplets;
-        ranges.insert(ranges.end(), divided.begin(), divided.end());
         std::stable_sort(ranges.begin(), ranges.end(), [](const Range &a, const Range &b) {
             if (a.m_start != b.m_start) return a.m_start < b.m_start;
             if (a.m_end != b.m_end) return a.m_end > b.m_end;

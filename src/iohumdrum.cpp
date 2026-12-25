@@ -24481,6 +24481,7 @@ void HumdrumInput::prepareBeamAndTupletGroups(
     }
 
     mergeTupletsCuttingBeam(tgs);
+    separateCrossedBeams(tgs);
     resolveTupletBeamTie(tgs);
     assignTupletScalings(tgs);
 
@@ -24895,6 +24896,48 @@ void HumdrumInput::mergeTupletsCuttingBeam(std::vector<humaux::HumdrumBeamAndTup
             continue;
         }
         newtg.at(i)->numscale *= scaleadj.at(i);
+    }
+}
+
+//////////////////////////////
+//
+// HumdrumInput::separateCrossedBeams -- A beam in which a tuplet begins that
+//    ends after it, or ends that began before it, can neither hold that tuplet
+//    in MEI nor be held by it: it is a beamSpan, as a beam over a barline is.
+//    (Its end was not found inside the tuplet, and the notes after it went
+//    into the beam.  MuseNote RC505.)
+//
+
+void HumdrumInput::separateCrossedBeams(std::vector<humaux::HumdrumBeamAndTuplet> &tg)
+{
+    bool inTuplet = false;
+    for (int i = 0; i < (int)tg.size(); ++i) {
+        int end = tg.at(i).beamstart ? i : (int)tg.size();
+        while ((end < (int)tg.size()) && (tg.at(end).beamend != tg.at(i).beamstart)) {
+            ++end;
+        }
+        if (end < (int)tg.size()) {
+            bool begunBefore = inTuplet;
+            bool begunInside = false;
+            bool crossed = false;
+            for (int j = i; j <= end; ++j) {
+                if (tg.at(j).tupletstart && (j > i)) {
+                    begunInside = true;
+                }
+                if (tg.at(j).tupletend) {
+                    crossed = crossed || (begunBefore && (j < end));
+                    begunBefore = false;
+                    begunInside = false;
+                }
+            }
+            if (crossed || begunInside) {
+                tg.at(i).token->setValue("auto", "beamSpanStart", 1);
+                m_beamSpanStartDatabase.push_back(tg.at(i).token);
+                tg.at(i).beamstart = 0;
+                tg.at(end).beamend = 0;
+            }
+        }
+        inTuplet = (inTuplet || tg.at(i).tupletstart) && !tg.at(i).tupletend;
     }
 }
 
