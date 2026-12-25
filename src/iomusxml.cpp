@@ -3117,6 +3117,8 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
     this->NoteJumpWordsOfBar(index, barTime);
 
     this->MatchTies(measure);
+    this->MatchTiesOverNotes(measure);
+    m_restPositions.clear();
     // A tie whose voice went on without it, and that no other voice ended, is left out (it ties nothing: it was
     // drawn and played to a later note of its pitch). One whose voice has nothing more in this measure waits for
     // the next measure's first notes, once.
@@ -3193,6 +3195,57 @@ void MusicXmlInput::MatchTies(const Measure *measure)
         else {
             ++iter;
         }
+    }
+}
+
+void MusicXmlInput::MatchTiesOverNotes(const Measure *measure)
+{
+    // MusicXML 4.0 ties two notes of one pitch by a start on the first and a stop on the second, and says nothing of
+    // what the voice plays between them: a note on the other staff under one beam, the rest of a broken chord that is
+    // held. So a stop that no neighbour ended (EndsAt) ends the last start of its pitch before it in the bar: one of
+    // its voice, or of a voice that ends where the stop's note begins. Over notes alone, no rest; and not where a
+    // printed note between them starts a tie the file never stops, as in files that write a slur as ties: joined, its
+    // last note was not played (W55). A stop that comes after other notes of the next bar ends such a slur too: in the
+    // songs each has a word of its own, sung anew
+    const auto isStoppedLater = [this](const musicxml::OpenTie &tie) {
+        return std::any_of(m_tieStopStack.begin(), m_tieStopStack.end(), [&tie](const musicxml::CloseTie &stop) {
+            return (stop.m_onset >= tie.m_end) && tie.m_note->IsEnharmonicWith(stop.m_note);
+        });
+    };
+    for (auto stop = m_tieStopStack.begin(); stop != m_tieStopStack.end();) {
+        auto start = m_tieStack.end();
+        for (auto open = m_tieStack.begin(); open != m_tieStack.end(); ++open) {
+            if (open->m_carried || (open->m_measure != measure) || (open->m_end > stop->m_onset)) continue;
+            if (!open->m_note->IsEnharmonicWith(stop->m_note)) continue;
+            if (start == m_tieStack.end() || (open->m_end >= start->m_end)) start = open;
+        }
+        bool isJoined = (start != m_tieStack.end());
+        if (isJoined) {
+            const int voice = start->m_layerNum;
+            const bool isOwnVoice = (voice == stop->m_layerNum);
+            const int last = isOwnVoice ? stop->m_position : m_voicePositions[voice] + 1;
+            if (!isOwnVoice) {
+                const Object *layer = start->m_note->GetFirstAncestor(LAYER);
+                const auto end = std::find_if(m_layerEndTimes.begin(), m_layerEndTimes.end(),
+                    [layer](const auto &entry) { return entry.first == layer; });
+                isJoined = (end != m_layerEndTimes.end()) && (end->second.m_time == stop->m_onset);
+            }
+            const std::set<int> &rests = m_restPositions[voice];
+            const auto rest = rests.upper_bound(start->m_position);
+            if ((rest != rests.end()) && (*rest < last)) isJoined = false;
+            for (const musicxml::OpenTie &between : m_tieStack) {
+                if ((between.m_layerNum != voice) || (between.m_measure != measure)) continue;
+                if ((between.m_position <= start->m_position) || (between.m_position >= last)) continue;
+                if ((between.m_note->GetVisible() != BOOLEAN_false) && !isStoppedLater(between)) isJoined = false;
+            }
+        }
+        if (!isJoined) {
+            ++stop;
+            continue;
+        }
+        this->EndTie(start->m_tie, stop->m_note);
+        m_tieStack.erase(start);
+        stop = m_tieStopStack.erase(stop);
     }
 }
 
@@ -4506,6 +4559,7 @@ void MusicXmlInput::ReadMusicXmlNote(
     int voicePosition = m_voicePositions[layer->GetN()];
     if (!rest || !HasAttributeWithValue(node, "print-object", "no")) {
         if (!isChord && !node.child("grace")) voicePosition = ++m_voicePositions[layer->GetN()];
+        if (rest) m_restPositions[layer->GetN()].insert(voicePosition);
         this->PassTies(layer->GetN(), voicePosition);
     }
     if (m_ppq <= 0 && duration && !typeStr.empty()) {

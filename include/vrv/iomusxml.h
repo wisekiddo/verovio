@@ -663,6 +663,8 @@ private:
     /** How many containers other than beams are open in [layer] */
     int ContainersAroundBeams(Layer *layer) const;
     void MatchTies(const Measure *measure);
+    // ends the ties of the bar that go over other notes of their voice (MuseNote RC549, RC550)
+    void MatchTiesOverNotes(const Measure *measure);
     ///@}
 
     /**
@@ -948,6 +950,8 @@ private:
     // the notes and drawn rests of each layer of the part so far (a chord counts once, a grace note not): the place
     // of a note in its voice, by which a tie finds the next note of its voice
     std::map<int, int> m_voicePositions;
+    // the places of the bar's rests that are drawn, by voice (MuseNote RC549)
+    std::map<int, std::set<int>> m_restPositions;
     /* The stack for tie stops that might come before that tie was opened */
     std::vector<musicxml::CloseTie> m_tieStopStack;
     /* The stack for hairpins */
