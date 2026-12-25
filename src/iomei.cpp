@@ -4180,6 +4180,47 @@ namespace {
 
 } // namespace
 
+namespace {
+
+    // Keep one tie between the same two notes, and one fermata on the same side of the same note: the one on the
+    // note's own staff (a file can name another: Beethoven's quartet), then the one that says more. MEI has an element
+    // "instead" of the note's attribute where there is more to say (att.fermataPresent, att.tiePresent): a file with
+    // both says one mark, and a copy saved before this has both as elements. What an editorial element holds stays
+    // (MuseNote RC530)
+    void DropMarksSaidTwice(Doc *doc)
+    {
+        const auto says = [](const Object *mark) {
+            const TimePointInterface *point = mark->GetTimePointInterface();
+            const Object *measure = mark->GetFirstAncestor(MEASURE);
+            const Object *start = measure ? measure->FindDescendantByID(ExtractIDFragment(point->GetStartid())) : NULL;
+            const Staff *staff = start ? vrv_cast<const Staff *>(start->GetFirstAncestor(STAFF)) : NULL;
+            const AttStaffIdent *shown = dynamic_cast<const AttStaffIdent *>(start);
+            const xsdPositiveInteger_List named = point->GetStaff();
+            const bool ownStaff = named.empty() || !staff || (shown && (shown->GetStaff() == named))
+                || (std::find(named.begin(), named.end(), staff->GetN()) != named.end());
+            ArrayOfStrAttr attributes;
+            return std::make_pair(ownStaff, mark->GetAttributes(&attributes));
+        };
+        for (const ClassId classId : { FERMATA, TIE }) {
+            std::map<std::pair<std::string, std::string>, Object *> kept;
+            for (Object *mark : doc->FindAllDescendantsByType(classId)) {
+                const TimePointInterface *point = mark->GetTimePointInterface();
+                assert(point);
+                const TimeSpanningInterface *span = mark->GetTimeSpanningInterface();
+                if (!point->HasStartid() || (span && !span->HasEndid())) continue;
+                if (mark->GetFirstAncestorInRange(EDITORIAL_ELEMENT, EDITORIAL_ELEMENT_max)) continue;
+                std::string where = span ? span->GetEndid() : "above";
+                if (!span && (vrv_cast<Fermata *>(mark)->GetPlace() == STAFFREL_below)) where = "below";
+                Object *&one = kept[{ point->GetStartid(), where }];
+                Object *other = mark;
+                if (!one || (says(mark) > says(one))) std::swap(one, other);
+                if (other) other->GetParent()->DeleteChild(other);
+            }
+        }
+    }
+
+} // namespace
+
 bool MEIInput::ReadDoc(pugi::xml_node root)
 {
     pugi::xml_node current;
@@ -4342,6 +4383,7 @@ bool MEIInput::ReadDoc(pugi::xml_node root)
         if (success) {
             m_doc->ConvertToPageBasedDoc();
             m_doc->ConvertMarkupDoc(!m_doc->GetOptions()->m_preserveAnalyticalMarkup.GetValue());
+            DropMarksSaidTwice(m_doc);
         }
 
         if (success && !m_hasScoreDef) {
@@ -4424,6 +4466,7 @@ bool MEIInput::ReadIncipits(pugi::xml_node root)
     if (success) {
         m_doc->ConvertToPageBasedDoc();
         m_doc->ConvertMarkupDoc(!m_doc->GetOptions()->m_preserveAnalyticalMarkup.GetValue());
+        DropMarksSaidTwice(m_doc);
     }
 
     return success;
