@@ -9861,6 +9861,10 @@ bool HumdrumInput::convertSystemMeasure(int &line)
     }
     else if (m_multirest[line] < 0) {
         // this is a whole-measure rest, but it is part of a multirest sequence.
+        // (The break after the last of them is the rest's: it was lost where the bar was taken in. MuseNote RC573)
+        if (m_breaks) {
+            checkForLayoutBreak(endline);
+        }
         line = endline;
         return true;
     }
@@ -21039,7 +21043,8 @@ int HumdrumInput::getMeasureDifference(hum::HTp starttok, hum::HTp endtok)
     int endline = endtok->getLineIndex();
     int counter = 0;
     for (int i = startline; i <= endline; ++i) {
-        if (infile[i].isBarline()) {
+        // (a bar taken into a rest of several is no measure of its own: each was counted, MuseNote RC573)
+        if (infile[i].isBarline() && (m_multirest.at(i) >= 0)) {
             counter++;
         }
     }
@@ -21064,7 +21069,8 @@ int HumdrumInput::getMeasureDifference(
     int i = startline;
     int lastBarline = -1;
     while ((i < infile.getLineCount()) && (infile[i].getDurationFromStart() < endtime)) {
-        if (infile[i].isBarline()) {
+        // (not one of a bar taken into a rest of several: MuseNote RC573)
+        if (infile[i].isBarline() && (m_multirest.at(i) >= 0)) {
             // probably deal with invisible barlines
             counter++;
             lastBarline = i;
@@ -21084,6 +21090,8 @@ int HumdrumInput::getMeasureDifference(
     // If the time signature bottom has changed, meterunit will need to be updated...
     hum::HumNum lastbartime = infile[lastBarline].getDurationFromStart();
     tstamp = endtime - lastbartime;
+    // (a beat of a rest of several bars is as many as they are: MuseNote RC573)
+    tstamp /= std::max(m_multirest.at(lastBarline), 1);
     tstamp *= meterunit;
     tstamp /= 4;
     tstamp += 1;
@@ -32894,17 +32902,22 @@ std::vector<int> HumdrumInput::analyzeMultiRest(hum::HumdrumFile &infile)
     // A whole-measure rest whose measure ends with words (a text on its closing barline, where MuseNote's Humdrum
     // export writes the words that end a measure: "D.S. al Fine") keeps its measure, alone: neither folded into the
     // rests before it nor taking the rests after it. (Folded, its words were lost with its barline. MuseNote patch
-    // 183, RC268.)
+    // 183, RC268.) So does one with a rehearsal mark after its start, which its line before the bar says ("qo"), and
+    // one of these that has a dynamic or words at its start too: in a rest of several bars the mark stood at a place of
+    // them all. (MuseNote RC573.)
     for (int i = 0; i + 1 < (int)wholerest.size(); ++i) {
-        if (wholerest[i] != 1) {
-            continue;
-        }
+        bool marked = false;
         for (int j = 0; j < infile[barindex[i + 1]].getFieldCount(); ++j) {
             hum::HTp tok = infile.token(barindex[i + 1], j);
-            if (tok->isKernLike() && !tok->getLayoutParameter("TX", "t").empty()) {
-                wholerest[i] = 0;
-                break;
-            }
+            marked = marked || (tok->isKernLike() && !tok->getLayoutParameter("TX", "t").empty());
+        }
+        for (int j = (i > 0) ? dataline[i - 1] + 1 : 0; j < dataline[i]; ++j) {
+            const std::string &text = infile[j];
+            marked = marked || ((text.compare(0, 8, "!!LO:REH") == 0) && (text.find(":qo=") != std::string::npos));
+        }
+        if (marked) {
+            wholerest[i] = 0;
+            textrest[i] = 0;
         }
     }
 
@@ -32962,7 +32975,8 @@ std::vector<int> HumdrumInput::analyzeMultiRest(hum::HumdrumFile &infile)
             else if (held.isReference()) {
                 return true;
             }
-            else if (held.isCommentGlobal()) {
+            else if (held.isCommentGlobal() && (j < dataline[i])) {
+                // (after the bar's rest it is of the bar that follows: MuseNote RC573)
                 const std::string &text = held;
                 if ((text.compare(0, 5, "!!LO:") == 0) && (text != "!!LO:LB") && (text != "!!LO:PB")) {
                     return true;

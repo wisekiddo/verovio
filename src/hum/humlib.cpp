@@ -102003,6 +102003,7 @@ bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
 	m_hasTremolo = false;
 	m_staffPrograms.clear();
 	m_pedals.clear();
+	m_barsOfRest.clear();
 
 	bool status = true; // for keeping track of problems in conversion process.
 
@@ -102327,6 +102328,11 @@ HumNum Tool_mei2hum::timeOfBeat(GridMeasure* gm, double beat, int meterunit) {
 		meterunit = 4;
 	}
 	double quarters = (beat - 1.0) * 4.0 / meterunit;
+	auto rest = m_barsOfRest.find(gm);
+	if (rest != m_barsOfRest.end()) {
+		// (from the start of this one of the rest's measures: see barOfRest())
+		quarters = quarters * rest->second.first - rest->second.second * gm->getDuration().getFloat();
+	}
 	for (GridSlice* slice : *gm) {
 		if (!slice->isNoteSlice()) {
 			continue;
@@ -102337,6 +102343,52 @@ HumNum Tool_mei2hum::timeOfBeat(GridMeasure* gm, double beat, int meterunit) {
 		}
 	}
 	return nearestFraction(quarters, 2520);
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::barOfRest -- Of the measures that a rest of several is
+//    written out as, the one (from 0) that its beat [beat] stands in, where
+//    [gm] is one of them; 0 for any other measure.  The score has the rest
+//    as one <measure>, as long on the page as one of them, and a beat in it
+//    stands for as many as they are.  (MuseNote RC573.)
+//
+
+int Tool_mei2hum::barOfRest(GridMeasure* gm, double beat, int meterunit) {
+	auto rest = m_barsOfRest.find(gm);
+	double length = gm->getDuration().getFloat();
+	if ((rest == m_barsOfRest.end()) || !(length > 0)) {
+		return 0;
+	}
+	int bars = rest->second.first;
+	double quarters = (beat - 1.0) * 4.0 / ((meterunit < 1) ? 4 : meterunit) * bars;
+	// (a beat written in decimals is as near to a measure's start as timeOfBeat() takes it)
+	return (int)std::max(0.0, std::min(bars - 1.0, floor((quarters + 0.001) / length)));
+}
+
+
+
+//////////////////////////////
+//
+// Tool_mei2hum::goesWith -- Whether a mark is written with the measure
+//    [gm]: of those a rest of several is written out as, with the one it
+//    stands in, and with the first where it says no beat.  (MuseNote RC573.)
+//
+
+bool Tool_mei2hum::goesWith(xml_node mark, GridMeasure* gm) {
+	auto rest = m_barsOfRest.find(gm);
+	if (rest == m_barsOfRest.end()) {
+		return true;
+	}
+	double beat = 1.0;
+	readNumber(mark.attribute("tstamp").value(), beat);
+	int staffnum = mark.attribute("staff").as_int(1);
+	if ((staffnum < 1) || (staffnum > m_staffcount)) {
+		staffnum = 1;
+	}
+	return barOfRest(gm, beat, m_currentMeterUnit.at(staffnum - 1)) == rest->second.second;
 }
 
 
@@ -102666,10 +102718,26 @@ void Tool_mei2hum::processHairpin(hairpin_info& info) {
 	// unit below is kept by staff: its index went on with the measures,
 	// and was read past the end of the vector for every hairpin that ends
 	// in a later measure.)
-	if (!(measure >= 0) || (measure > 100000) || ((m_outdata.end() - myit) <= (int)measure)) {
+	if (!(measure >= 0) || (measure > 100000)) {
 		return;
 	}
-	myit += (int)measure;
+	// (A rest of several measures is one of the score's: from any of those it
+	// is written out as, the next is the one after them all, and it ends in
+	// the one of them it says.  Each was counted.  MuseNote RC573.)
+	int inRest = 0;
+	for (int i=0; i<=(int)measure; i++) {
+		if (i > 0) {
+			auto rest = m_barsOfRest.find(*myit);
+			int left = (rest == m_barsOfRest.end()) ? 1 : rest->second.first - rest->second.second;
+			if ((m_outdata.end() - myit) <= left) {
+				return;
+			}
+			myit += left;
+		}
+		auto rest = m_barsOfRest.find(*myit);
+		inRest = (rest == m_barsOfRest.end()) ? 0 : rest->second.second;
+	}
+	myit += barOfRest(*myit, endtime + 1.0, info.meterunit) - inRest;
 	info.closedIn = *myit;
 	info.closed = lineOf(*myit, endtime, atEnd);
 	info.closedAtEnd = atEnd;
@@ -104043,14 +104111,16 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 			}
 			bool first = true;
 			int number = 0;
+			const int all = bars;
 			do {
-				// Its marks, with the first of the measures it is written
-				// out as.  (Each of them took them again: a tempo, words or
-				// a rehearsal mark came back once a measure.  MuseNote
-				// RC344.)
-				m_laterBarOfRest = !first;
+				// Its marks, each with the one of the measures it is written
+				// out as that it stands in: goesWith().  (Each of them took
+				// them all again: a tempo, words or a rehearsal mark came
+				// back once a measure.  MuseNote RC344.  Then the first took
+				// them all.  MuseNote RC573.)
+				m_barOfRest = { all, all - bars };
 				starttime = parseMeasure(children[i], starttime);
-				m_laterBarOfRest = false;
+				m_barOfRest = { 1, 0 };
 				// The measures it is written out as are numbered on from the
 				// first, which takes the rest's own number (as the measure
 				// after the rest is numbered).  (Each took that number: a
@@ -104062,12 +104132,15 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 				}
 				// Its chord symbols, now that its notes and its length are
 				// known (parseMeasure() has just made the measure they are
-				// written into, the last of m_outdata).  Those of a
-				// multi-measure rest go with the first of the measures it
-				// is written out as: under every one of them, a reader
-				// could not fold the rests into one again.
-				for (xml_node harm = first ? children[i].child("harm") : xml_node(); harm; harm = harm.next_sibling("harm")) {
-					parseHarm(harm, starttime);
+				// written into, the last of m_outdata).  Each of a
+				// multi-measure rest's goes with the one of the measures it
+				// is written out as that it stands in, as its marks do:
+				// under every one of them, a reader could not fold the rests
+				// into one again.
+				for (xml_node harm = children[i].child("harm"); harm; harm = harm.next_sibling("harm")) {
+					if (goesWith(harm, m_outdata.back())) {
+						parseHarm(harm, starttime);
+					}
 				}
 				first = false;
 				// The measure's own barline closes the last of the measures
@@ -104460,6 +104533,9 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 
 	GridMeasure* gm = m_outdata.addMeasureToBack();
 	gm->setTimestamp(starttime QUARTER_CONVERT);
+	if (m_barOfRest.first > 1) {
+		m_barsOfRest[gm] = m_barOfRest;
+	}
 	m_untimedRests.clear();
 
 	// The number its barline is written with, which a reader numbers the
@@ -104549,7 +104625,12 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 		}
 		for (xml_node mark : marks) {
 			string name = mark.name();
-			if (name == "dynam") {
+			if (!goesWith(mark, gm)) {
+				continue;
+			}
+			if (name == "hairpin") {
+				parseHairpin(mark, starttime);
+			} else if (name == "dynam") {
 				parseDynam(mark, starttime);
 			} else if (name == "breath") {
 				parseBreath(mark);
@@ -104567,13 +104648,6 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 
 	for (int i=0; i<(int)children.size(); i++) {
 		string nodename = children[i].name();
-		if (m_laterBarOfRest && ((nodename == "pedal") || (nodename == "breath") || (nodename == "dynam")
-				|| (nodename == "hairpin") || (nodename == "tempo") || (nodename == "dir")
-				|| (nodename == "repeatMark") || (nodename == "reh"))) {
-			// written with the first of the measures a multi-measure rest
-			// is written out as (MuseNote RC344)
-			continue;
-		}
 		if (nodename == "staff") {
 			// A staff the score does not have is left out: its number is
 			// the file's own, and what stands on a staff is looked up by
@@ -104636,7 +104710,7 @@ HumNum Tool_mei2hum::parseMeasure(xml_node measure, HumNum starttime) {
 		} else if (nodename == "dynam") {
 			marks.push_back(children[i]);
 		} else if (nodename == "hairpin") {
-			parseHairpin(children[i], starttime);
+			marks.push_back(children[i]);
 		} else if (nodename == "harm") {
 			// A chord symbol is written when the notes of its measure are
 			// known, wherever it stands in it: by who called.
@@ -106532,7 +106606,7 @@ HumNum Tool_mei2hum::parseMRest(xml_node mrest, HumNum starttime, HumNum length)
 	// so.  MuseNote RC316.)  A multi-measure rest's go with the first of the
 	// measures it is written out as, as its marks do: each took its own
 	// @fermata again, and it came back once a measure.  (MuseNote RC344.)
-	if (!m_laterBarOfRest) {
+	if (m_barOfRest.second == 0) {
 		m_fermata = false;
 		processLinkedNodes(tok, mrest);
 		if (!m_fermata) {

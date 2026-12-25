@@ -423,6 +423,11 @@ public:
     ///@{
     void ClearTempos() { m_tempos.clear(); }
     void AddTempo(const Fraction &offset, double tempo);
+    // Moves each to its time in a measure that lasts so many times its length (a multi-bar rest: MuseNote RC573)
+    void StretchTempos(int factor)
+    {
+        for (auto &[offset, tempo] : m_tempos) offset = offset * factor;
+    }
     const std::vector<std::pair<Fraction, double>> &GetTempos() const { return m_tempos; }
     /** The tempo at [offset]: the last one that starts at or before it (the current tempo where the bar keeps none) */
     double GetTempoAt(const Fraction &offset) const;

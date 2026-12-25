@@ -9457,6 +9457,8 @@ class Tool_mei2hum : public HumTool {
 		string getChildAccidVis      (vector<xml_node>& children);
 		void   parseBarline          (xml_node barLine, HumNum starttime);
 		HumNum     timeOfBeat        (GridMeasure* gm, double beat, int meterunit);
+		int        barOfRest         (GridMeasure* gm, double beat, int meterunit);
+		bool       goesWith          (xml_node mark, GridMeasure* gm);
 		GridSlice* sliceAtTime       (GridMeasure* gm, int staffindex, HumNum offset);
 		void       hideTime          (GridMeasure* gm, int staffindex, HumNum offset);
 		void       addHiddenVoices   (void);
@@ -9505,9 +9507,10 @@ class Tool_mei2hum : public HumTool {
 		string         m_beamPostfix;
 		string         m_tremoloMarkup;      // Tool_tremolo's markup for the next note or chord written (MuseNote RC132)
 		bool           m_hasTremolo = false; // a tremolo's markup was written: Tool_tremolo expands it
-		// the measure being written is one of the later measures a multi-measure rest is written out as, whose marks
-		// went with the first (MuseNote RC344)
-		bool           m_laterBarOfRest = false;
+		// The measures that a multi-measure rest is written out as: how many they are, and which of them (from 0) the one
+		// being written is (MuseNote RC344); and the same of each that is written (RC573)
+		pair<int, int> m_barOfRest = { 1, 0 };
+		map<GridMeasure*, pair<int, int>> m_barsOfRest;
 		std::map<int, int> m_staffPrograms;  // each staff's General MIDI program, from its instrDef (MuseNote RC176)
 		// Each tie's ends seen so far, by the tie: the time its start's note ends, the time its end's note starts, and
 		// the note (MuseNote RC136)

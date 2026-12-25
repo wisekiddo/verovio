@@ -2867,6 +2867,7 @@ bool MusicXmlInput::ReadMusicXmlPart(pugi::xml_node node, Section *section, shor
         if (!IsMultirestMeasure(i)) {
             Measure *measure = new Measure();
             m_measureCounts[measure] = i;
+            m_measuresOfPage.emplace(i, static_cast<int>(m_measuresOfPage.size()));
             this->ReadMusicXmlMeasure(xmlMeasure.node(), section, measure, nbStaves, staffOffset, i);
             // Add the measure to the system - if already there from a previous part we'll just merge the content
             this->AddMeasure(section, measure, i);
@@ -3103,15 +3104,26 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
         barTime = std::max(barTime, NearestTick(m_forwardReachPlace));
     }
 
+    // (a rest of several bars: its one measure is as long as a bar, MuseNote RC573)
+    if (m_multiRests.contains(index)) barTime = std::max(barTime, this->TicksOfTheBar());
+
     // set metcon to false for pickup measures: by the bar's time (by the cursor, a bar whose voice written last ends
     // early was marked not full: MuseNote RC116), against the meter as the reader's other full-bar tests measure it
     // (MuseNote RC193: this test multiplied an additive meter's counts, making 3+2/8 a bar of six eighths, and divided
-    // by the meter's unit, which a <time> with no <beat-type> leaves at 0)
-    if (barTime && !this->TicksFillTheBar(barTime)) {
+    // by the meter's unit, which a <time> with no <beat-type> leaves at 0). Both in the tick nearest to them: a bar of
+    // 3/8 at one tick a quarter is one and a half, and a rest of several such bars was told a pickup (MuseNote RC573)
+    const int barTicks = this->TicksOfTheBar();
+    if (barTime && barTicks && (barTime != barTicks)) {
         measure->SetMetcon(BOOLEAN_false);
     }
     // where the parts of the order of play that its segnos and codas begin start (MuseNote RC281)
-    this->StartPartsAtTargets(node, barTime);
+    pugi::xml_node lastBar = node;
+    for (int bar = index; m_multiRests.contains(index) && (bar < m_multiRests.at(index)); ++bar) {
+        const pugi::xml_node next = lastBar.next_sibling("measure");
+        if (!next) break; // (it says more bars than the file has)
+        lastBar = next;
+    }
+    this->StartPartsAtTargets(lastBar, barTime);
     // its jump instructions, its time and its last onset, for those that stand at its end, drawn ending at its
     // barline once every part is read (MuseNote RC426, W379)
     this->NoteJumpWordsOfBar(index, barTime);
@@ -3542,7 +3554,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
             }
             else {
                 const int measureDifference
-                    = m_measureCounts.at(measure) - m_bracketStack.front().second.m_lastMeasureCount;
+                    = this->MeasuresSince(m_bracketStack.front().second.m_lastMeasureCount, measure);
                 m_bracketStack.front().first->SetLendsym(
                     this->ConvertLineEndSymbol(bracket.attribute("line-end").as_string()));
                 if (measureDifference >= 0) {
@@ -3579,7 +3591,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
             std::vector<std::pair<ControlElement *, musicxml::OpenDashes>>::iterator iter = m_openDashesStack.begin();
             while (iter != m_openDashesStack.end()) {
                 if (iter->second.m_dirN == dashesNumber && iter->second.m_staffNum == staffNum) {
-                    const int measureDifference = m_measureCounts.at(measure) - iter->second.m_measureCount;
+                    const int measureDifference = this->MeasuresSince(iter->second.m_measureCount, measure);
                     if (measureDifference >= 0) {
                         if (iter->first->Is(DYNAM))
                             dynamic_cast<Dynam *>(iter->first)
@@ -3902,7 +3914,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
             std::vector<std::pair<Hairpin *, musicxml::OpenSpanner>>::iterator iter;
             for (iter = m_hairpinStack.begin(); iter != m_hairpinStack.end(); ++iter) {
                 if (iter->second.m_dirN == hairpinNumber) {
-                    const int measureDifference = m_measureCounts.at(measure) - iter->second.m_lastMeasureCount;
+                    const int measureDifference = this->MeasuresSince(iter->second.m_lastMeasureCount, measure);
                     if (measureDifference >= 0) {
                         iter->first->SetTstamp2(std::pair<int, double>(measureDifference, timeStamp));
                         drawEnd(iter->first, wedge->node());
@@ -4176,7 +4188,7 @@ void MusicXmlInput::ReadMusicXmlDirection(
         voiceNumber = (voiceNumber < 1) ? 1 : voiceNumber;
         if (HasAttributeWithValue(lead, "type", "stop")) {
             const int measureDifference
-                = m_measureCounts.at(measure) - m_bracketStack.front().second.m_lastMeasureCount;
+                = this->MeasuresSince(m_bracketStack.front().second.m_lastMeasureCount, measure);
             if (measureDifference >= 0) {
                 m_bracketStack.front().first->SetTstamp2(std::pair<int, double>(measureDifference, timeStamp));
                 drawEnd(m_bracketStack.front().first, lead);
@@ -5529,7 +5541,7 @@ void MusicXmlInput::ReadMusicXmlNote(
             = notations.node().select_node("ornaments/wavy-line[@type='stop']").node().attribute("number").as_int();
         std::vector<std::pair<Trill *, musicxml::OpenSpanner>>::iterator iter = m_trillStack.begin();
         while (iter != m_trillStack.end()) {
-            const int measureDifference = m_measureCounts.at(measure) - iter->second.m_lastMeasureCount;
+            const int measureDifference = this->MeasuresSince(iter->second.m_lastMeasureCount, measure);
             if (ToInt(iter->first->GetN()).value_or(0) == extNumber) {
                 (iter->first)
                     ->SetTstamp2(std::pair<int, double>(
@@ -6217,14 +6229,30 @@ bool MusicXmlInput::SoundOfScoreGives(const pugi::xml_node node, const std::stri
 void MusicXmlInput::ReadMultiRestMarks(pugi::xml_node from, pugi::xml_node bar, int bars, Measure *measure,
     const std::string &measureNum, const short int nbStaves, const short int staffOffset, Section *section)
 {
+    // The bars are one measure here, which lasts as long as they do: a mark of bar b, at the time t in it, stands at
+    // (b bars + t) of that whole (each was read at the first bar's start: MuseNote RC573). A quarter of the measure is
+    // as many as the bars are, and the divisions are counted so meanwhile (as few as DivisionsOf allows): the place is
+    // exact, and what a mark's <offset> says is in proportion too
+    const int barTicks = this->TicksOfTheBar();
+    const int ppq = m_ppq;
+    const int scale = std::clamp(std::numeric_limits<int>::max() / 64 / std::max(ppq, 1), 1, std::max(bars, 1));
+    m_ppq = ppq * scale;
     for (int b = 0; (b < bars) && bar; ++b, bar = bar.next_sibling("measure")) {
+        Fraction time;
         for (pugi::xml_node mark = (b == 0) ? from : bar.first_child(); mark; mark = mark.next_sibling()) {
+            const int ticks = mark.child("duration").text().as_int();
+            if (IsElement(mark, "note") && !mark.child("chord")) time = time + ticks;
+            if (IsElement(mark, "forward")) time = time + ticks;
+            if (IsElement(mark, "backup")) time = time - ticks;
+            this->SetPlace(
+                (Fraction(b) * barTicks + std::clamp(time, Fraction(0), Fraction(barTicks))) * Fraction(scale, bars));
             if (IsElement(mark, "direction")) {
                 this->ReadMusicXmlDirection(mark, measure, measureNum, staffOffset, section);
             }
             else if (IsElement(mark, "sound")) {
                 this->ReadMusicXmlSound(mark, measure, section);
-                this->MarkJumpsOfSound(mark, measure, "", 1.0);
+                this->MarkJumpsOfSound(
+                    mark, measure, "", (double)m_durTotal * (double)m_meterUnit / (double)(4 * m_ppq) + 1.0);
             }
             // Its own barlines, its first bar's and its last bar's, wherever the bar writes them, before its measure
             // is placed in the order of play (MuseNote RC110: one after the rest's attributes was lost; RC111: the
@@ -6232,19 +6260,15 @@ void MusicXmlInput::ReadMultiRestMarks(pugi::xml_node from, pugi::xml_node bar, 
             else if (IsElement(mark, "barline") && ((b == 0) || (b == bars - 1))) {
                 this->ReadMusicXmlBarLine(mark, measure, measureNum);
             }
-            // A chord symbol of its first bar stands where it would before the rest's attributes; one of a later bar
-            // has no place in the rest's one measure (MuseNote RC110)
+            // A chord symbol, as before the rest's attributes (one of a later bar had no place in the rest's one
+            // measure, and was left out: MuseNote RC110)
             else if (IsElement(mark, "harmony")) {
-                if (b == 0) {
-                    this->ReadMusicXmlHarmony(mark, measure, measureNum, nbStaves, staffOffset);
-                }
-                else {
-                    LogWarning("MusicXML import: a chord symbol in bar %s, inside a multi-bar rest, is left out",
-                        bar.attribute("number").as_string());
-                }
+                this->ReadMusicXmlHarmony(mark, measure, measureNum, nbStaves, staffOffset);
             }
         }
     }
+    m_ppq = ppq;
+    this->SetPlace(0);
 }
 
 bool MusicXmlInput::ReadMusicXmlBeamsAndTuplets(const pugi::xml_node &node, Layer *layer, bool isChord)
@@ -7861,6 +7885,19 @@ bool MusicXmlInput::TicksFillTheBar(int ticks) const
     // (a rest whose time cannot be measured against a meter keeps the whole-bar reading)
     if ((ticks <= 0) || (m_ppq <= 0) || (steps <= 0) || (m_meterUnit <= 0)) return true;
     return Fraction(ticks, 4 * m_ppq) == Fraction(steps, m_meterUnit);
+}
+
+int MusicXmlInput::MeasuresSince(int count, Measure *measure) const
+{
+    return m_measuresOfPage.at(m_measureCounts.at(measure)) - m_measuresOfPage.at(count);
+}
+
+int MusicXmlInput::TicksOfTheBar() const
+{
+    // (in fractions, whose terms stay within an int whatever meter the file says)
+    const Fraction steps = std::accumulate(m_meterCount.begin(), m_meterCount.end(), Fraction(0));
+    if ((m_ppq <= 0) || (steps <= 0) || (m_meterUnit <= 0)) return 0;
+    return NearestTick(steps * Fraction(4, m_meterUnit) * m_ppq);
 }
 
 Fraction MusicXmlInput::LengthOf(

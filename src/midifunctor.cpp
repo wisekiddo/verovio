@@ -320,7 +320,9 @@ FunctorCode InitMaxMeasureDurationFunctor::VisitMeasureEnd(Measure *measure)
     const Fraction barScoreTime = measure->m_measureAligner.GetRightAlignment()->GetTime() * SCORE_TIME_UNIT;
     const Fraction scoreTimeIncrement = barScoreTime * m_multiRestFactor;
     m_currentScoreTime = m_currentScoreTime + scoreTimeIncrement;
-    m_currentRealTimeSeconds += measure->GetRealTimeSecondsAt(barScoreTime) * m_multiRestFactor;
+    // (each change of tempo in the rest at its own time: MuseNote RC573)
+    measure->StretchTempos(m_multiRestFactor);
+    m_currentRealTimeSeconds += measure->GetRealTimeSecondsAt(scoreTimeIncrement);
 
     measure->ClearScoreTimeOffset();
     measure->AddScoreTimeOffset(m_currentScoreTime);

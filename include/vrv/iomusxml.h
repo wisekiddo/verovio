@@ -704,6 +704,11 @@ private:
      */
     /** Whether [ticks] are its bar's time by the meter (MuseNote RC56) */
     bool TicksFillTheBar(int ticks) const;
+    // the ticks of a bar of its meter; 0 where they cannot be told (MuseNote RC573)
+    int TicksOfTheBar() const;
+    // how many measures of the page [measure] is after the one of [count], which a line's end says (its @tstamp2): the
+    // bars of a rest of several bars are one of them (each was counted: MuseNote RC573)
+    int MeasuresSince(int count, Measure *measure) const;
     /** How long a note or rest of [ticks] is, in ticks: as its value says, where the file's divisions rounded that */
     Fraction LengthOf(const pugi::xml_node &node, Layer *layer, const std::string &typeStr, int dots, int ticks);
     /** Set the cursor to [place], and move it as a <backup> (less than nothing) or a <forward> says */
@@ -1045,6 +1050,8 @@ private:
     std::vector<std::pair<Arpeg *, musicxml::OpenArpeggio>> m_ArpeggioStack;
     /* a map for the measure counts storing the index of each measure created */
     std::map<Measure *, int> m_measureCounts;
+    // how many measures the page has before that of each count (MuseNote RC573)
+    std::map<int, int> m_measuresOfPage;
     /* each staff's key or meter change after the first bar, by the bar's count and the staff's @n (MuseNote RC127) */
     std::map<int, std::map<int, musicxml::StaffChange>> m_staffChanges;
     /* the first part's change of each bar, as it was written score-wide (MuseNote RC127) */
