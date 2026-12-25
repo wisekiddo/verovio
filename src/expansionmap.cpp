@@ -417,11 +417,10 @@ bool ExpansionMap::Copier::Begin(Expansion *expansion, Object *parent)
         }
         assert(referenceChild);
         parent->GetParent()->InsertAfter(referenceChild, newContainer);
-        m_map.GeneratePredictableIDs(parent, newContainer);
         // A copy of the container, recorded as each copy of a part is: the next is named after it, and it leads back
         // to the container as written. (Its name counted the copies recorded, which it was never one of: every new
         // container of a part was named the same, 30 sections "R-rend2" in an order four levels deep. MuseNote RC204)
-        m_map.AddExpandedIDToExpansionMap(parent->GetID(), newContainer->GetID());
+        m_map.NameCopy(parent, newContainer);
         m_map.RecordMade(newContainer);
         LogDebug("Creating new container <%s> for expansion element %s", newContainer->GetClassName().c_str(),
             newContainer->GetID().c_str());
@@ -460,18 +459,7 @@ void ExpansionMap::Copier::Play(Object *currSect, Object *parent)
         // clone current section/ending/rdg/lem and rename it, adding -"rend2" for the first repetition etc.
         Object *clonedObject = currSect->Clone();
         clonedObject->CloneReset();
-        m_map.GeneratePredictableIDs(currSect, clonedObject);
-
-        // get IDs of old and new sections and add them to m_map
-        std::vector<std::string> oldIds;
-        oldIds.push_back(currSect->GetID());
-        m_map.GetIDList(currSect, oldIds);
-        std::vector<std::string> clonedIds;
-        clonedIds.push_back(clonedObject->GetID());
-        m_map.GetIDList(clonedObject, clonedIds);
-        for (int i = 0; (i < (int)oldIds.size()) && (i < (int)clonedIds.size()); ++i) {
-            m_map.AddExpandedIDToExpansionMap(oldIds.at(i), clonedIds.at(i));
-        }
+        m_map.NameCopy(currSect, clonedObject);
 
         // go through cloned objects, find TimePointing/SpanningInterface, PListInterface, LinkingInterface
         m_map.UpdateIDs(clonedObject);
@@ -1143,26 +1131,29 @@ bool ExpansionMap::HasExpansionMap()
     return !m_groupOf.empty();
 }
 
-void ExpansionMap::GetIDList(Object *object, std::vector<std::string> &idList)
+void ExpansionMap::NameCopy(Object *source, Object *target)
 {
-    for (Object *o : object->GetChildren()) {
-        idList.push_back(o->GetID());
-        this->GetIDList(o, idList);
-    }
+    std::vector<std::pair<std::string, std::string>> named;
+    this->GeneratePredictableIDs(source, target, named);
+    for (const auto &[id, copy] : named) this->AddExpandedIDToExpansionMap(id, copy);
 }
 
-void ExpansionMap::GeneratePredictableIDs(Object *source, Object *target)
+void ExpansionMap::GeneratePredictableIDs(
+    Object *source, Object *target, std::vector<std::pair<std::string, std::string>> &named) const
 {
-    target->SetID(
-        source->GetID() + "-rend" + std::to_string(this->CountOf(source->GetID()) + 1));
+    const std::string id = source->GetID();
+    target->SetID(id + "-rend" + std::to_string(this->CountOf(id) + 1));
+    named.push_back({ id, target->GetID() });
 
-    ArrayOfObjects sourceObjects = source->GetChildren();
-    ArrayOfObjects targetObjects = target->GetChildren();
-    if (sourceObjects.size() <= 0 || sourceObjects.size() != targetObjects.size()) return;
-
-    unsigned i = 0;
-    for (Object *s : sourceObjects) {
-        this->GeneratePredictableIDs(s, targetObjects.at(i++));
+    // The copies stand in the order of what they copy, and what has none (Object::Clone: an <annot>, a <div>) is passed
+    // over. (All ids of both were paired by their place in two lists: after an <annot>, each note of a repeat had the
+    // name of the next. MuseNote RC626)
+    const ArrayOfObjects &copies = target->GetChildren();
+    size_t next = 0;
+    for (Object *child : source->GetChildren()) {
+        if (next == copies.size()) break;
+        if (copies[next]->GetClassId() != child->GetClassId()) continue;
+        this->GeneratePredictableIDs(child, copies[next++], named);
     }
 }
 

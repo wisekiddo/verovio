@@ -89,8 +89,8 @@ Object::Object(ClassId classId) : BoundingBox()
 
 Object *Object::Clone() const
 {
-    // This should never happen because the method should be overridden
-    assert(false);
+    // An element of a class that does not override this, an <annot> or a <div>, is left out of a copy (a debug build
+    // stopped at a passage that is played again and holds one: MuseNote RC626)
     return NULL;
 }
 

@@ -431,9 +431,10 @@ private:
 
     bool UpdateIDs(Object *object);
 
-    void GetIDList(Object *object, std::vector<std::string> &idList);
-
-    void GeneratePredictableIDs(Object *source, Object *target);
+    /** Names the copy [target] of [source] and all it holds, each after what it is a copy of, and records them */
+    void NameCopy(Object *source, Object *target);
+    void GeneratePredictableIDs(
+        Object *source, Object *target, std::vector<std::pair<std::string, std::string>> &named) const;
     /** What parent->FindDescendantByID(id) finds, from the ids recorded where they say (MuseNote RC93); [says] logs an
      * id held twice */
     Object *FindWritten(Object *parent, const std::string &id, bool says);
