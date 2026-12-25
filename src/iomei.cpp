@@ -8806,9 +8806,12 @@ bool MEIInput::ReadTupletSpanAsTuplet(Measure *measure, pugi::xml_node tupletSpa
         delete tuplet;
         return false;
     }
+    // (a note of a chord stands for the chord, which a tuplet holds whole)
+    if (Object *chord = start->GetFirstAncestor(CHORD)) start = vrv_cast<Chord *>(chord);
+    if (Object *chord = end->GetFirstAncestor(CHORD)) end = vrv_cast<Chord *>(chord);
 
-    LayerElement *startChild = dynamic_cast<LayerElement *>(start->GetLastAncestorNot(LAYER));
-    LayerElement *endChild = dynamic_cast<LayerElement *>(end->GetLastAncestorNot(LAYER));
+    Object *startChild = start->GetLastAncestorNot(LAYER);
+    Object *endChild = end->GetLastAncestorNot(LAYER);
 
     if (!startChild || !endChild || (startChild->GetParent() != endChild->GetParent())) {
         LogWarning("Start and end elements for <tupletSpan> '%s' not in the same layer", tuplet->GetID().c_str());
@@ -8816,8 +8819,34 @@ bool MEIInput::ReadTupletSpanAsTuplet(Measure *measure, pugi::xml_node tupletSpa
         return false;
     }
 
-    Layer *parentLayer = dynamic_cast<Layer *>(startChild->GetParent());
-    assert(parentLayer);
+    // The tuplet holds what stands from its start to its end, and no more: one element that holds both (a beam) goes in
+    // whole only where it begins and ends with them; otherwise the tuplet goes into it. (Every note of a longer beam
+    // was played in the tuplet's time: MuseNote RC551)
+    const auto begins = [start](const Object *element) {
+        while ((element != start) && element->GetChildCount()) element = element->GetFirst();
+        return (element == start);
+    };
+    const auto ends = [end](const Object *element) {
+        while ((element != end) && element->GetChildCount()) element = element->GetLast();
+        return (element == end);
+    };
+    const auto childWith = [](const Object *around, Object *descendant) {
+        while (descendant->GetParent() != around) descendant = descendant->GetParent();
+        return descendant;
+    };
+    while ((startChild == endChild) && (startChild != start) && (startChild != end)
+        && (!begins(startChild) || !ends(endChild))) {
+        const Object *around = startChild;
+        startChild = childWith(around, start);
+        endChild = childWith(around, end);
+    }
+    if (!begins(startChild) || !ends(endChild)) {
+        LogWarning(
+            "A beam or another group reaches over an end of <tupletSpan> '%s' and is taken into the tuplet whole",
+            tuplet->GetID().c_str());
+    }
+
+    Object *parent = startChild->GetParent();
 
     int startIdx = startChild->GetIdx();
     int endIdx = endChild->GetIdx();
@@ -8825,10 +8854,10 @@ bool MEIInput::ReadTupletSpanAsTuplet(Measure *measure, pugi::xml_node tupletSpa
     for (int i = endIdx; i >= startIdx; --i) {
         // Every child of the span goes into the tuplet, an editorial element too (a tuplet holds one). Only layer
         // elements did: any other child was detached and dropped (MuseNote RC260)
-        Object *child = parentLayer->DetachChild(i);
+        Object *child = parent->DetachChild(i);
         if (child) tuplet->InsertChild(child, 0);
     }
-    parentLayer->InsertChild(tuplet, startIdx);
+    parent->InsertChild(tuplet, startIdx);
 
     return true;
 }
