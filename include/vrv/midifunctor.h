@@ -180,11 +180,17 @@ public:
 protected:
     //
 private:
-    //
+    /**
+     * Have a note sound for this time after its own end, and the notes it is held from as much longer (MuseNote RC540)
+     */
+    void HoldOn(Note *note, const Fraction &time);
+
 public:
     //
 private:
-    //
+    // By the ties read so far: the notes each note is held from, and how long each sounds after its own end
+    std::map<Note *, std::vector<Note *>> m_heldFrom;
+    std::map<Note *, Fraction> m_holds;
 };
 //----------------------------------------------------------------------------
 // InitTimemapAdjustNotesFunctor

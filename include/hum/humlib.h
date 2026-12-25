@@ -9387,6 +9387,7 @@ class Tool_mei2hum : public HumTool {
 		void   startsInLayer        (xml_node parent, HumNum& now, vector<pair<HumNum, xml_node>>& starts);
 		void   prepareBeamSpans     (xml_document& doc);
 		void   prepareGlissandos    (xml_document& doc);
+		void   prepareLinkedTies    (xml_document& doc);
 		void   processNodeStartLinks(string& output, xml_node node,
 		                             vector<xml_node>& nodelist);
 		void   processNodeStopLinks(string& output, xml_node node,
@@ -9516,6 +9517,8 @@ class Tool_mei2hum : public HumTool {
 		// the note (MuseNote RC136)
 		map<xml_node, pair<HumNum, xml_node>> m_tieStarts;
 		map<xml_node, pair<HumNum, xml_node>> m_tieEnds;
+		// The ties of a chain that holds a note from one staff to another (MuseNote RC540)
+		set<xml_node> m_linkedTies;
 		// The beam spans written as beam marks on their first and last notes (MuseNote RC313)
 		set<xml_node> m_writtenBeamSpans;
 		// The glissandos written, each from a note or a chord to another (MuseNote RC316)

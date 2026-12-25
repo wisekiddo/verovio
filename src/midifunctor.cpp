@@ -59,6 +59,23 @@ namespace {
         return int(std::lround(ticks));
     }
 
+    // The time from the end of a note to the end of the one it is tied to. That is the other's length where the two are
+    // neighbours; other notes of the voice can stand between them (MuseNote RC549)
+    Fraction TimeFromEndToEnd(const Note *note1, const Note *note2)
+    {
+        const Measure *measure1 = vrv_cast<const Measure *>(note1->GetFirstAncestor(MEASURE));
+        const Measure *measure2 = vrv_cast<const Measure *>(note2->GetFirstAncestor(MEASURE));
+        const Fraction end = note2->GetScoreTimeOffset();
+        const Fraction time = end - note1->GetScoreTimeOffset();
+        if (measure1 == measure2) return time;
+        // (no tie of music goes over a whole bar: one that a file has wrong, into a bar far on, adds the length of its
+        // other note alone, as it did. Beethoven's quartet, MEI, ties bar 55 to bar 155)
+        if (!measure1 || !measure2 || (measure1->GetScoreTimeOffset() != measure2->GetScoreTimeOnset())) {
+            return end - note2->GetScoreTimeOnset();
+        }
+        return time + measure2->GetScoreTimeOnset() - measure1->GetScoreTimeOnset();
+    }
+
 } // namespace
 
 //----------------------------------------------------------------------------
@@ -381,18 +398,44 @@ FunctorCode InitTimemapTiesFunctor::VisitTie(Tie *tie)
         return FUNCTOR_CONTINUE;
     }
 
-    Fraction sttd2 = note2->GetScoreTimeTiedDuration();
-    Fraction std2 = note2->GetScoreTimeDuration();
+    // A tie holds a note on to one after it. One that goes back in time holds nothing, nor one from a note to itself or
+    // to another before it that begins with it: so no chain of ties leads back into itself
+    const Object *measure1 = note1->GetFirstAncestor(MEASURE);
+    const Object *measure2 = note2->GetFirstAncestor(MEASURE);
+    if (measure1 != measure2) {
+        if (measure1 && measure2 && Object::IsPreOrdered(measure2, measure1)) return FUNCTOR_SIBLINGS;
+    }
+    else if (note2->GetScoreTimeOnset() <= note1->GetScoreTimeOnset()) {
+        const bool isAtOnce = (note2->GetScoreTimeOnset() == note1->GetScoreTimeOnset());
+        if (!isAtOnce || !Object::IsPreOrdered(note1, note2)) return FUNCTOR_SIBLINGS;
+    }
 
-    if (sttd2 > 0) {
-        note1->SetScoreTimeTiedDuration(sttd2 + std2);
-    }
-    else {
-        note1->SetScoreTimeTiedDuration(std2);
-    }
+    // The other is not struck, and the first sounds to its end, or to the end of what that one is held into
     note2->SetScoreTimeTiedDuration(-1);
+    m_heldFrom[note2].push_back(note1);
+    Fraction time = TimeFromEndToEnd(note1, note2);
+    if (const auto held = m_holds.find(note2); held != m_holds.end()) time = time + held->second;
+    this->HoldOn(note1, time);
 
     return FUNCTOR_SIBLINGS;
+}
+
+void InitTimemapTiesFunctor::HoldOn(Note *note, const Fraction &time)
+{
+    // The ties of a chain are read in whatever order they stand: the second of three notes can be held into the third
+    // before the first is held into it (two staves of a bar, read one after the other), or after it, when it is held
+    // itself. That one was struck again (MuseNote RC540). A note that two ties hold on sounds as long as the longer
+    const auto [held, isFirst] = m_holds.emplace(note, time);
+    if (!isFirst) {
+        if (held->second >= time) return;
+        held->second = time;
+    }
+    const auto from = m_heldFrom.find(note);
+    if (from == m_heldFrom.end()) {
+        note->SetScoreTimeTiedDuration(std::max(Fraction(0), time));
+        return;
+    }
+    for (Note *before : from->second) this->HoldOn(before, TimeFromEndToEnd(before, note) + time);
 }
 
 //----------------------------------------------------------------------------

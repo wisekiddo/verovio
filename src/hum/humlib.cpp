@@ -102018,6 +102018,7 @@ bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
 	buildIdLinkMap(doc);
 	prepareBeamSpans(doc);
 	prepareGlissandos(doc);
+	prepareLinkedTies(doc);
 
 	auto score = doc.select_node("/mei/music/body/mdiv/score").node();
 
@@ -102199,6 +102200,9 @@ bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
 	writeTempoReadOtherwise(outfile);
 	// MuseNote RC342: each ornament's letters, by its steps, once the file is made
 	writeOrnamentSteps(outfile);
+	if (!m_linkedTies.empty()) {
+		outfile.appendLine("!!!RDF**kern: N = linked");
+	}
 	out << outfile;
 
 	return status;
@@ -106952,6 +106956,62 @@ static void doubleTieMark(string& text) {
 
 //////////////////////////////
 //
+// Tool_mei2hum::prepareLinkedTies -- The ties that hold a note from one
+//    staff to another.  A tie's marks are looked for in one staff's spine:
+//    those of a tie between two are linked, "N[", "N_" and "N]", and
+//    "!!!RDF**kern: N = linked" says so.  The other ties of its chain are
+//    as well, since a note in the middle has one mark for both of its
+//    ties.  (Such a tie was broken in two, and its note struck again.
+//    MuseNote RC540)
+//
+
+void Tool_mei2hum::prepareLinkedTies(xml_document& doc) {
+	m_linkedTies.clear();
+	map<string, xml_node> staffOf;
+	for (pugi::xpath_node found : doc.select_nodes("/mei/music/body//staff//note[@xml:id]")) {
+		xml_node staff = found.node().parent();
+		while (staff && (strcmp(staff.name(), "staff") != 0)) {
+			staff = staff.parent();
+		}
+		staffOf[found.node().attribute("xml:id").value()] = staff;
+	}
+	auto noteOf = [](xml_node tie, const char* end) {
+		string id = tie.attribute(end).value();
+		return ((!id.empty()) && (id[0] == '#')) ? id.substr(1) : id;
+	};
+	auto isTie = [](xml_node link) { return strcmp(link.name(), "tie") == 0; };
+	vector<xml_node> linked;
+	for (auto& [id, links] : m_startlinks) {
+		auto start = staffOf.find(id);
+		for (xml_node link : links) {
+			auto end = staffOf.find(noteOf(link, "endid"));
+			if (isTie(link) && (start != staffOf.end()) && (end != staffOf.end())
+					&& (strcmp(start->second.attribute("n").value(), end->second.attribute("n").value()) != 0)) {
+				linked.push_back(link);
+			}
+		}
+	}
+	while (!linked.empty()) {
+		xml_node tie = linked.back();
+		linked.pop_back();
+		if (!m_linkedTies.insert(tie).second) {
+			continue;
+		}
+		auto before = m_stoplinks.find(noteOf(tie, "startid"));
+		if (before != m_stoplinks.end()) {
+			std::copy_if(before->second.begin(), before->second.end(), std::back_inserter(linked), isTie);
+		}
+		auto after = m_startlinks.find(noteOf(tie, "endid"));
+		if (after != m_startlinks.end()) {
+			std::copy_if(after->second.begin(), after->second.end(), std::back_inserter(linked), isTie);
+		}
+	}
+}
+
+
+
+//////////////////////////////
+//
 // Tool_mei2hum::markTiesApart -- A tie whose second note does not start
 //    where its first ends (a rest, a space or another note between them)
 //    is a disjunct tie in Humdrum: [[ and ]], a middle __.  A reader joins
@@ -106968,7 +107028,8 @@ void Tool_mei2hum::markTiesApart(string& output, xml_node note, HumNum start, Hu
 	auto starts = m_startlinks.find(id);
 	if (starts != m_startlinks.end()) {
 		for (xml_node link : starts->second) {
-			if (strcmp(link.name(), "tie") != 0) {
+			// (a linked tie's two marks may stand apart as they are: MuseNote RC540)
+			if ((strcmp(link.name(), "tie") != 0) || m_linkedTies.count(link)) {
 				continue;
 			}
 			m_tieStarts[link] = std::make_pair(end, note);
@@ -107617,7 +107678,7 @@ void Tool_mei2hum::parseTieStart(string& output, xml_node node, xml_node tie) {
 
 	string nodename = node.name();
 	if (nodename == "note") {
-		output = "[" + output;
+		output = (m_linkedTies.count(tie) ? "N[" : "[") + output;
 	} else {
 		cerr << DKHTP << "a tie start attached to a "
 		     << nodename << " element" << endl;
@@ -107673,7 +107734,7 @@ void Tool_mei2hum::parseTieStop(string& output, xml_node node, xml_node tie) {
 				// (a tie that starts where this one ends; a slur or another mark is none: MuseNote RC121)
 				if ((string(item.name()) == "tie")
 						&& (strcmp(tie.attribute("endid").value(), item.attribute("startid").value()) == 0)) {
-					output += "_";
+					output += m_linkedTies.count(tie) ? "N_" : "_";
 					return;
 				}
 			}
@@ -107682,7 +107743,7 @@ void Tool_mei2hum::parseTieStop(string& output, xml_node node, xml_node tie) {
 
 	string nodename = node.name();
 	if (nodename == "note") {
-		output += "]";
+		output += m_linkedTies.count(tie) ? "N]" : "]";
 	} else {
 		cerr << DKHTP << "a tie end attached to a "
 		     << nodename << " element" << endl;
