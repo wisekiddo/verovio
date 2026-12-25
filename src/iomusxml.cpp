@@ -1741,6 +1741,25 @@ namespace {
         element->SetFontsize(size);
     }
 
+    // A grace note's or chord's stroke and time (MusicXML 4.0, <grace>). The stroke is @slash. The time is taken from
+    // the note before or after it by @steal-time-previous and @steal-time-following, a percentage of that note; with
+    // neither (or as much of both), one with a stroke takes it from the note before. (The stroke alone decided it:
+    // MuseNote RC531) MEI says the stroke by @stem.mod
+    template <class ELEMENT> void SetGraceAndStroke(ELEMENT *element, const pugi::xml_node &grace)
+    {
+        const bool stroke = grace.attribute("slash").as_bool();
+        const auto percentOf = [&grace](const char *name) { // (MusicXML's percent: 0 to 100)
+            const double value = grace.attribute(name).as_double();
+            return ((value > 0) && (value <= 100)) ? value : 0.0;
+        };
+        const double previous = percentOf("steal-time-previous");
+        const double following = percentOf("steal-time-following");
+        const bool before = (previous == following) ? stroke : (previous > following);
+        element->SetGrace(before ? GRACE_unacc : GRACE_acc);
+        if (stroke || before) element->SetStemMod(stroke ? STEMMODIFIER_1slash : STEMMODIFIER_none);
+        if (const double percent = std::max(previous, following); percent > 0) element->SetGraceTime(percent);
+    }
+
     // MuseNote patch 333 (RC502): whether the file is of Dolet for Sibelius before its version 4: "Dolet 3.2 for
     // Sibelius", "Dolet for Sibelius 1.3"
     bool IsDoletForSibeliusBefore4(const pugi::xml_node &root)
@@ -4686,15 +4705,7 @@ void MusicXmlInput::ReadMusicXmlNote(
                 this->KeepUnbracketedRatio(node, layer, chord);
                 m_elementStackMap.at(layer).push_back(chord);
                 element = chord;
-                if (grace) {
-                    if (grace.attribute("slash").as_bool()) {
-                        chord->SetGrace(GRACE_unacc);
-                        chord->SetStemMod(STEMMODIFIER_1slash);
-                    }
-                    else {
-                        chord->SetGrace(GRACE_acc);
-                    }
-                }
+                if (grace) SetGraceAndStroke(chord, grace);
             }
         }
         // If the current note is part of a chord.
@@ -4716,15 +4727,7 @@ void MusicXmlInput::ReadMusicXmlNote(
         }
 
         // single grace note
-        if (grace) {
-            if (grace.attribute("slash").as_bool()) {
-                note->SetGrace(GRACE_unacc);
-                note->SetStemMod(STEMMODIFIER_1slash);
-            }
-            else {
-                note->SetGrace(GRACE_acc);
-            }
-        }
+        if (grace) SetGraceAndStroke(note, grace);
         SetCueAndSize(note, cue, isDrawnSmall);
 
         // set attributes to the note if we are not in a chord

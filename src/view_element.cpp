@@ -1734,7 +1734,12 @@ void View::DrawStem(DeviceContext *dc, LayerElement *element, Layer *layer, Staf
 
     /************ Draw slash ************/
 
-    if ((stem->GetGrace() == GRACE_unacc) && !stem->IsInBeam()) {
+    // (a grace note's stroke is its @stem.mod; one that says none is drawn with it where it takes its time from the
+    // note before: MuseNote RC531)
+    const data_STEMMODIFIER stemMod = stem->GetDrawingStemMod();
+    const bool hasStroke = (stem->GetGrace() == GRACE_unacc) ? (stemMod != STEMMODIFIER_none)
+                                                             : (stem->HasGrace() && (stemMod == STEMMODIFIER_1slash));
+    if (hasStroke && !stem->IsInBeam()) {
         this->DrawAcciaccaturaSlash(dc, stem, staff);
     }
 
