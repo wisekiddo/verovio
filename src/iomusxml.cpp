@@ -4242,7 +4242,12 @@ void MusicXmlInput::ReadMusicXmlDirection(
     if (lead) {
         short int voiceNumber = lead.attribute("number").as_int();
         voiceNumber = (voiceNumber < 1) ? 1 : voiceNumber;
-        if (HasAttributeWithValue(lead, "type", "stop")) {
+        if (HasAttributeWithValue(lead, "type", "stop") && m_bracketStack.empty()) {
+            // (the first of an empty list was read, and the process ended: MuseNote RC611)
+            LogWarning("MusicXML import: the end of a principal voice in measure %s, which has no start, is left out",
+                measureNum.c_str());
+        }
+        else if (HasAttributeWithValue(lead, "type", "stop")) {
             const int measureDifference
                 = this->MeasuresSince(m_bracketStack.front().second.m_lastMeasureCount, measure);
             if (measureDifference >= 0) {
