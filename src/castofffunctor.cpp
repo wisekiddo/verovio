@@ -201,7 +201,7 @@ int CastOffLinesFunctor::CalcLineStartWidth() const
         // The room a line's first measure keeps clear of a system start line (AdjustXPosFunctor::VisitMeasure), which
         // the one-line layout keeps on its first measure only
         if (hasSystemStartLine) {
-            const int staffSize = staffDef->HasScale() ? staffDef->GetScale() : 100;
+            const int staffSize = staffDef->GetStaffSize();
             staffStart.minPos = m_doc->GetDrawingBarLineWidth(staffSize);
         }
         start.push_back(staffStart);
@@ -229,7 +229,7 @@ int CastOffLinesFunctor::CalcChangeWidth(const ScoreDef &scoreDef, const Measure
         }
         if (measure) {
             const BarLine *barLine = measure->GetRightBarLine();
-            const int staffSize = staffDef->HasScale() ? staffDef->GetScale() : 100;
+            const int staffSize = staffDef->GetStaffSize();
             const int right = (barLine->HasSelfBB() && !barLine->HasEmptyBB()) ? barLine->GetSelfX2() : 0;
             extents.minPos = right + m_doc->GetRightMargin(barLine) * m_doc->GetDrawingUnit(staffSize);
         }
@@ -369,7 +369,7 @@ CastOffLinesFunctor::ScoreDefExtent CastOffLinesFunctor::CalcClefExtent(const St
     const bool tablature = IsTablatureType(staffDef->GetNotationtype());
     // View::DrawClef draws no clef without a line to stand on, but a percussion clef
     if (!tablature && !clef->HasLine() && (clef->GetShape() != CLEFSHAPE_perc)) return extent;
-    const int staffSize = staffDef->HasScale() ? staffDef->GetScale() : 100;
+    const int staffSize = staffDef->GetStaffSize();
     // The staffDef's clef is in no document: its glyph is looked up in the document's resources
     const char32_t glyph = clef->GetClefGlyph(staffDef->GetNotationtype(), &m_doc->GetResources());
     if (glyph == 0) return extent;
@@ -402,7 +402,7 @@ CastOffLinesFunctor::ScoreDefExtent CastOffLinesFunctor::CalcKeyExtent(const Sta
         naturals = std::max(0, keySig->m_drawingCancelAccidCount - (sameType ? count : 0));
     }
     if ((count <= 0) && (naturals == 0)) return extent;
-    const int staffSize = staffDef->HasScale() ? staffDef->GetScale() : 100;
+    const int staffSize = staffDef->GetStaffSize();
     const int unit = m_doc->GetDrawingUnit(staffSize);
     // As View::DrawKeySig steps: a natural by its width and a step of its own (View::DrawKeySigCancellation), an
     // accidental by its advance and a step (View::DrawKeyAccid)
@@ -437,7 +437,7 @@ CastOffLinesFunctor::ScoreDefExtent CastOffLinesFunctor::CalcMeterExtent(const S
     extent.present = true;
     const MeterSig *meterSig = staffDef->GetCurrentMeterSig();
     if (!meterSig || (meterSig->GetVisible() == BOOLEAN_false)) return extent;
-    const int staffSize = staffDef->HasScale() ? staffDef->GetScale() : 100;
+    const int staffSize = staffDef->GetStaffSize();
     const int glyphSize = StaffNotationSize(staffDef, staffSize);
     // As View::DrawMeterSig draws it: an enclosing glyph and a symbol each stepped by its width; or its lines of
     // figures (View::DrawMeterSigFigures), the summands joined by their sign, each centred on the advance of the line

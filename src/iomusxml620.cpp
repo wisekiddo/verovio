@@ -6,7 +6,7 @@
 /////////////////////////////////////////////////////////////////////////////
 // MuseNote (fork patch 129): upstream Verovio 6.2.0's iomusxml.cpp (43f806031), frozen. It differs from upstream's file
 // by its include guard or its include of the frozen header, the namespace vrv::v620 around its own definitions, and the
-// guards marked "MuseNote patch 129" (and since, "MuseNote patch 142" and "MuseNote patch 249"): each takes from a
+// guards marked "MuseNote patch 129" (since then 142, 249 and 382 too): each takes from a
 // later fork patch only what keeps an input from ending the process, reading out of bounds or never coming back. For a
 // file 6.2.0 read, none changes the objects the reader builds (the ledger, patch 129, says what each changes). Nothing
 // else in it is ever edited. MuseNote 2.1 to 3.0.1 shipped this reader: the marks they stored name notes by the ids its
@@ -3133,7 +3133,8 @@ void MusicXmlInput::ReadMusicXmlNote(
                 MeterSig tmpMeterSig;
                 tmpMeterSig.SetCount({ m_meterCount, m_meterSign });
                 const int totalCount = tmpMeterSig.GetTotalCount();
-                for (int i = totalCount; i > 0; --i) {
+                // MuseNote patch 382: no more than COUNT_LIMIT, two thousand million filled the memory
+                for (int i = std::min(totalCount, COUNT_LIMIT); i > 0; --i) {
                     BeatRpt *slash = new BeatRpt;
                     this->AddLayerElement(layer, slash, duration);
                 }
@@ -4127,7 +4128,8 @@ void MusicXmlInput::ReadMusicXmlPrint(pugi::xml_node node, Section *section)
     assert(section);
 
     if (node.attribute("new-page").as_bool()) {
-        const int pageBreaks = node.attribute("blank-page").as_int() + 1;
+        // MuseNote patch 382: no more than COUNT_LIMIT, two thousand million filled the memory
+        const int pageBreaks = std::min(node.attribute("blank-page").as_int(), COUNT_LIMIT) + 1;
         for (int i = 0; i < pageBreaks; ++i) {
             Pb *pb = new Pb();
             section->AddChild(pb);

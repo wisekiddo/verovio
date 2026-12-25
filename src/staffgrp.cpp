@@ -117,8 +117,8 @@ int StaffGrp::GetMaxStaffSize() const
     for (const Object *child : childList) {
         staffDef = vrv_cast<const StaffDef *>(child);
         assert(staffDef);
-        if (staffDef->HasScale() && staffDef->GetScale() >= max) {
-            max = staffDef->GetScale();
+        if (staffDef->HasScale() && staffDef->GetStaffSize() >= max) {
+            max = staffDef->GetStaffSize();
         }
         else {
             max = 100;

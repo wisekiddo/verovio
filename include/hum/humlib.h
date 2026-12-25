@@ -9539,6 +9539,7 @@ class Tool_mei2hum : public HumTool {
 		vector<bool>   m_hasHarm;
 		vector<bool>   m_hasXmlids;
 		const int      m_maxstaff = 1000;
+		const int      m_verselimit = 100;   // MuseNote RC613
 
 		bool           m_fermata = false;     // set priority of note/fermata over note@fermata
 		vector<grace_info> m_gracenotes;      // buffer for storing grace notes

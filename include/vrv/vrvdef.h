@@ -743,6 +743,14 @@ enum MensuralCastOffType { MENSURAL_CAST_OFF_INIT = 0, MENSURAL_CAST_OFF_UNSET, 
 
 #define OCTAVE_OFFSET 4
 
+// The furthest place from a staff's lowest line, in steps: the octaves 0 to 9 of MEI and MusicXML reach less in any
+// clef (each ledger line was drawn of a place that a file's number put further off: MuseNote RC613)
+#define LOC_LIMIT 100
+
+// The most blank pages before a bar, and the most slashes in one, that a MusicXML reader makes of a number: far more
+// than a score has (two thousand million filled the memory: MuseNote RC613)
+#define COUNT_LIMIT 10000
+
 // The longest gap that a reader fills with spaces, in quarter notes: longer than any bar of music. A longer one is a
 // number gone wrong in the file, and would fill the memory (MuseNote RC544)
 #define GAP_LIMIT 10000

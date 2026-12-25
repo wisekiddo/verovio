@@ -2538,15 +2538,16 @@ short int MusicXmlInput::ReadMusicXmlPartAttributesAsStaffDef(
     assert(node);
     assert(staffGrp);
 
-    // First get the number of staves in the part
+    // First get the number of staves in the part (each is looked for among all: a file's 32767 took a minute, and no
+    // part has more than a few, MuseNote RC613)
+    constexpr int mostStaves = 100;
     short int nbStaves = 1;
     pugi::xpath_node staves = node.select_node("attributes[1]/staves");
     if (staves) {
-        // A part has one staff at the least. (A <staves> that is no number of staves, below 1 or more than the
-        // count's type holds, left the part with no staff at all, and its first note was put on the staff that
-        // was not there)
+        // A part has one staff at the least. (A <staves> that is no number of staves left the part with no staff at
+        // all, and its first note was put on the staff that was not there)
         const int count = staves.node().text().as_int();
-        nbStaves = ((count >= 1) && (count <= SHRT_MAX)) ? count : 1;
+        nbStaves = ((count >= 1) && (count <= mostStaves)) ? count : 1;
     }
     if (nbStaves > 1) {
         if (m_label) staffGrp->AddChild(m_label);
@@ -3135,10 +3136,10 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
 
     // read the content of the measure
     for (pugi::xml_node child : node) {
-        // first check if there is a multi measure rest
-        if (child.select_node(".//multiple-rest")) {
-            const pugi::xml_node multiRestNode = child.select_node(".//multiple-rest").node();
-            const int multiRestLength = multiRestNode.text().as_int();
+        // first check if there is a multi measure rest (one of fewer bars than one is none, MuseNote RC613)
+        const pugi::xml_node multiRestNode = child.select_node(".//multiple-rest").node();
+        const int multiRestLength = multiRestNode.text().as_int();
+        if (multiRestLength > 0) {
             const std::string symbols = multiRestNode.attribute("use-symbols").as_string();
             MultiRest *multiRest = new MultiRest;
             if (symbols == "no") {
@@ -3151,7 +3152,8 @@ bool MusicXmlInput::ReadMusicXmlMeasure(
             multiRest->SetNum(multiRestLength);
             Layer *layer = SelectLayer(1, measure);
             this->AddLayerElement(layer, multiRest);
-            m_multiRests[index] = index + multiRestLength - 1;
+            // (no part has more bars than are counted here)
+            m_multiRests[index] = index + std::min(multiRestLength, SHRT_MAX) - 1;
             this->ReadMusicXmlAttributes(child, section, measure, measureNum);
             // The marks of the bars the rest stands for are its own. (This bar was left here, and the bars after it
             // were read for their barlines alone: a segno, a To Coda or a D.S. in them was lost and the jump never
@@ -4717,7 +4719,8 @@ void MusicXmlInput::ReadMusicXmlNote(
                 MeterSig tmpMeterSig;
                 tmpMeterSig.SetCount({ m_meterCount, m_meterSign });
                 const int totalCount = tmpMeterSig.GetTotalCount();
-                for (int i = totalCount; i > 0; --i) {
+                // (no more than a bar can have: MuseNote RC613)
+                for (int i = std::min(totalCount, COUNT_LIMIT); i > 0; --i) {
                     BeatRpt *slash = new BeatRpt;
                     this->AddLayerElement(layer, slash, duration);
                 }
@@ -5823,7 +5826,8 @@ void MusicXmlInput::ReadMusicXmlPrint(pugi::xml_node node, Section *section)
     assert(section);
 
     if (node.attribute("new-page").as_bool()) {
-        const int pageBreaks = node.attribute("blank-page").as_int() + 1;
+        // (a positive integer, and no more than a score can have: MuseNote RC613)
+        const int pageBreaks = std::clamp(node.attribute("blank-page").as_int(), 0, COUNT_LIMIT) + 1;
         for (int i = 0; i < pageBreaks; ++i) {
             Pb *pb = new Pb();
             section->AddChild(pb);

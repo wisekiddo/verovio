@@ -44,7 +44,7 @@ FunctorCode AdjustAccidXFunctor::VisitAlignmentReference(AlignmentReference *ali
     assert(m_doc);
     ScoreDef *scoreDef = m_doc->GetCorrespondingScore(alignmentReference)->GetScoreDef();
     StaffDef *staffDef = scoreDef->GetStaffDef(alignmentReference->GetN());
-    int staffSize = (staffDef && staffDef->HasScale()) ? staffDef->GetScale() : 100;
+    int staffSize = staffDef ? staffDef->GetStaffSize() : 100;
 
     std::sort(accids.begin(), accids.end(), AccidSpaceSort());
     // process accid layer alignment

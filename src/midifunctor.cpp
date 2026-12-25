@@ -308,7 +308,7 @@ FunctorCode InitMaxMeasureDurationFunctor::VisitLayerElement(LayerElement *layer
     if (layerElement->Is(MULTIREST)) {
         MultiRest *multiRest = vrv_cast<MultiRest *>(layerElement);
         assert(multiRest);
-        m_multiRestFactor = multiRest->GetNum();
+        m_multiRestFactor = multiRest->GetBars();
     }
 
     return FUNCTOR_SIBLINGS;

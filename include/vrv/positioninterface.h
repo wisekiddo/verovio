@@ -8,6 +8,8 @@
 #ifndef __VRV_POSITION_INTERFACE_H__
 #define __VRV_POSITION_INTERFACE_H__
 
+#include <algorithm>
+
 #include "atts_shared.h"
 #include "interface.h"
 
@@ -45,7 +47,7 @@ public:
      * This is set by the CalcAlignmentPitchPosFunctor.
      */
     ///@{
-    void SetDrawingLoc(int drawingLoc) { m_drawingLoc = drawingLoc; }
+    void SetDrawingLoc(int drawingLoc) { m_drawingLoc = std::clamp(drawingLoc, -LOC_LIMIT, LOC_LIMIT); }
     int GetDrawingLoc() const { return m_drawingLoc; }
     ///@}
 

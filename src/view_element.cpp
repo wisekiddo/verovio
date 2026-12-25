@@ -1359,7 +1359,7 @@ void View::DrawMultiRest(DeviceContext *dc, LayerElement *element, Layer *layer,
     }
 
     // We do not support more than three chars
-    const int num = multiRest->HasNum() ? std::min(multiRest->GetNum(), 999) : 1;
+    const int num = std::min(multiRest->GetBars(), 999);
 
     const int multiRestThickness
         = m_doc->GetDrawingUnit(staffNotationSize) * m_doc->GetOptions()->m_multiRestThickness.GetValue();

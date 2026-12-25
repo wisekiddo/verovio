@@ -8,6 +8,8 @@
 #ifndef __VRV_MULTIREST_H__
 #define __VRV_MULTIREST_H__
 
+#include <algorithm>
+
 #include "atts_cmn.h"
 #include "atts_shared.h"
 #include "atts_visual.h"
@@ -50,6 +52,12 @@ public:
     PositionInterface *GetPositionInterface() override { return vrv_cast<PositionInterface *>(this); }
     const PositionInterface *GetPositionInterface() const override { return vrv_cast<const PositionInterface *>(this); }
     ///@}
+
+    /**
+     * The number of bars it stands for: its @num, a positive integer, and 1 where that says less or is missing
+     * (MuseNote RC613)
+     */
+    int GetBars() const { return std::max(this->GetNum(), 1); }
 
     /**
      * True if block style rendering applies

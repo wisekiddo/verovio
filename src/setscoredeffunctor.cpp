@@ -357,10 +357,7 @@ FunctorCode ScoreDefSetCurrentFunctor::VisitStaff(Staff *staff)
     staff->m_drawingTuning = vrv_cast<Tuning *>(m_currentStaffDef->FindDescendantByType(TUNING));
     staff->m_drawingLines = m_currentStaffDef->GetLines();
     staff->m_drawingNotationType = m_currentStaffDef->GetNotationtype();
-    staff->m_drawingStaffSize = 100;
-    if (m_currentStaffDef->HasScale()) {
-        staff->m_drawingStaffSize = m_currentStaffDef->GetScale();
-    }
+    staff->m_drawingStaffSize = m_currentStaffDef->GetStaffSize();
     if (staff->IsTabLuteGerman()) {
         staff->m_drawingStaffSize *= GERMAN_TAB_STAFF_RATIO;
     }
@@ -827,10 +824,7 @@ FunctorCode ScoreDefSetOssiaFunctor::VisitStaff(Staff *staff)
     staff->m_drawingTuning = vrv_cast<Tuning *>(m_currentStaffDef->FindDescendantByType(TUNING));
     staff->m_drawingLines = m_currentStaffDef->GetLines();
     staff->m_drawingNotationType = m_currentStaffDef->GetNotationtype();
-    staff->m_drawingStaffSize = 100;
-    if (m_currentStaffDef->HasScale()) {
-        staff->m_drawingStaffSize = m_currentStaffDef->GetScale();
-    }
+    staff->m_drawingStaffSize = m_currentStaffDef->GetStaffSize();
     staff->m_drawingStaffSize *= m_doc->GetOptions()->m_ossiaStaffSize.GetValue();
 
     return FUNCTOR_CONTINUE;

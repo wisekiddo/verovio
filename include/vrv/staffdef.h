@@ -8,6 +8,8 @@
 #ifndef __VRV_STAFFDEF_H__
 #define __VRV_STAFFDEF_H__
 
+#include <algorithm>
+
 #include "atts_mei.h"
 #include "atts_midi.h"
 #include "atts_shared.h"
@@ -66,6 +68,12 @@ public:
     VisibilityOptimization GetDrawingVisibility() const { return m_drawingVisibility; }
     void SetDrawingVisibility(VisibilityOptimization drawingIsVisible) { m_drawingVisibility = drawingIsVisible; }
     ///@}
+
+    /**
+     * The size of its staff in percent: its @scale, within what can be drawn, and 100 where it has none, or one that is
+     * no size (0, or no number). What is drawn is divided by a staff's unit, and goes on by it: MuseNote RC613
+     */
+    int GetStaffSize() const { return (this->GetScale() > 0) ? std::clamp(this->GetScale(), 10.0, 1000.0) : 100; }
 
     /**
      * Return true if the label has layerDef with a label

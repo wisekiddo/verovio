@@ -284,7 +284,7 @@ int Staff::CalcPitchPosYRel(const Doc *doc, int loc) const
 
     // the staff loc offset is based on the number of lines: 0 with 1 line, 2 with 2, etc
     int staffLocOffset = (m_drawingLines - 1) * 2;
-    return (loc - staffLocOffset) * doc->GetDrawingUnit(m_drawingStaffSize);
+    return (std::clamp(loc, -LOC_LIMIT, LOC_LIMIT) - staffLocOffset) * doc->GetDrawingUnit(m_drawingStaffSize);
 }
 
 void Staff::AddLedgerLineAbove(int count, int left, int right, int extension, bool cueSize, const Object *event)

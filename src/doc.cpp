@@ -516,6 +516,16 @@ void Doc::ExportMIDI(smf::MidiFile *midiFile, std::map<std::string, int> *notePi
     // track 0 (included by default) is reserved for meta messages common to all tracks
     int midiChannel = 0;
     int midiTrack = 1;
+    // The track a number stands for, and the file made long enough for it: the next one, where the number is none that
+    // a MIDI file can have, which counts its tracks in 16 bits. (It was given as many as the number says, two thousand
+    // million, and -1 was written to: MuseNote RC613)
+    const auto trackOf = [midiFile](int number) {
+        constexpr int last = 0xFFFF - 1;
+        const int count = midiFile->getTrackCount();
+        const int track = ((number >= 0) && (number <= last)) ? number : std::min(count, last);
+        if (track >= count) midiFile->addTracks(track + 1 - count);
+        return track;
+    };
     Filters filters;
     for (auto &staves : layerTree.child) {
         int transSemi = 0;
@@ -523,10 +533,7 @@ void Doc::ExportMIDI(smf::MidiFile *midiFile, std::map<std::string, int> *notePi
         if (StaffDef *staffDef = scoreDef->GetStaffDef(staves.first)) {
             // get the transposition (semi-tone) value for the staff
             if (staffDef->HasTransSemi()) transSemi = staffDef->GetTransSemi();
-            midiTrack = staffDef->GetN();
-            if (midiFile->getTrackCount() < (midiTrack + 1)) {
-                midiFile->addTracks(midiTrack + 1 - midiFile->getTrackCount());
-            }
+            midiTrack = trackOf(staffDef->GetN());
             // set MIDI channel and instrument
             instrDef = vrv_cast<InstrDef *>(staffDef->FindDescendantByType(INSTRDEF, 1));
             if (!instrDef) {
@@ -537,10 +544,7 @@ void Doc::ExportMIDI(smf::MidiFile *midiFile, std::map<std::string, int> *notePi
             if (instrDef) {
                 if (instrDef->HasMidiChannel()) midiChannel = instrDef->GetMidiChannel();
                 if (instrDef->HasMidiTrack()) {
-                    midiTrack = instrDef->GetMidiTrack();
-                    if (midiFile->getTrackCount() < (midiTrack + 1)) {
-                        midiFile->addTracks(midiTrack + 1 - midiFile->getTrackCount());
-                    }
+                    midiTrack = trackOf(instrDef->GetMidiTrack());
                     if (midiTrack > 255) {
                         LogWarning("A high MIDI track number was assigned to staff %d", staffDef->GetN());
                     }

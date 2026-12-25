@@ -104134,6 +104134,7 @@ HumNum Tool_mei2hum::parseSection(xml_node section, HumNum starttime) {
 				cerr << "Warning: a rest of " << bars << " measures is written out as 999" << endl;
 				bars = 999;
 			}
+			bars = std::max(bars, 1); // (one of fewer is one: MuseNote RC613)
 			// A repeat sign at the LEFT of a measure is the barline that
 			// closes the measure before it.  Verovio's MusicXML importer
 			// puts the start of a repeat there.  (Only @right was read: the
@@ -108612,9 +108613,16 @@ void Tool_mei2hum::parseChordSyllables(xml_node chord, GridSlice* slice) {
 //    note or chord.  A line holds one syllable of each verse: one of a
 //    verse that the line holds already (a chord's notes share their
 //    chord's line) is not written over it, and is said.  MuseNote RC314.
+//    A staff has a column for every verse up to its last one's number: a
+//    number that no song has is not converted either.  MuseNote RC613.
 //
 
 bool Tool_mei2hum::setVerse(GridStaff* staff, int index, const string& text) {
+	if (index >= m_verselimit) {
+		cerr << "Warning: verse " << (index + 1) << " is not converted, only the first " << m_verselimit
+				<< " are" << CURRLOC << endl;
+		return false;
+	}
 	if (staff->getVerse(index) != NULL) {
 		cerr << "Warning: a second syllable of verse " << (index + 1)
 				<< " on one line is not converted" << CURRLOC << endl;
