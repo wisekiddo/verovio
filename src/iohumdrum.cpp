@@ -667,8 +667,7 @@ bool HumdrumInput::Import(const std::string &content)
         return false;
     }
     catch (const std::exception &e) {
-        // The Humdrum reader goes on with a file it could not parse (a line with the wrong number of fields), and what
-        // it throws then would end the process: nothing above this catches it
+        // What the Humdrum reader or one of its tools throws would end the process: nothing above this catches it
         LogError("Humdrum import: %s", e.what());
         return false;
     }
@@ -719,9 +718,8 @@ bool HumdrumInput::convertHumdrum()
         // Allow for filtering within toolkit.
         return true;
     }
-    if (m_infiles.getCount() == 0) {
-        return false;
-    }
+
+    if (!leaveOutUnreadable()) return false;
 
     // Apply Humdrum tools if there are any filters in the file.
     hum::Tool_filter filter;
@@ -936,8 +934,9 @@ bool HumdrumInput::convertHumdrum()
     }
 
     if (staffstarts.size() == 0) {
-        // No parts in file, give up.  Perhaps return an error.
-        return status;
+        // No parts in file: there is no page to make (the process ended at the first)
+        LogError("Humdrum import: the file has no staff");
+        return false;
     }
 
     if (m_fing) {
@@ -986,6 +985,9 @@ bool HumdrumInput::convertHumdrum()
     addDefaultTempoDist(3);
 
     processHangingTieEnds();
+
+    if (m_movementLine > 0) return status;
+    for (int i = 1; i < m_infiles.getCount(); ++i) readMovement(i);
 
     finalizeDocument(m_doc);
 
@@ -9880,7 +9882,7 @@ bool HumdrumInput::convertSystemMeasure(int &line)
         }
     }
     if (!founddatabefore) {
-        startline = 0;
+        startline = m_movementLine;
     }
     if (infile[startline].isEmpty()) {
         for (int i = startline + 1; i < infile.getLineCount(); ++i) {
@@ -30901,7 +30903,7 @@ void HumdrumInput::setupSystemMeasure(int startline, int endline)
         if (currentsection.compare(0, 2, "*>") == 0) {
             currentsection = currentsection.substr(2);
         }
-        currentsection = "label-" + currentsection;
+        currentsection = labelId(currentsection);
     }
     else {
         currentsection = "";
@@ -30974,7 +30976,7 @@ void HumdrumInput::setupSystemMeasure(int startline, int endline)
         if (endingid.compare(0, 2, "*>") == 0) {
             endingid = endingid.substr(2);
         }
-        endingid = "label-" + endingid;
+        endingid = labelId(endingid);
         setN(m_currentending, endnum, m_sectionlabels[startline]);
         // The text its bracket prints where it differs from its number (MEI's @label, drawn before @n): the pop= of its
         // label's layout, as the Humdrum export writes it (Tool_mei2hum) and as a direction's label is read. (It was
@@ -31635,6 +31637,66 @@ int HumdrumInput::getMeasureEndLine(int startline)
     else {
         return -endline;
     }
+}
+
+//////////////////////////////
+//
+// HumdrumInput::leaveOutUnreadable -- The movements of the stream are its texts with spines (one of comments alone is
+//    none). One with a line of too few or too many fields is not analysed (HumdrumFileBase::analyzeSpines): its tokens
+//    have no track and no next one, and what asks for them ends the process. It is left out, and said. False if none
+//    is left. (MuseNote RC541)
+//
+
+bool HumdrumInput::leaveOutUnreadable()
+{
+    std::vector<hum::HumdrumFile *> movements;
+    for (int i = 0; i < m_infiles.getCount(); ++i) {
+        hum::HumdrumFile *text = &m_infiles[i];
+        if (text->isValid() && (text->getMaxTrack() > 0)) {
+            movements.push_back(text);
+            continue;
+        }
+        if (!text->isValid()) {
+            LogError("Humdrum import: movement '%s' could not be read, and is left out: %s",
+                text->getFilename().c_str(), text->getParseError().c_str());
+        }
+        delete text;
+    }
+    m_infiles.clearNoFree();
+    for (hum::HumdrumFile *movement : movements) m_infiles.appendHumdrumPointer(movement);
+    return !movements.empty();
+}
+
+//////////////////////////////
+//
+// HumdrumInput::readMovement -- Another text of the stream ("!!!!SEGMENT:"), as the movement after the ones read. Its
+//    lines are counted on from theirs: the ids are made of them. One that cannot be read is left out, and said. (Only
+//    the first text was read: MuseNote RC541)
+//
+
+void HumdrumInput::readMovement(int index)
+{
+    int before = 0;
+    for (int i = 0; i < index; ++i) before += m_infiles[i].getLineCount();
+    std::stringstream text;
+    for (int line = 0; line < before; ++line) text << "!!\n";
+    for (int line = 0; line < m_infiles[index].getLineCount(); ++line) {
+        const std::string &said = m_infiles[index][line];
+        // (the line that begins it would divide this text again)
+        text << (said.starts_with("!!!!SEGMENT") ? "!!" : said) << "\n";
+    }
+    Doc doc;
+    doc.SetOptions(m_doc->GetOptions());
+    HumdrumInput input(&doc);
+    input.m_movementLine = before;
+    const bool isRead = input.Import(text.str());
+    Object *mdiv = doc.GetFirst(MDIV);
+    if (!isRead || !mdiv || !mdiv->FindDescendantByType(MEASURE)) {
+        LogError(
+            "Humdrum import: movement '%s' could not be read, and is left out", m_infiles[index].getFilename().c_str());
+        return;
+    }
+    m_doc->AddChild(doc.DetachChild(mdiv->GetIdx()));
 }
 
 //////////////////////////////
@@ -33384,7 +33446,7 @@ template <class ELEMENT> void HumdrumInput::storeExpansionList(ELEMENT *parent, 
     // OrderOfPlay::s_maxCost is not followed, and its beginning costs more than that as well.)
     OrderOfPlay order;
     for (int i = 0; i < (int)labels.size(); ++i) {
-        if (!order.Add("#label-" + labels[i])) break;
+        if (!order.Add("#" + labelId(labels[i]))) break;
     }
     exp->GetPlistInterface()->SetPlist(order.GetRefs());
 }

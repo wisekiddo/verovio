@@ -505,6 +505,13 @@ public:
 protected:
     void clear();
     bool convertHumdrum();
+    bool leaveOutUnreadable();
+    void readMovement(int index);
+    // the id of what a label names (*>A): each movement of a stream has labels of its own
+    std::string labelId(const std::string &label) const
+    {
+        return ((m_movementLine > 0) ? "label-L" + std::to_string(m_movementLine + 1) + "-" : "label-") + label;
+    }
     void setupMeiDocument();
     int getMeasureEndLine(int startline);
     bool convertSystemMeasure(int &line);
@@ -1147,6 +1154,10 @@ private:
     // the file to convert contains **mens spines that should be
     // converted into mensuration notation staves.
     bool m_mens = false;
+
+    // The line at which a later movement of a stream begins, whose score goes into the first one's document; 0 for the
+    // first (MuseNote RC541)
+    int m_movementLine = 0;
 
     // m_fb == state variable for keeping track of whether or not
     // the file to convert contains **Bnum spines that should be

@@ -24860,6 +24860,11 @@ bool HumdrumFileBase::analyzeSpines(void) {
 		}
 		if (!adjustSpines(*m_lines[i], datatype, sinfo)) { return isValid(); }
 	}
+	// (a start that is missing where another line follows is told by
+	// stitchLinesTogether.  MuseNote RC541)
+	if ((m_trackstarts.size() > 1) && (m_trackstarts.back() == NULL)) {
+		return setParseError("Error: the text ends before the exclusive interpretation of a spine that *+ added");
+	}
 	return isValid();
 }
 
@@ -101998,6 +102003,35 @@ static void writeOrnamentSteps(HumdrumFile& outfile) {
 
 
 bool Tool_mei2hum::convert(ostream& out, xml_document& doc) {
+	// A work of several movements is as many texts in one stream, each
+	// after its "!!!!SEGMENT:" line, as humcat writes several files: each
+	// has its own staves.  (The first movement alone was written, and none
+	// of a movement in another.  MuseNote RC541)
+	auto movements = doc.select_nodes("/mei/music/body//mdiv[score]");
+	if ((movements.size() > 1)
+			|| ((movements.size() == 1) && (strcmp(movements[0].node().parent().name(), "mdiv") == 0))) {
+		bool written = true;
+		for (size_t i=0; i<movements.size(); i++) {
+			xml_document one;
+			one.reset(doc);
+			xml_node body = one.select_node("/mei/music/body").node();
+			xml_node movement = body.prepend_copy(movements[i].node());
+			while (xml_node other = movement.next_sibling()) {
+				body.remove_child(other);
+			}
+			while (xml_node inner = movement.child("mdiv")) {
+				movement.remove_child(inner); // (one of its own)
+			}
+			if (movements.size() > 1) {
+				out << "!!!!SEGMENT: movement-" << (i + 1) << ".krn" << endl;
+			}
+			Tool_mei2hum tool;
+			static_cast<Options&>(tool) = *this;
+			written &= tool.convert(out, one);
+		}
+		return written;
+	}
+
 	initialize();
 	m_tremoloMarkup.clear();
 	m_hasTremolo = false;
